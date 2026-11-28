@@ -1,7 +1,8 @@
 /**
  * WMS STOCKA — Marcador Flotante Black Friday (Admins + Comercios / Conglomerados)
  * Muestra en tiempo real el total de pedidos desde el jueves 26-11-2026 a las 21:00 hrs (CLT -03:00)
- * y cuántos de esos pedidos ya han sido procesados (salieron de "En procesamiento").
+ * y cuántos de esos pedidos ya han sido procesados (Pickeado, Listo para retiro, Despachado y Entregado;
+ * excluye "En procesamiento" y "En preparación").
  *
  * - En panel Admin (`role === 'admin'`): muestra el consolidado global de todos los comercios.
  * - En panel Cliente (`role === 'client'`): muestra únicamente los pedidos de los comercios
@@ -24,7 +25,6 @@ const MAX_PAGES = 50;
 const FULL_SYNC_INTERVAL_MS = 60000;
 
 const PROCESSED_WMS_STATES = new Set([
-  'En preparación',
   'Pickeado',
   'Listo para retiro',
   'Despachado',
@@ -334,11 +334,12 @@ function computeStats() {
 
     if (isProc) {
       processed++;
-      if (wms === 'En preparación') enPreparacion++;
-      else if (wms === 'Pickeado') pickeado++;
+      if (wms === 'Pickeado') pickeado++;
       else if (wms === 'Listo para retiro') listoParaRetiro++;
       else if (wms === 'Despachado') despachado++;
       else if (wms === 'Entregado') entregado++;
+    } else if (wms === 'En preparación') {
+      enPreparacion++;
     } else if (wms === 'Incidencia') {
       incidencia++;
     } else {
@@ -727,9 +728,11 @@ function renderStats() {
   const heroTotalSub = state.rootEl.querySelector('#bf-hero-total-sub');
   const heroPendingSub = state.rootEl.querySelector('#bf-hero-pending-sub');
 
+  const pendingTotal = s.enProcesamiento + s.enPreparacion;
+
   if (heroTotal) heroTotal.textContent = fmtNum(s.totalActive);
   if (heroProc) heroProc.textContent = fmtNum(s.processed);
-  if (heroPending) heroPending.textContent = fmtNum(s.enProcesamiento);
+  if (heroPending) heroPending.textContent = fmtNum(pendingTotal);
 
   if (heroTotalSub) {
     heroTotalSub.textContent = s.excludedCount > 0
@@ -740,9 +743,15 @@ function renderStats() {
     heroProcSub.textContent = `${s.pctDisplay} del total`;
   }
   if (heroPendingSub) {
-    heroPendingSub.textContent = s.incidencia > 0
-      ? `+${fmtNum(s.incidencia)} incidencia`
-      : 'En procesamiento';
+    if (s.enPreparacion > 0 && s.incidencia > 0) {
+      heroPendingSub.textContent = `${fmtNum(s.enPreparacion)} prep. · +${fmtNum(s.incidencia)} inc.`;
+    } else if (s.enPreparacion > 0) {
+      heroPendingSub.textContent = `${fmtNum(s.enProcesamiento)} proc. · ${fmtNum(s.enPreparacion)} prep.`;
+    } else if (s.incidencia > 0) {
+      heroPendingSub.textContent = `+${fmtNum(s.incidencia)} incidencia`;
+    } else {
+      heroPendingSub.textContent = 'En procesamiento';
+    }
   }
 
   // 5. Segmented progress bar
@@ -1095,9 +1104,9 @@ function mountScoreboardDom() {
             <span class="bf-hero-sub" id="bf-hero-processed-sub">0% del total</span>
           </div>
           <div class="bf-hero-card is-warning">
-            <span class="bf-hero-label">Por Procesar</span>
+            <span class="bf-hero-label">Pendientes</span>
             <span class="bf-hero-num" id="bf-hero-pending">—</span>
-            <span class="bf-hero-sub" id="bf-hero-pending-sub">En procesamiento</span>
+            <span class="bf-hero-sub" id="bf-hero-pending-sub">En proc. / prep.</span>
           </div>
         </div>
 
@@ -1107,7 +1116,7 @@ function mountScoreboardDom() {
             <span style="color: var(--bf-text-muted); font-weight: 600;">Avance de procesamiento</span>
             <strong id="bf-progress-pct-label">0 / 0 (0%)</strong>
           </div>
-          <div class="bf-segmented-bar" title="Verde: Despachado/Entregado · Azul: Pickeado/Listo · Violeta: En preparación">
+          <div class="bf-segmented-bar" title="Procesados: Verde (Desp./Entregado) + Azul (Pickeado/Listo) · Pendiente en bodega: Violeta (En preparación)">
             <div class="bf-seg bf-seg-dispatched" id="bf-seg-dispatched" style="width: 0%;"></div>
             <div class="bf-seg bf-seg-picked" id="bf-seg-picked" style="width: 0%;"></div>
             <div class="bf-seg bf-seg-prep" id="bf-seg-prep" style="width: 0%;"></div>
@@ -1187,7 +1196,7 @@ function mountScoreboardDom() {
 
       <div class="bf-panel-footer">
         <span style="display: inline-flex; align-items: center; gap: 0.28rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"
-              title="Se contabilizan como procesados todos los pedidos que ya avanzaron de 'En procesamiento' (En preparación, Pickeado, Listo para retiro, Despachado y Entregado).">
+              title="Se contabilizan como procesados los pedidos en Pickeado, Listo para retiro, Despachado y Entregado (no incluye En procesamiento ni En preparación).">
           ${getFooterBadgeHtml()}
         </span>
         <div class="bf-footer-actions">
@@ -1218,7 +1227,7 @@ function mountScoreboardDom() {
 
       <span class="bf-divider"></span>
 
-      <div class="bf-metric-group" title="Pedidos ya procesados (salieron de En procesamiento)">
+      <div class="bf-metric-group" title="Pedidos procesados (Pickeado, Listo para retiro, Despachado o Entregado)">
         <span class="bf-metric-val is-processed" id="bf-pill-processed">—</span>
         <span class="bf-metric-lbl">proc.</span>
       </div>
