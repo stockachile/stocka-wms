@@ -5053,6 +5053,296 @@ window.syncOrderWmsHoldsFromAuditLogs = async function(orderIds = null) {
   }
 };
 
+// =========================================================================
+// TRAZABILIDAD DE PEDIDOS EDITADOS (ETIQUETA "EDITADO" + DETALLE DE CAMBIOS)
+// =========================================================================
+window.orderEditsMap = window.orderEditsMap || {};
+
+window.isOrderEditAuditAction = function(action) {
+  const act = String(action || '').toLowerCase().trim();
+  if (!act) return false;
+  if (
+    act.includes('cambio automático') ||
+    act.includes('cambio automatico') ||
+    act.includes('nota interna') ||
+    act.includes('espera wms') ||
+    act.includes('whatsapp') ||
+    act.includes('creación') ||
+    act.includes('creacion') ||
+    act.includes('consolid')
+  ) {
+    return false;
+  }
+  return (
+    act.includes('pedido editado') ||
+    act.includes('pedido cancelado en shopify') ||
+    act.includes('modificación de ítems') ||
+    act.includes('modificacion de items') ||
+    act.includes('modificación de datos de despacho') ||
+    act.includes('modificacion de datos de despacho') ||
+    act.includes('modificación de comuna') ||
+    act.includes('modificacion de comuna') ||
+    act.includes('modificación de courier') ||
+    act.includes('modificacion de courier') ||
+    act.includes('modificación de pedido') ||
+    act.includes('modificacion de pedido') ||
+    act.includes('edición de') ||
+    act.includes('edicion de')
+  );
+};
+
+window.normalizeOrderEditAuditEntry = function(log) {
+  if (!log) return null;
+  const act = String(log.action || 'Modificación de Pedido').trim();
+  const actLow = act.toLowerCase();
+  const rawSource = String(log.details?.source || log.source || '').toLowerCase();
+  const userStr = String(log.user_email || log.by || '').trim();
+  const isShopify = rawSource === 'shopify' || actLow.includes('shopify') || userStr.toLowerCase().includes('shopify');
+  let changes = [];
+  if (Array.isArray(log.details?.changes)) {
+    changes = log.details.changes.map(c => String(c || '').trim()).filter(Boolean);
+  } else if (Array.isArray(log.changes)) {
+    changes = log.changes.map(c => String(c || '').trim()).filter(Boolean);
+  } else if (typeof log.details === 'string' && log.details.trim()) {
+    changes = [log.details.trim()];
+  }
+  const comment = String(log.details?.comment || log.comment || '').trim();
+  if (comment && !changes.some(c => c.includes(comment))) {
+    changes.push(`Motivo: ${comment}`);
+  }
+  return {
+    at: log.created_at || log.at || null,
+    source: isShopify ? 'shopify' : 'wms',
+    by: userStr || (isShopify ? 'Shopify (Seller)' : 'Usuario WMS'),
+    action: act,
+    changes,
+    protectedManual: Array.isArray(log.details?.protected_manual) ? log.details.protected_manual : []
+  };
+};
+
+window.syncOrderEditsFromAuditLogs = async function(orderIds = null) {
+  try {
+    if (!window.supabase) return;
+    window.orderEditsMap = window.orderEditsMap || {};
+
+    let targetIds = Array.isArray(orderIds) && orderIds.length > 0
+      ? orderIds.filter(Boolean)
+      : (window.loadedOrders || []).map(o => o?.id).filter(Boolean);
+
+    targetIds = Array.from(new Set(targetIds.map(id => String(id))));
+    if (targetIds.length === 0) return;
+
+    const CHUNK_SIZE = 200;
+    const allLogs = [];
+    for (let i = 0; i < targetIds.length; i += CHUNK_SIZE) {
+      const chunk = targetIds.slice(i, i + CHUNK_SIZE);
+      const { data: logs, error } = await supabase
+        .from('order_audit_logs')
+        .select('order_id, user_email, action, details, created_at')
+        .in('order_id', chunk)
+        .or('action.ilike.%Editado%,action.ilike.%Modificación%,action.ilike.%Modificacion%,action.ilike.%Cancelado en Shopify%')
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        console.warn('Aviso sincronizando ediciones de pedidos desde order_audit_logs:', error);
+        continue;
+      }
+      if (Array.isArray(logs) && logs.length > 0) {
+        allLogs.push(...logs);
+      }
+    }
+
+    const grouped = new Map();
+    allLogs.forEach(l => {
+      if (!l || !l.order_id || !window.isOrderEditAuditAction(l.action)) return;
+      const entry = window.normalizeOrderEditAuditEntry(l);
+      if (!entry) return;
+      const key = String(l.order_id);
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push(entry);
+    });
+
+    // Limpiar entradas previas solo para los IDs consultados y reasignar resultados frescos
+    targetIds.forEach(id => {
+      const entries = grouped.get(id) || [];
+      window.orderEditsMap[id] = entries;
+      const ord = (window.loadedOrders || []).find(o => String(o.id) === id);
+      if (ord) {
+        delete ord._wmsEditInfo;
+        delete ord._wmsTags;
+      }
+    });
+  } catch (err) {
+    console.warn('Error en syncOrderEditsFromAuditLogs:', err);
+  }
+};
+
+window.getOrderEditInfo = function(order) {
+  if (!order) {
+    return { isEdited: false, count: 0, hasShopifyEdit: false, hasWmsEdit: false, latestAt: null, entries: [], summaryTooltip: '' };
+  }
+  const oid = String(order.id || '');
+  const auditEntries = (oid && window.orderEditsMap && Array.isArray(window.orderEditsMap[oid]))
+    ? window.orderEditsMap[oid]
+    : [];
+
+  const rawPayloads = [
+    order.raw_shopify_data,
+    order.raw_woocommerce_data,
+    order.raw_tiendanube_data,
+    order.raw_jumpseller_data,
+    order.raw_falabella_data,
+    order.raw_paris_data,
+    order.raw_ripley_data,
+    order.raw_meli_data,
+    order.raw_walmart_data
+  ].filter(Boolean);
+
+  const rawHistoryEntries = [];
+  rawPayloads.forEach(raw => {
+    if (Array.isArray(raw.wms_edit_history)) {
+      raw.wms_edit_history.forEach(h => {
+        const norm = window.normalizeOrderEditAuditEntry(h);
+        if (norm) rawHistoryEntries.push(norm);
+      });
+    }
+  });
+
+  // Fusionar entradas deduplicando por acción + lista de cambios
+  const merged = [];
+  const seenKeys = new Set();
+  const pushUnique = (entry) => {
+    if (!entry) return;
+    const sig = `${entry.action.toLowerCase()}|${(entry.changes || []).join('||').toLowerCase()}`;
+    if (seenKeys.has(sig)) return;
+    seenKeys.add(sig);
+    merged.push(entry);
+  };
+  auditEntries.forEach(pushUnique);
+  rawHistoryEntries.forEach(pushUnique);
+
+  merged.sort((a, b) => new Date(b.at || 0).getTime() - new Date(a.at || 0).getTime());
+
+  const hasFlagItems = Boolean(order.wms_items_edited) || rawPayloads.some(r => r.wms_items_edited === true);
+  const hasFlagShipping = Boolean(order.wms_shipping_edited) || rawPayloads.some(r => r.wms_shipping_edited === true);
+  const hasFlagShopifyEdited = rawPayloads.some(r => r.wms_order_edited === true);
+
+  // Si hay banderas de edición manual en WMS pero aún no hay entradas detalladas cargadas, agregar resumen fallback
+  if (merged.length === 0 && (hasFlagItems || hasFlagShipping || hasFlagShopifyEdited)) {
+    const fallbackChanges = [];
+    if (hasFlagItems) fallbackChanges.push('Ítems / cantidades modificados en WMS.');
+    if (hasFlagShipping) fallbackChanges.push('Datos de despacho o dirección modificados en WMS.');
+    if (hasFlagShopifyEdited && fallbackChanges.length === 0) fallbackChanges.push('Pedido modificado desde Shopify tras su ingreso al WMS.');
+    merged.push({
+      at: order.shopify_status_updated_at || order.updated_at || null,
+      source: hasFlagShopifyEdited && !hasFlagItems && !hasFlagShipping ? 'shopify' : 'wms',
+      by: hasFlagShopifyEdited && !hasFlagItems && !hasFlagShipping ? 'Shopify (Seller)' : 'WMS',
+      action: hasFlagShopifyEdited && !hasFlagItems && !hasFlagShipping ? 'Pedido Editado en Shopify' : 'Pedido Editado en WMS',
+      changes: fallbackChanges,
+      protectedManual: []
+    });
+  }
+
+  const isEdited = merged.length > 0;
+  const hasShopifyEdit = hasFlagShopifyEdited || merged.some(e => e.source === 'shopify');
+  const hasWmsEdit = hasFlagItems || hasFlagShipping || merged.some(e => e.source === 'wms');
+  const latestAt = merged[0]?.at || null;
+  const firstChanges = (merged[0]?.changes || []).slice(0, 2).join(' · ');
+  const summaryTooltip = isEdited
+    ? `Pedido editado tras su ingreso (${merged.length} ${merged.length === 1 ? 'cambio' : 'cambios'})${firstChanges ? `: ${firstChanges}` : ''} — Clic para ver el detalle de cambios`
+    : '';
+
+  const info = {
+    isEdited,
+    count: merged.length,
+    hasShopifyEdit,
+    hasWmsEdit,
+    latestAt,
+    entries: merged,
+    summaryTooltip
+  };
+  order._wmsEditInfo = info;
+  return info;
+};
+
+window.renderOrderEditChangesBannerHtml = function(order) {
+  const editInfo = window.getOrderEditInfo ? window.getOrderEditInfo(order) : null;
+  const oid = String(order?.id || '');
+  if (!editInfo || !editInfo.isEdited) {
+    return `<div id="wms-order-edits-banner-${oid}" style="display: none;"></div>`;
+  }
+  const escape = window.escapeHtml || (s => String(s || ''));
+  const originBadges = [];
+  if (editInfo.hasShopifyEdit) {
+    originBadges.push(`<span style="background: #dcfce7; color: #166534; border: 1px solid #86efac; font-size: 0.68rem; font-weight: 700; padding: 0.1rem 0.45rem; border-radius: 99px; display: inline-flex; align-items: center; gap: 0.2rem;"><i class="ri-store-2-line"></i> Shopify</span>`);
+  }
+  if (editInfo.hasWmsEdit) {
+    originBadges.push(`<span style="background: #ede9fe; color: #5b21b6; border: 1px solid #c4b5fd; font-size: 0.68rem; font-weight: 700; padding: 0.1rem 0.45rem; border-radius: 99px; display: inline-flex; align-items: center; gap: 0.2rem;"><i class="ri-edit-2-line"></i> WMS</span>`);
+  }
+
+  const entriesHtml = editInfo.entries.slice(0, 5).map(entry => {
+    const dtStr = entry.at ? new Date(entry.at).toLocaleString('es-CL') : '';
+    const isShop = entry.source === 'shopify';
+    const srcPill = isShop
+      ? `<span style="background: #dcfce7; color: #166534; font-size: 0.65rem; font-weight: 700; padding: 0.08rem 0.38rem; border-radius: 4px;">Shopify</span>`
+      : `<span style="background: #ede9fe; color: #5b21b6; font-size: 0.65rem; font-weight: 700; padding: 0.08rem 0.38rem; border-radius: 4px;">WMS</span>`;
+    const changesList = (entry.changes && entry.changes.length > 0)
+      ? `<ul style="margin: 0.25rem 0 0 1.15rem; padding: 0; list-style-type: disc; color: #1e293b; font-size: 0.79rem; line-height: 1.4;">${entry.changes.map(c => `<li>${escape(c)}</li>`).join('')}</ul>`
+      : '';
+    return `
+      <div style="background: rgba(255, 255, 255, 0.85); border: 1px solid rgba(14, 116, 144, 0.22); border-radius: 6px; padding: 0.5rem 0.7rem;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
+          <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+            ${srcPill}
+            <strong style="font-size: 0.8rem; color: #0f172a;">${escape(entry.action)}</strong>
+            <span style="font-size: 0.73rem; color: #475569;">por ${escape(entry.by)}</span>
+          </div>
+          ${dtStr ? `<span style="font-size: 0.72rem; color: #64748b; font-weight: 600;">${escape(dtStr)}</span>` : ''}
+        </div>
+        ${changesList}
+      </div>
+    `;
+  }).join('');
+
+  return `
+    <div id="wms-order-edits-banner-${oid}" style="background: linear-gradient(90deg, #f0f9ff 0%, #eef2ff 100%); border: 1.5px solid #38bdf8; border-left: 5px solid #0284c7; border-radius: var(--radius-md); padding: 0.8rem 1rem; display: flex; flex-direction: column; gap: 0.6rem;">
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; flex-wrap: wrap;">
+        <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+          <i class="ri-edit-box-fill" style="color: #0284c7; font-size: 1.2rem;"></i>
+          <span style="font-weight: 800; color: #0c4a6e; font-size: 0.86rem;">PEDIDO EDITADO TRAS SU INGRESO AL WMS (${editInfo.count} ${editInfo.count === 1 ? 'modificación' : 'modificaciones'})</span>
+          ${originBadges.join('')}
+        </div>
+        <button type="button" onclick="window.filterByOrderTag('EDITADO', event)" class="btn btn-outline btn-sm" style="padding: 0.16rem 0.5rem; font-size: 0.72rem; font-weight: 700; border-color: #0284c7; color: #0369a1; background: #ffffff; cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem;" title="Filtrar todos los pedidos editados">
+          <i class="ri-filter-3-line"></i> Filtrar Editados
+        </button>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 0.4rem;">
+        ${entriesHtml}
+      </div>
+    </div>
+  `;
+};
+
+window.openOrderEditChangesView = function(orderId, event) {
+  if (event) {
+    event.stopPropagation();
+    event.preventDefault();
+  }
+  const detailsRow = document.getElementById(`details-${orderId}`);
+  const isAlreadyOpen = detailsRow && detailsRow.style.display !== 'none';
+  if (!isAlreadyOpen && typeof window.toggleOrderRow === 'function') {
+    window.toggleOrderRow(orderId);
+  } else if (typeof window.loadOrderAuditLogs === 'function') {
+    window.loadOrderAuditLogs(orderId);
+  }
+  setTimeout(() => {
+    const banner = document.getElementById(`wms-order-edits-banner-${orderId}`) || document.getElementById(`wms-order-audit-timeline-${orderId}`);
+    if (banner && typeof banner.scrollIntoView === 'function') {
+      banner.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, 120);
+};
+
 window.toggleWmsHoldFilter = function(event) {
   if (event) {
     event.stopPropagation();
@@ -10934,6 +11224,25 @@ window.loadOrderAuditLogs = async function(orderId) {
       });
     }
 
+    // Sincronizar historial de ediciones del pedido y actualizar el banner superior de cambios aplicados en el detalle
+    if (typeof window.isOrderEditAuditAction === 'function' && typeof window.normalizeOrderEditAuditEntry === 'function') {
+      const editEntries = effectiveLogs
+        .filter(l => l && window.isOrderEditAuditAction(l.action))
+        .map(l => window.normalizeOrderEditAuditEntry(l))
+        .filter(Boolean);
+      window.orderEditsMap = window.orderEditsMap || {};
+      window.orderEditsMap[targetUuid] = editEntries;
+      const ordObjEdit = (window.loadedOrders || []).find(o => String(o.id) === String(targetUuid));
+      if (ordObjEdit) {
+        delete ordObjEdit._wmsEditInfo;
+        delete ordObjEdit._wmsTags;
+        const bannerEl = document.getElementById(`wms-order-edits-banner-${targetUuid}`);
+        if (bannerEl && typeof window.renderOrderEditChangesBannerHtml === 'function') {
+          bannerEl.outerHTML = window.renderOrderEditChangesBannerHtml(ordObjEdit);
+        }
+      }
+    }
+
     let html = `<div style="display: flex; flex-direction: column; gap: 0.75rem; margin-top: 0.5rem;">`;
     effectiveLogs.forEach(log => {
       const dateStr = new Date(log.created_at).toLocaleString('es-CL');
@@ -10941,12 +11250,14 @@ window.loadOrderAuditLogs = async function(orderId) {
       const actionLower = String(log.action || '').toLowerCase();
       const isConsolidationLog = actionLower.includes('consolid');
       const isUnconsolidatedLog = isConsolidationLog && (actionLower.includes('desvincul') || actionLower.includes('revert') || actionLower.includes('deshac'));
+      const isEditLog = typeof window.isOrderEditAuditAction === 'function' && window.isOrderEditAuditAction(log.action);
+      const isShopifyEditLog = isEditLog && (actionLower.includes('shopify') || String(log.details?.source || '').toLowerCase() === 'shopify');
       const accentColor = isConsolidationLog
         ? (isUnconsolidatedLog ? '#dc2626' : (actionLower.includes('principal') ? '#4f46e5' : '#0d9488'))
-        : 'var(--color-primary)';
+        : (isShopifyEditLog ? '#0284c7' : (isEditLog ? '#7c3aed' : 'var(--color-primary)'));
       const actionIconHtml = isConsolidationLog
         ? `<i class="${isUnconsolidatedLog ? 'ri-link-unlink-m' : 'ri-links-fill'}" style="color: ${accentColor}; margin-right: 0.25rem;"></i>`
-        : '';
+        : (isEditLog ? `<i class="${isShopifyEditLog ? 'ri-store-2-line' : 'ri-edit-box-line'}" style="color: ${accentColor}; margin-right: 0.25rem;"></i>` : '');
       
       let detailsHtml = '';
       if (log.details) {
@@ -11976,6 +12287,9 @@ window.fetchWmsOrdersData = async function(dateFrom, dateTo, options = {}) {
             }
             if (typeof window.syncOrderWmsHoldsFromAuditLogs === 'function') {
               await window.syncOrderWmsHoldsFromAuditLogs();
+            }
+            if (typeof window.syncOrderEditsFromAuditLogs === 'function') {
+              await window.syncOrderEditsFromAuditLogs(orders.map(o => o.id));
             }
           })(),
           (async () => {
@@ -15261,6 +15575,12 @@ async function renderAdminOrders() {
         tags.add('CONSOLIDABLE (<24H)');
       }
 
+      // 20. Pedido Editado tras su ingreso al WMS (Shopify o WMS)
+      const editInfo = typeof window.getOrderEditInfo === 'function' ? window.getOrderEditInfo(order) : null;
+      if (editInfo && editInfo.isEdited) {
+        tags.add('EDITADO');
+      }
+
       order._wmsTags = Array.from(tags);
       return order._wmsTags;
     };
@@ -15304,6 +15624,7 @@ async function renderAdminOrders() {
         { key: 'EN ESPERA (BLOQUEADO)', label: 'EN ESPERA (No avanzar a preparación)', icon: '⏸️' },
         { key: 'CONSOLIDABLE (<24H)', label: 'CONSOLIDABLE (<24H · Correo + Dirección)', icon: '🔗' },
         { key: 'CONSOLIDADO', label: 'CONSOLIDADO (Envío Unificado)', icon: '📦' },
+        { key: 'EDITADO', label: 'EDITADO (Con cambios tras ingreso)', icon: '✏️' },
         { key: 'DESCUADRE UDS.', label: 'DESCUADRE UDS. (Ítems ≠ UDS)', icon: '⚠️' },
         { key: 'Asignado Optiroute', label: 'Asignado Optiroute', icon: '🛣️' },
         { key: 'Con Packs', label: 'Con Packs', icon: '📦' },
@@ -19517,6 +19838,16 @@ window.applyWmsFiltersAndRender = function() {
       ? `<span class="badge wms-order-tag-badge ${isQtyMismatchActive ? 'wms-tag-active' : ''}" onclick="window.filterByOrderTag('DESCUADRE UDS.', event)" style="background-color: #fff7ed; color: #c2410c; border: 1.5px solid #f97316; font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; cursor: pointer; box-shadow: 0 1px 3px rgba(249, 115, 22, 0.2); ${isQtyMismatchActive ? 'outline: 2px solid #c2410c; box-shadow: 0 0 6px rgba(194,65,12,0.5);' : ''}" title="${safeMismatchTooltip} (Clic para filtrar)"><i class="ri-error-warning-fill" style="color: #ea580c; font-size: 0.78rem;"></i> DESCUADRE UDS. (${qtyMismatch.itemsSum}/${qtyMismatch.expectedItemsSum})</span>`
       : '';
 
+    const editInfoForRow = typeof window.getOrderEditInfo === 'function' ? window.getOrderEditInfo(order) : { isEdited: false };
+    const isEditedTagActive = selectedTag === 'EDITADO';
+    const safeEditTooltip = (editInfoForRow.summaryTooltip || 'Pedido editado tras su ingreso al WMS (Clic para ver cambios)').replace(/"/g, '&quot;');
+    const editOriginLabel = editInfoForRow.hasShopifyEdit && editInfoForRow.hasWmsEdit
+      ? ' · SHOPIFY + WMS'
+      : (editInfoForRow.hasShopifyEdit ? ' · SHOPIFY' : (editInfoForRow.hasWmsEdit ? ' · WMS' : ''));
+    const editedBadgeHtml = editInfoForRow.isEdited
+      ? `<span id="wms-edited-badge-${order.id}" class="badge wms-order-tag-badge ${isEditedTagActive ? 'wms-tag-active' : ''}" onclick="window.openOrderEditChangesView('${order.id}', event)" style="background-color: #e0f2fe; color: #0369a1; border: 1.5px solid #0284c7; font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.48rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; cursor: pointer; box-shadow: 0 1px 3px rgba(2, 132, 199, 0.18); ${isEditedTagActive ? 'outline: 2px solid #0369a1; box-shadow: 0 0 6px rgba(3,105,161,0.45);' : ''}" title="${safeEditTooltip}"><i class="ri-edit-box-fill" style="color: #0284c7; font-size: 0.76rem;"></i> EDITADO${editOriginLabel}${editInfoForRow.count > 1 ? ` (${editInfoForRow.count})` : ''}</span>`
+      : '';
+
     const qtyCellHtml = qtyMismatch.hasMismatch
       ? `<div onclick="event.stopPropagation(); window.toggleOrderRow('${order.id}')" style="display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.08rem; background: #fff7ed; border: 1.5px solid #f97316; border-radius: 6px; padding: 0.14rem 0.38rem; cursor: pointer; box-shadow: 0 1px 3px rgba(249, 115, 22, 0.18);" title="${safeMismatchTooltip} (Clic para ver desglose)">
           <span style="display: inline-flex; align-items: center; gap: 0.15rem; color: #c2410c; font-weight: 800; font-size: 0.85rem; line-height: 1.1;">
@@ -19606,6 +19937,7 @@ window.applyWmsFiltersAndRender = function() {
               </div>
             ` : ''}
             ${(window.renderOrderDetailConsolidationCardHtml ? window.renderOrderDetailConsolidationCardHtml(order) : '')}
+            ${(window.renderOrderEditChangesBannerHtml ? window.renderOrderEditChangesBannerHtml(order) : '')}
             <!-- Fila superior: 3 Columnas de Información -->
             <div class="order-detail-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem;">
               
@@ -20110,7 +20442,7 @@ window.applyWmsFiltersAndRender = function() {
       <tr id="badges-row-${order.id}" class="order-badges-row ${isOverdueItem ? 'wms-overdue-badges-row' : ''}" style="transition: background-color 0.2s; ${isOrderHeldNow ? 'background-color: rgba(245, 158, 11, 0.065); box-shadow: inset 4px 0 0 #d97706;' : ''}">
         <td colspan="13" style="padding: 0rem 1.25rem 0.65rem 3.4rem; text-align: left;">
           <div style="display:flex; flex-wrap:wrap; gap:0.35rem; align-items:center;">
-            ${wmsHoldBadgeHtml}${isOrderFinalDelivered ? `<span class="badge" style="background-color: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; letter-spacing: 0.25px;" title="Seguimiento cerrado · Snapshot 360° guardado en BD sin nuevas consultas externas"><i class="ri-shield-check-fill" style="color: #059669; font-size: 0.76rem;"></i> FINALIZADO · SNAPSHOT SELLADO</span>` : ''}${overdueRowBadgeHtml}${categoryBadgeHtml}${(window.getConsolidationBadgeHtml ? window.getConsolidationBadgeHtml(order) : '')}${optirouteBadgesHtml}${exportBadgeHtml}${deliveryTypeBadgeHtml}${slaBadgeHtml}${packBadgeHtml}${(window.renderOrderCartpaperBoxBadgeHtml ? window.renderOrderCartpaperBoxBadgeHtml(order) : '')}${qtyMismatchBadgeHtml}${shipmentBadgeHtml}${pickerBadgeHtml}${stockWarehouseBadgeHtml}${overdemandBadgeHtml}${stockAlertBadgeHtml}${paymentBadgeHtml}${fulfillmentBadgeHtml}${cancelBadgeHtml}${noteBadgeHtml}${adminNoteBadgeHtml}${(window.getSplitBadgeHtml ? window.getSplitBadgeHtml(order) : '')}${(window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(order) : '')}
+            ${wmsHoldBadgeHtml}${isOrderFinalDelivered ? `<span class="badge" style="background-color: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; letter-spacing: 0.25px;" title="Seguimiento cerrado · Snapshot 360° guardado en BD sin nuevas consultas externas"><i class="ri-shield-check-fill" style="color: #059669; font-size: 0.76rem;"></i> FINALIZADO · SNAPSHOT SELLADO</span>` : ''}${overdueRowBadgeHtml}${categoryBadgeHtml}${(window.getConsolidationBadgeHtml ? window.getConsolidationBadgeHtml(order) : '')}${optirouteBadgesHtml}${exportBadgeHtml}${deliveryTypeBadgeHtml}${slaBadgeHtml}${packBadgeHtml}${(window.renderOrderCartpaperBoxBadgeHtml ? window.renderOrderCartpaperBoxBadgeHtml(order) : '')}${qtyMismatchBadgeHtml}${editedBadgeHtml}${shipmentBadgeHtml}${pickerBadgeHtml}${stockWarehouseBadgeHtml}${overdemandBadgeHtml}${stockAlertBadgeHtml}${paymentBadgeHtml}${fulfillmentBadgeHtml}${cancelBadgeHtml}${noteBadgeHtml}${adminNoteBadgeHtml}${(window.getSplitBadgeHtml ? window.getSplitBadgeHtml(order) : '')}${(window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(order) : '')}
           </div>
         </td>
       </tr>
@@ -20471,6 +20803,13 @@ window.refreshWmsOrders = async function(btn, mode = 'filtered') {
         await window.syncOrderWmsHoldsFromAuditLogs(refreshedOrders.map(o => o.id));
       } catch (holdSyncErr) {
         console.warn('[Sync Subset] Error actualizando estados En Espera:', holdSyncErr);
+      }
+    }
+    if (typeof window.syncOrderEditsFromAuditLogs === 'function') {
+      try {
+        await window.syncOrderEditsFromAuditLogs(refreshedOrders.map(o => o.id));
+      } catch (editsSyncErr) {
+        console.warn('[Sync Subset] Error actualizando ediciones de pedidos:', editsSyncErr);
       }
     }
 

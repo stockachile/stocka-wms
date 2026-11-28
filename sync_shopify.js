@@ -570,7 +570,11 @@ async function syncOrders(integration) {
           ...(isWmsItemsEdited ? { wms_items_edited: true } : {}),
           ...(isWmsShippingEdited ? { wms_shipping_edited: true } : {}),
           ...((existingRaw.wms_custom_edited || isWmsItemsEdited || isWmsShippingEdited) ? { wms_custom_edited: true } : {}),
-          ...(existingRaw.wms_manual_edits ? { wms_manual_edits: existingRaw.wms_manual_edits } : {})
+          ...(existingRaw.wms_manual_edits ? { wms_manual_edits: existingRaw.wms_manual_edits } : {}),
+          ...(existingRaw.wms_order_edited ? { wms_order_edited: true } : {}),
+          ...(Array.isArray(existingRaw.wms_edit_history) ? { wms_edit_history: existingRaw.wms_edit_history } : {}),
+          ...(existingRaw._last_items_sync_hash ? { _last_items_sync_hash: existingRaw._last_items_sync_hash } : {}),
+          ...(existingRaw._last_shopify_webhook_id ? { _last_shopify_webhook_id: existingRaw._last_shopify_webhook_id } : {})
         };
 
         // Actualizar pedido existente
@@ -906,12 +910,16 @@ async function syncOrders(integration) {
         }
       }
 
-      // 2. Conciliar contra existingItems consolidando duplicados
+      // 2. Conciliar contra existingItems consolidando duplicados y registrando cambios en pedidos existentes
+      const syncChangesLogs = [];
       let hasTriggeredCampaignEval = false;
+      let insertedAnyNewRow = false;
+      const shouldLogExistingDiffs = Boolean(existingOrder) && (existingItems || []).length > 0;
       for (const [prodId, expQty] of expectedQuantities.entries()) {
         const rows = existingByProduct.get(prodId) || [];
         if (rows.length === 0) {
           // No existe, insertar
+          insertedAnyNewRow = true;
           await supabase.from('order_items').insert([{
             order_id: orderId,
             product_id: prodId,
@@ -919,12 +927,22 @@ async function syncOrders(integration) {
             quantity: expQty
           }]);
           hasTriggeredCampaignEval = true;
+          if (shouldLogExistingDiffs) {
+            const cands = Array.from(productManualCandidates.get(prodId) || []);
+            const dispSku = (cands[0] || prodId).toUpperCase();
+            syncChangesLogs.push(`Añadido desde Shopify: SKU ${dispSku} · ${expQty} ud(s)`);
+          }
         } else {
           // Si existe una o más filas, mantener solo la primera con la cantidad total esperada y eliminar duplicados
           // Si el pedido aún no tiene ítems de campaña evaluados, tocar la primera fila para disparar evaluate_campaign_rules()
           const primaryRow = rows[0];
           const shouldTouchForCampaigns = existingGiftItems.length === 0 && !hasTriggeredCampaignEval;
           if (primaryRow.quantity !== expQty || (warehouseId && primaryRow.warehouse_id !== warehouseId) || shouldTouchForCampaigns) {
+            if (shouldLogExistingDiffs && primaryRow.quantity !== expQty) {
+              const pSku = primaryRow.products?.sku || prodId;
+              const pName = primaryRow.products?.name || '';
+              syncChangesLogs.push(`Cantidad actualizada desde Shopify: SKU ${pSku}${pName ? ` (${pName})` : ''} de ${primaryRow.quantity} a ${expQty} ud(s)`);
+            }
             await supabase.from('order_items').update({
               quantity: expQty,
               warehouse_id: warehouseId || primaryRow.warehouse_id
@@ -944,7 +962,56 @@ async function syncOrders(integration) {
         if (!expectedQuantities.has(prodId)) {
           for (const r of rows) {
             await supabase.from('order_items').delete().eq('id', r.id);
+            if (shouldLogExistingDiffs && r.products?.sku) {
+              syncChangesLogs.push(`Eliminado por Shopify: SKU ${r.products.sku}${r.products?.name ? ` (${r.products.name})` : ''} · ${r.quantity} ud(s)`);
+            }
           }
+        }
+      }
+
+      // 3.5. Verificación post-conciliación idempotente ante inserciones concurrentes con webhook
+      if (insertedAnyNewRow && expectedQuantities.size > 0) {
+        const { data: verifyRows } = await supabase
+          .from('order_items')
+          .select('id, product_id, quantity, is_gift, campaign_id, tag')
+          .eq('order_id', orderId);
+
+        const verifyByProd = new Map();
+        (verifyRows || []).forEach(r => {
+          if (r.is_gift || r.campaign_id || r.tag === 'Campaña') return;
+          if (!verifyByProd.has(r.product_id)) verifyByProd.set(r.product_id, []);
+          verifyByProd.get(r.product_id).push(r);
+        });
+
+        for (const [prodId, expQty] of expectedQuantities.entries()) {
+          const rows = verifyByProd.get(prodId) || [];
+          if (rows.length > 0) {
+            if (Number(rows[0].quantity) !== Number(expQty)) {
+              await supabase.from('order_items').update({ quantity: expQty }).eq('id', rows[0].id);
+            }
+            if (rows.length > 1) {
+              for (let k = 1; k < rows.length; k++) {
+                await supabase.from('order_items').delete().eq('id', rows[k].id);
+              }
+            }
+          }
+        }
+      }
+
+      if (syncChangesLogs.length > 0) {
+        try {
+          await supabase.from('order_audit_logs').insert([{
+            order_id: orderId,
+            user_email: 'Sync Shopify',
+            action: 'Pedido Editado en Shopify',
+            details: {
+              source: 'shopify',
+              shopify_updated_at: order.updated_at || null,
+              changes: syncChangesLogs
+            }
+          }]);
+        } catch (auditErr) {
+          console.warn(`Aviso registrando audit log en sync_shopify para ${order.name}:`, auditErr.message);
         }
       }
 

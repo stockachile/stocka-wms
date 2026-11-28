@@ -1065,8 +1065,53 @@ async function registerShopifyWebhooks(shop: string, accessToken: string, mercha
   const comercioQuery = comercio ? `&comercio=${encodeURIComponent(comercio.trim())}` : "";
   const webhookTargetUrl = `https://${new URL(supabaseUrl).hostname}/functions/v1/shopify-webhook?merchant_id=${merchantId}${comercioQuery}`;
 
+  // 1. Listar webhooks actuales de la tienda y limpiar cualquier suscripción obsoleta o duplicada hacia nuestro shopify-webhook
+  const existingExactTopics = new Set<string>();
+  try {
+    const listRes = await fetch(`https://${shop}/admin/api/2024-04/webhooks.json`, {
+      method: "GET",
+      headers: {
+        "X-Shopify-Access-Token": accessToken,
+        "Content-Type": "application/json"
+      }
+    });
+    if (listRes.ok) {
+      const listData = await listRes.json();
+      const existingWebhooks = Array.isArray(listData?.webhooks) ? listData.webhooks : [];
+      const ourWebhooks = existingWebhooks.filter((w: any) =>
+        typeof w?.address === "string" && w.address.includes("/functions/v1/shopify-webhook")
+      );
+
+      for (const wh of ourWebhooks) {
+        const isTargetTopic = webhookTopics.includes(wh.topic);
+        const isExactMatch = isTargetTopic && wh.address === webhookTargetUrl && !existingExactTopics.has(wh.topic);
+        if (isExactMatch) {
+          existingExactTopics.add(wh.topic);
+        } else {
+          try {
+            const delRes = await fetch(`https://${shop}/admin/api/2024-04/webhooks/${wh.id}.json`, {
+              method: "DELETE",
+              headers: { "X-Shopify-Access-Token": accessToken }
+            });
+            if (delRes.ok) {
+              console.log(`Webhook obsoleto/duplicado eliminado (${wh.topic}, ID ${wh.id}) en ${shop}`);
+            } else {
+              console.warn(`No se pudo eliminar webhook obsoleto ${wh.id} (${wh.topic}) en ${shop}: HTTP ${delRes.status}`);
+            }
+          } catch (delErr) {
+            console.warn(`Excepción eliminando webhook obsoleto ${wh.id}:`, delErr);
+          }
+        }
+      }
+    }
+  } catch (listErr) {
+    console.warn(`Aviso listando webhooks previos para ${shop}:`, listErr);
+  }
+
+  // 2. Registrar únicamente los topics faltantes con la URL vigente
+  const missingTopics = webhookTopics.filter((t) => !existingExactTopics.has(t));
   await Promise.all(
-    webhookTopics.map(async (topic) => {
+    missingTopics.map(async (topic) => {
       try {
         const response = await fetch(`https://${shop}/admin/api/2024-04/webhooks.json`, {
           method: "POST",

@@ -46,6 +46,7 @@ serve(async (req) => {
     const hmacHeader = req.headers.get("x-shopify-hmac-sha256") || "";
     const topic = req.headers.get("x-shopify-topic") || "";
     const shopDomain = req.headers.get("x-shopify-shop-domain") || "";
+    const webhookId = req.headers.get("x-shopify-webhook-id") || "";
 
     if (!hmacHeader || !topic) {
       return new Response("Missing Shopify headers", { status: 400 });
@@ -189,7 +190,7 @@ serve(async (req) => {
       await handleOrderCreate(effectiveMerchantId, effectiveComercio, payload);
     } 
     else if (topic === "orders/updated" || topic === "orders/cancelled") {
-      await handleOrderUpdate(effectiveMerchantId, effectiveComercio, payload, topic);
+      await handleOrderUpdate(effectiveMerchantId, effectiveComercio, payload, topic, webhookId);
     }
     else if (topic === "products/create" || topic === "products/update") {
       await handleProductSave(effectiveMerchantId, effectiveComercio, payload);
@@ -629,7 +630,14 @@ async function handleOrderCreate(merchantId, comercio, order) {
   }
 }
 
-async function handleOrderUpdate(merchantId, comercio, order, topic) {
+async function sha256Hex(input: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function handleOrderUpdate(merchantId, comercio, order, topic, webhookId = "") {
   const finalOrderNumber = await resolveShopifyOrderNumber(comercio, order.name);
   console.log(`[Shopify Webhook] Buscando pedido para actualizar con Ref: ${finalOrderNumber}`);
 
@@ -652,9 +660,49 @@ async function handleOrderUpdate(merchantId, comercio, order, topic) {
   }
 
   const existingRaw = (existingOrder as any).raw_shopify_data || {};
+
+  // Deduplicar reentrega exacta del mismo webhook de Shopify
+  if (webhookId && existingRaw._last_shopify_webhook_id === webhookId) {
+    console.log(`[Shopify Webhook] Webhook duplicado ${webhookId} para ${finalOrderNumber}, omitiendo reprocesamiento.`);
+    return;
+  }
+
   const isWmsItemsEdited = (existingOrder as any).wms_items_edited === true || existingRaw.wms_items_edited === true;
   const isWmsShippingEdited = (existingOrder as any).wms_shipping_edited === true || existingRaw.wms_shipping_edited === true;
   const derivedShopify = deriveShopifyOrderStatusFromPayload(order, (existingOrder as any).shopify_order_status);
+
+  // Detectar cambios en datos de despacho desde Shopify antes de sobrescribir
+  const shippingChangesLogs: string[] = [];
+  if (!isWmsShippingEdited) {
+    const norm = (v: any) => String(v ?? "").trim();
+    const oldAddr = norm((existingOrder as any).shipping_address);
+    const newAddr = norm(order.shipping_address?.address1);
+    if (newAddr && newAddr !== oldAddr) {
+      shippingChangesLogs.push(`Dirección actualizada desde Shopify: "${oldAddr || "Sin dirección"}" → "${newAddr}"`);
+    }
+    const oldComp = norm((existingOrder as any).shipping_complement);
+    const newComp = norm(order.shipping_address?.address2);
+    if (newComp !== oldComp && (newComp || oldComp)) {
+      shippingChangesLogs.push(`Complemento/Depto actualizado desde Shopify: "${oldComp || "-"}" → "${newComp || "-"}"`);
+    }
+    const oldCity = norm((existingOrder as any).shipping_city);
+    const newCity = norm(order.shipping_address?.city);
+    if (newCity && newCity.toLowerCase() !== oldCity.toLowerCase()) {
+      shippingChangesLogs.push(`Comuna/Ciudad actualizada desde Shopify: "${oldCity || "-"}" → "${newCity}"`);
+    }
+    if (order.shipping_address) {
+      const oldName = norm((existingOrder as any).customer_name);
+      const newName = norm(`${order.shipping_address.first_name || ""} ${order.shipping_address.last_name || ""}`);
+      if (newName && newName !== oldName) {
+        shippingChangesLogs.push(`Destinatario actualizado desde Shopify: "${oldName || "-"}" → "${newName}"`);
+      }
+      const oldPhone = norm((existingOrder as any).customer_phone);
+      const newPhone = norm(order.shipping_address.phone);
+      if (newPhone && newPhone !== oldPhone) {
+        shippingChangesLogs.push(`Teléfono actualizado desde Shopify: "${oldPhone || "-"}" → "${newPhone}"`);
+      }
+    }
+  }
 
   // Preparamos datos a actualizar protegiendo modificaciones manuales del WMS
   const currentExtNum = ((existingOrder as any).external_order_number || "").toString().trim();
@@ -688,7 +736,11 @@ async function handleOrderUpdate(merchantId, comercio, order, topic) {
       ...(isWmsItemsEdited ? { wms_items_edited: true } : {}),
       ...(isWmsShippingEdited ? { wms_shipping_edited: true } : {}),
       ...((existingRaw.wms_custom_edited || isWmsItemsEdited || isWmsShippingEdited) ? { wms_custom_edited: true } : {}),
-      ...(existingRaw.wms_manual_edits ? { wms_manual_edits: existingRaw.wms_manual_edits } : {})
+      ...(existingRaw.wms_manual_edits ? { wms_manual_edits: existingRaw.wms_manual_edits } : {}),
+      ...(existingRaw.wms_order_edited ? { wms_order_edited: true } : {}),
+      ...(Array.isArray(existingRaw.wms_edit_history) ? { wms_edit_history: existingRaw.wms_edit_history } : {}),
+      ...(existingRaw._last_items_sync_hash ? { _last_items_sync_hash: existingRaw._last_items_sync_hash } : {}),
+      ...(existingRaw._last_shopify_webhook_id ? { _last_shopify_webhook_id: existingRaw._last_shopify_webhook_id } : {})
     }
   };
 
@@ -825,11 +877,12 @@ async function handleOrderUpdate(merchantId, comercio, order, topic) {
   const paymentStatusChanged = newFinStatus !== oldFinStatus && ['partially_refunded', 'refunded', 'partially_paid'].includes(newFinStatus);
 
   const isCancelled = topic === "orders/cancelled" || (Boolean(order.cancelled_at) && !existingRaw.cancelled_at);
+  const shippingChanged = shippingChangesLogs.length > 0;
 
-  const isRealOrderEdit = itemsChanged || priceChanged || paymentStatusChanged || isCancelled;
+  const isRealOrderEdit = itemsChanged || priceChanged || paymentStatusChanged || isCancelled || shippingChanged;
 
   if (!isRealOrderEdit) {
-    console.log(`[Shopify Webhook] Actualización de pedido ${order.name} sin cambios en ítems ni montos (ej. cambio en estado de preparación, tags o notas). Se omite notificación a WhatsApp.`);
+    console.log(`[Shopify Webhook] Actualización de pedido ${order.name} sin cambios en ítems, despacho ni montos (ej. cambio en estado de preparación, tags o notas). Se omite notificación a WhatsApp.`);
     return;
   }
 
@@ -878,6 +931,33 @@ async function handleOrderUpdate(merchantId, comercio, order, topic) {
       
     if (alertErr) console.error("Error creando alerta:", alertErr);
 
+    // Registrar intento de modificación en order_audit_logs para trazabilidad visible en el detalle
+    try {
+      const pendingChanges: string[] = [...shippingChangesLogs];
+      if (isCancelled) {
+        pendingChanges.push("Pedido marcado como cancelado en Shopify (estado WMS protegido).");
+      }
+      if (itemsChanged) {
+        pendingChanges.push(`Ítems modificados en Shopify mientras el pedido estaba en '${wmsStatus}' (protegido para picking; requiere devolver a 'En procesamiento' y re-sincronizar).`);
+      }
+      if (priceChanged) {
+        pendingChanges.push(`Total en Shopify cambió de $${oldPrice.toLocaleString("es-CL")} a $${newPrice.toLocaleString("es-CL")}.`);
+      }
+      await supabase.from("order_audit_logs").insert([{
+        order_id: existingOrder.id,
+        user_email: "Shopify (Seller)",
+        action: isCancelled ? "Pedido Cancelado en Shopify (Estado WMS Protegido)" : "Pedido Editado en Shopify (Pendiente Re-sync)",
+        details: {
+          source: "shopify",
+          topic,
+          shopify_updated_at: order.updated_at || null,
+          changes: pendingChanges.length > 0 ? pendingChanges : [alertMessage]
+        }
+      }]);
+    } catch (auditProtErr) {
+      console.warn("Aviso registrando audit log de pedido protegido:", auditProtErr);
+    }
+
     // Notificar al grupo de WhatsApp "Gestión Stocka"
     const activeLineItems = (order.line_items || []).filter((i: any) => (i.current_quantity !== undefined ? i.current_quantity : i.quantity) > 0);
     const totalUnitsPrep = activeLineItems.reduce((s: number, i: any) => s + Number(i.current_quantity !== undefined ? i.current_quantity : i.quantity || 0), 0);
@@ -892,6 +972,33 @@ async function handleOrderUpdate(merchantId, comercio, order, topic) {
 
     await notifyWhatsAppGestion(waMsg);
   } else {
+    // Bloqueo atómico optimista por firma de ítems/edición para evitar condiciones de carrera
+    // cuando Shopify dispara 2 webhooks simultáneos (evita que el trigger expand_pack_order_items sume 1+1=2).
+    const editClaimSignature = `${newItemsSig}##${shippingChangesLogs.join("|")}##${isCancelled ? "C" : "A"}`;
+    const itemsSyncHash = await sha256Hex(editClaimSignature);
+    if (!hasNoExistingItems) {
+      const { data: claimedRows, error: claimErr } = await supabase
+        .from("orders")
+        .update({
+          raw_shopify_data: {
+            ...updatedData.raw_shopify_data,
+            _last_items_sync_hash: itemsSyncHash,
+            ...(webhookId ? { _last_shopify_webhook_id: webhookId } : {})
+          }
+        })
+        .eq("id", existingOrder.id)
+        .or(`raw_shopify_data->>_last_items_sync_hash.is.null,raw_shopify_data->>_last_items_sync_hash.neq.${itemsSyncHash}`)
+        .select("id");
+
+      if (!claimErr && (!claimedRows || claimedRows.length === 0)) {
+        console.log(`[Shopify Webhook] Edición ${itemsSyncHash.slice(0, 10)} para ${finalOrderNumber} ya fue procesada concurrentemente por otro webhook. Omitiendo duplicado.`);
+        return;
+      }
+      // Mantener sincronizado updatedData.raw_shopify_data con el hash reclamado
+      updatedData.raw_shopify_data._last_items_sync_hash = itemsSyncHash;
+      if (webhookId) updatedData.raw_shopify_data._last_shopify_webhook_id = webhookId;
+    }
+
     // Si NO está en un estado crítico (está 'En procesamiento' o 'para procesar'), sincronizamos los items del pedido
     // para mantener el WMS actualizado antes de que comience la preparación, protegiendo ediciones manuales granulares.
     
@@ -1060,10 +1167,12 @@ async function handleOrderUpdate(merchantId, comercio, order, topic) {
     const expectedPriceMetaUpdate = new Map<string, { unit_price: number; discount_amount: number; effective_unit_price: number }>();
     const productManualCandidates = new Map<string, Set<string>>();
     const productDisplaySku = new Map<string, string>();
-    const registerProductCandidates = (prodId: string, displaySku: string | null | undefined, candidates: Array<string | null | undefined>) => {
+    const productDisplayName = new Map<string, string>();
+    const registerProductCandidates = (prodId: string, displaySku: string | null | undefined, candidates: Array<string | null | undefined>, displayName?: string | null) => {
       if (!productManualCandidates.has(prodId)) productManualCandidates.set(prodId, new Set<string>());
       const set = productManualCandidates.get(prodId)!;
       if (displaySku && !productDisplaySku.has(prodId)) productDisplaySku.set(prodId, displaySku);
+      if (displayName && !productDisplayName.has(prodId)) productDisplayName.set(prodId, displayName);
       candidates.forEach((c) => {
         const norm = String(c || "").trim().toLowerCase();
         if (norm) set.add(norm);
@@ -1236,7 +1345,8 @@ async function handleOrderUpdate(merchantId, comercio, order, topic) {
         } else {
           const curQty = expectedQuantitiesUpdate.get(product.id) || 0;
           expectedQuantitiesUpdate.set(product.id, curQty + effectiveQty);
-          registerProductCandidates(product.id, product.sku || item.sku || mappedSku, [product.sku, mappedSku, rawSku, cleanSku, varLower]);
+          const itemLabelName = product.name || item.name || item.title || "";
+          registerProductCandidates(product.id, product.sku || item.sku || mappedSku, [product.sku, mappedSku, rawSku, cleanSku, varLower], itemLabelName);
           expectedPriceMetaUpdate.set(product.id, {
             unit_price: grossPrice,
             discount_amount: unitDisc,
@@ -1290,21 +1400,43 @@ async function handleOrderUpdate(merchantId, comercio, order, topic) {
       }
     }
 
-    // Identificar cambios aplicados desde Shopify vs existentes en WMS
+    // Completar SKU y nombre de productos miembros de packs si faltan para los logs legibles
+    const missingLabelProdIds = Array.from(expectedQuantitiesUpdate.keys()).filter((pid) => !productDisplaySku.has(pid));
+    if (missingLabelProdIds.length > 0) {
+      const { data: labelProds } = await supabase
+        .from("products")
+        .select("id, sku, name")
+        .in("id", missingLabelProdIds);
+      (labelProds || []).forEach((lp: any) => {
+        if (lp?.id) {
+          if (lp.sku && !productDisplaySku.has(lp.id)) productDisplaySku.set(lp.id, lp.sku);
+          if (lp.name && !productDisplayName.has(lp.id)) productDisplayName.set(lp.id, lp.name);
+        }
+      });
+    }
+
+    // Identificar cambios aplicados desde Shopify vs existentes en WMS (con SKU y nombre legibles)
     for (const [prodId, expQty] of expectedQuantitiesUpdate.entries()) {
       const rows = existingByProduct.get(prodId) || [];
+      const dispSku = productDisplaySku.get(prodId) || rows[0]?.products?.sku || "";
+      const dispName = productDisplayName.get(prodId) || rows[0]?.products?.name || "";
+      const itemTag = dispSku
+        ? `SKU ${dispSku}${dispName ? ` (${dispName})` : ""}`
+        : (dispName || "Producto");
       if (rows.length === 0) {
-        appliedChangesLogs.push(`Añadido desde Shopify: ${expQty} ud(s)`);
+        appliedChangesLogs.push(`Añadido desde Shopify: ${itemTag} · ${expQty} ud(s)`);
       } else if (rows[0].quantity !== expQty) {
-        appliedChangesLogs.push(`Cantidad actualizada: de ${rows[0].quantity} a ${expQty} ud(s)`);
+        appliedChangesLogs.push(`Cantidad actualizada desde Shopify: ${itemTag} de ${rows[0].quantity} a ${expQty} ud(s)`);
       }
     }
 
     // Conciliar contra existingByProduct consolidando duplicados
+    let insertedAnyNewRow = false;
     for (const [prodId, expQty] of expectedQuantitiesUpdate.entries()) {
       const rows = existingByProduct.get(prodId) || [];
       const priceMeta = expectedPriceMetaUpdate.get(prodId);
       if (rows.length === 0) {
+        insertedAnyNewRow = true;
         await supabase.from("order_items").insert([{
           order_id: existingOrder.id,
           product_id: prodId,
@@ -1338,12 +1470,52 @@ async function handleOrderUpdate(merchantId, comercio, order, topic) {
         for (const row of rows) {
           await supabase.from("order_items").delete().eq("id", row.id);
           const pSku = row.products?.sku;
+          const pName = row.products?.name;
           if (pSku) {
             deletedSkusSet.add(pSku.trim());
-            appliedChangesLogs.push(`Eliminado por Shopify: SKU ${pSku.trim()} (${row.quantity} ud)`);
+            appliedChangesLogs.push(`Eliminado por Shopify: SKU ${pSku.trim()}${pName ? ` (${pName})` : ""} · ${row.quantity} ud(s)`);
           }
         }
       }
+    }
+
+    // 5.5. Verificación post-conciliación idempotente: si hubo inserciones nuevas y otro proceso concurrente
+    // provocó que el trigger expand_pack_order_items() sumara cantidades (ej. 1+1=2), normalizar a la cantidad exacta.
+    if (insertedAnyNewRow && expectedQuantitiesUpdate.size > 0) {
+      const { data: verifyRows } = await supabase
+        .from("order_items")
+        .select("id, product_id, quantity, is_gift, campaign_id, tag")
+        .eq("order_id", existingOrder.id);
+
+      const verifyByProd = new Map<string, any[]>();
+      (verifyRows || []).forEach((r: any) => {
+        if (r.is_gift || r.campaign_id || r.tag === "Campaña") return;
+        if (!verifyByProd.has(r.product_id)) verifyByProd.set(r.product_id, []);
+        verifyByProd.get(r.product_id)!.push(r);
+      });
+
+      for (const [prodId, expQty] of expectedQuantitiesUpdate.entries()) {
+        const rows = verifyByProd.get(prodId) || [];
+        if (rows.length > 0) {
+          if (Number(rows[0].quantity) !== Number(expQty)) {
+            console.warn(`[Shopify Webhook] Post-check corrigiendo cantidad concurrente para product_id=${prodId} en ${finalOrderNumber}: ${rows[0].quantity} -> ${expQty}`);
+            await supabase.from("order_items").update({ quantity: expQty }).eq("id", rows[0].id);
+          }
+          if (rows.length > 1) {
+            for (let k = 1; k < rows.length; k++) {
+              await supabase.from("order_items").delete().eq("id", rows[k].id);
+            }
+          }
+        }
+      }
+    }
+
+    // Incorporar cambios de despacho o monto si existieron
+    if (shippingChangesLogs.length > 0) {
+      appliedChangesLogs.push(...shippingChangesLogs);
+    }
+    if (!isWmsItemsEdited && priceChanged) {
+      appliedChangesLogs.push(`Total actualizado desde Shopify: $${oldPrice.toLocaleString("es-CL")} → $${newPrice.toLocaleString("es-CL")}`);
     }
 
     // Asegurar que deletedSkusSet no incluya SKUs que aún tienen unidades activas
@@ -1358,17 +1530,58 @@ async function handleOrderUpdate(merchantId, comercio, order, topic) {
       totalUpdatedUnits += qty;
     }
 
+    const hasEffectiveChanges = appliedChangesLogs.length > 0 || isCancelled;
+    const prevEditHistory = Array.isArray(existingRaw.wms_edit_history) ? existingRaw.wms_edit_history : [];
+    const nextEditHistory = hasEffectiveChanges
+      ? [
+          ...prevEditHistory,
+          {
+            at: new Date().toISOString(),
+            source: "shopify",
+            by: "Shopify (Seller)",
+            action: isCancelled ? "Pedido Cancelado en Shopify" : "Pedido Editado en Shopify",
+            changes: appliedChangesLogs.length > 0 ? appliedChangesLogs : ["Pedido marcado como cancelado en Shopify."]
+          }
+        ].slice(-20)
+      : prevEditHistory;
+
     const orderUpdatePayload: Record<string, any> = {
       cantidad: totalUpdatedUnits
     };
     if (!isWmsItemsEdited) {
       orderUpdatePayload.total_value = order.current_total_price;
     }
+    if (hasEffectiveChanges) {
+      orderUpdatePayload.raw_shopify_data = {
+        ...updatedData.raw_shopify_data,
+        wms_order_edited: true,
+        wms_edit_history: nextEditHistory
+      };
+    }
 
     await supabase
       .from("orders")
       .update(orderUpdatePayload)
       .eq("id", existingOrder.id);
+
+    if (hasEffectiveChanges) {
+      try {
+        await supabase.from("order_audit_logs").insert([{
+          order_id: existingOrder.id,
+          user_email: "Shopify (Seller)",
+          action: isCancelled ? "Pedido Cancelado en Shopify" : "Pedido Editado en Shopify",
+          details: {
+            source: "shopify",
+            topic,
+            shopify_updated_at: order.updated_at || null,
+            changes: appliedChangesLogs.length > 0 ? appliedChangesLogs : ["Pedido marcado como cancelado en Shopify."],
+            ...(protectedManualLogs.length > 0 ? { protected_manual: protectedManualLogs } : {})
+          }
+        }]);
+      } catch (auditErr) {
+        console.warn("Aviso registrando order_audit_logs en shopify-webhook:", auditErr);
+      }
+    }
 
     const deletedSkusList = Array.from(deletedSkusSet);
     const deletedSkusText = deletedSkusList.length > 0 
@@ -1378,7 +1591,7 @@ async function handleOrderUpdate(merchantId, comercio, order, topic) {
 
     console.log(`Ítems actualizados con éxito para el pedido ${order.name} en estado En procesamiento.`);
 
-    if (appliedChangesLogs.length > 0 || isCancelled) {
+    if (hasEffectiveChanges) {
       // Notificar al grupo de WhatsApp "Gestión Stocka" solo si hubo cambios efectivos aplicados en esta ejecución
       const formattedPrice = Number(order.current_total_price || order.total_price || 0).toLocaleString('es-CL');
       let waMsg = `ℹ️ *Pedido Actualizado desde Shopify*\n\n` +
