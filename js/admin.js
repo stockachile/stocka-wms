@@ -15140,6 +15140,107 @@ async function renderAdminOrders() {
       return order._wmsSlaInfo;
     };
 
+    window.getOrderSlaStatusInfo = function(order) {
+      if (!order) return null;
+      const slaInfo = window.getOrderSlaInfo ? window.getOrderSlaInfo(order) : null;
+      if (!slaInfo || !slaInfo.hasSla || !slaInfo.date) return null;
+
+      const wmsState = String(order.estado_wms || '').trim();
+      const wmsStateLower = wmsState.toLowerCase();
+      const statusLower = String(order.status || '').trim().toLowerCase();
+      if (wmsStateLower === 'cancelado' || wmsStateLower === 'archivado' || statusLower === 'cancelado') {
+        return null;
+      }
+
+      const dateParts = String(slaInfo.date).split('-').map(n => parseInt(n, 10));
+      if (dateParts.length !== 3 || dateParts.some(isNaN)) return null;
+      const [day, month, rawYear] = dateParts;
+      const fullYear = rawYear < 100 ? 2000 + rawYear : rawYear;
+
+      let hour = 23;
+      let minute = 59;
+      let second = 59;
+      let ms = 999;
+      if (slaInfo.time) {
+        const timeParts = String(slaInfo.time).split(':').map(n => parseInt(n, 10));
+        if (timeParts.length >= 2 && !isNaN(timeParts[0]) && !isNaN(timeParts[1])) {
+          hour = timeParts[0];
+          minute = timeParts[1];
+          second = 0;
+          ms = 0;
+        }
+      }
+
+      const deadlineDate = new Date(fullYear, month - 1, day, hour, minute, second, ms);
+      if (isNaN(deadlineDate.getTime())) return null;
+
+      const isAtLeastPicked =
+        wmsStateLower === 'pickeado' ||
+        wmsStateLower === 'listo para retiro' ||
+        wmsStateLower === 'despachado' ||
+        wmsStateLower === 'entregado';
+
+      const diffMs = deadlineDate.getTime() - Date.now();
+      const formatDuration = (deltaMs) => {
+        const absMin = Math.max(1, Math.round(Math.abs(deltaMs) / 60000));
+        const days = Math.floor(absMin / 1440);
+        const hrs = Math.floor((absMin % 1440) / 60);
+        const mins = absMin % 60;
+        if (days > 0) return hrs > 0 ? `${days}d ${hrs}h` : `${days}d`;
+        if (hrs > 0) return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
+        return `${mins}m`;
+      };
+
+      if (isAtLeastPicked) {
+        return {
+          status: 'on_time',
+          label: 'A TIEMPO',
+          tagKey: 'SLA: A TIEMPO',
+          icon: 'ri-checkbox-circle-line',
+          bg: '#ecfdf5',
+          color: '#047857',
+          border: '#6ee7b7',
+          iconColor: '#059669',
+          activeOutline: '#059669',
+          tooltip: `SLA a tiempo (${slaInfo.slaKey}) · Estado WMS: ${wmsState || 'Pickeado'} (Clic para filtrar)`
+        };
+      }
+
+      if (diffMs < 0) {
+        return {
+          status: 'overdue',
+          label: 'ATRASADO',
+          tagKey: 'SLA: ATRASADO',
+          icon: 'ri-error-warning-fill',
+          bg: '#fef2f2',
+          color: '#b91c1c',
+          border: '#fca5a5',
+          iconColor: '#dc2626',
+          activeOutline: '#dc2626',
+          tooltip: `SLA atrasado hace ${formatDuration(diffMs)} · Límite: ${slaInfo.slaKey} · Pendiente de pickeo (Clic para filtrar)`
+        };
+      }
+
+      const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+      if (diffMs < TWO_HOURS_MS) {
+        return {
+          status: 'due_soon',
+          label: 'POR VENCER',
+          tagKey: 'SLA: POR VENCER',
+          icon: 'ri-alarm-warning-line',
+          bg: '#fffbeb',
+          color: '#b45309',
+          border: '#fcd34d',
+          iconColor: '#d97706',
+          activeOutline: '#d97706',
+          tooltip: `SLA por vencer en ${formatDuration(diffMs)} (< 2h) · Límite: ${slaInfo.slaKey} · Pendiente de pickeo (Clic para filtrar)`
+        };
+      }
+
+      // Faltan 2 horas o más y aún no está pickeado: no marcar ni A tiempo ni Por vencer
+      return null;
+    };
+
     window.getOrderDeliveryTypeInfo = function(order) {
       if (!order) return null;
       if (order._wmsDeliveryTypeInfo !== undefined) return order._wmsDeliveryTypeInfo;
@@ -15155,6 +15256,7 @@ async function renderAdminOrders() {
       const platform = String(order.external_platform || order.origen || '').toLowerCase().trim();
       const isMeli = platform.includes('meli') || platform.includes('mercadolibre') || operadorUpper.includes('MERCADOLIBRE') || courierUpper.includes('MERCADOLIBRE') || !!order.raw_meli_data;
       const isFalabella = platform.includes('falabella') || operadorUpper.includes('FALABELLA') || courierUpper.includes('FALABELLA') || !!order.raw_falabella_data;
+      const isParis = platform.includes('paris') || platform.includes('parís') || operadorUpper.includes('PARIS') || courierUpper.includes('PARIS') || !!order.raw_paris_data;
 
       const rawMeliObj = Array.isArray(order.raw_meli_data) ? order.raw_meli_data[0] : order.raw_meli_data;
       const rawMeliLogistic = String(
@@ -15282,7 +15384,7 @@ async function renderAdminOrders() {
         isMarketplace = true;
       }
       // 8. FALABELLA DIRECTO / DESPACHO FALABELLA
-      else if (isFalabella || methodUpper.includes('FALABELLA DIRECTO') || (methodUpper.includes('DIRECTO') && !isMeli)) {
+      else if (isFalabella || methodUpper.includes('FALABELLA DIRECTO') || (methodUpper.includes('DIRECTO') && !isMeli && !isParis)) {
         key = 'FALABELLA_DIRECTO';
         label = 'FAL · DIRECTO';
         filterName = 'Falabella - Directo';
@@ -15290,6 +15392,56 @@ async function renderAdminOrders() {
         bg = '#ecfdf5';
         text = '#065f46';
         border = '#6ee7b7';
+        isMarketplace = true;
+      }
+      // 8.2 PARIS (Cencosud)
+      else if (isParis && (
+        methodUpper.includes('CENTRO DE ENVIO') ||
+        methodUpper.includes('CENTRO DE ENVÍO') ||
+        methodUpper.includes('CENTRO ENVIO') ||
+        methodUpper.includes('CENTRO ENVÍO') ||
+        methodUpper.includes('CROSSDOCK') ||
+        methodUpper.includes('CROSS DOCK') ||
+        methodUpper.includes('CROSS-DOCK') ||
+        agendaUpper.includes('CENTRO DE ENVIOS')
+      )) {
+        key = 'PARIS_CENTRO_ENVIOS';
+        label = 'PARIS · CENTRO DE ENVÍOS';
+        filterName = 'Paris - Centro de Envíos';
+        icon = 'ri-community-line';
+        bg = '#e0f2fe';
+        text = '#0284c7';
+        border = '#7dd3fc';
+        isMarketplace = true;
+      }
+      else if (isParis && (methodUpper.includes('DROPSHIP') || methodUpper.includes('DROP-SHIP') || methodUpper.includes('DROP SHIP'))) {
+        key = 'PARIS_DROPSHIPPING';
+        label = 'PARIS · DROPSHIPPING';
+        filterName = 'Paris - Dropshipping';
+        icon = 'ri-send-plane-line';
+        bg = '#f3e8ff';
+        text = '#6b21a8';
+        border = '#d8b4fe';
+        isMarketplace = true;
+      }
+      else if (isParis && (methodUpper.includes('RETIRO') || agendaUpper.includes('RETIRO'))) {
+        key = 'PARIS_RETIRO';
+        label = 'PARIS · RETIRO';
+        filterName = 'Paris - Retiro en Tienda';
+        icon = 'ri-store-2-line';
+        bg = '#fef3c7';
+        text = '#b45309';
+        border = '#fde68a';
+        isMarketplace = true;
+      }
+      else if (isParis) {
+        key = 'PARIS';
+        label = 'PARIS';
+        filterName = 'Paris';
+        icon = 'ri-store-3-line';
+        bg = '#e0f2fe';
+        text = '#0284c7';
+        border = '#7dd3fc';
         isMarketplace = true;
       }
       // 8.5 SHOP POINT (POS) / COMPRA EN BODEGA
@@ -15365,7 +15517,7 @@ async function renderAdminOrders() {
         color: text,
         border,
         isMarketplace,
-        platform: isMeli ? 'MercadoLibre' : (isFalabella ? 'Falabella' : 'Otro')
+        platform: isMeli ? 'MercadoLibre' : (isFalabella ? 'Falabella' : (isParis ? 'Paris' : 'Otro'))
       };
 
       return order._wmsDeliveryTypeInfo;
@@ -15522,10 +15674,14 @@ async function renderAdminOrders() {
         });
       }
 
-      // 13. SLA (Marketplaces como Falabella, MercadoLibre)
+      // 13. SLA (Marketplaces como Falabella, MercadoLibre, Paris)
       const slaInfo = window.getOrderSlaInfo ? window.getOrderSlaInfo(order) : null;
       if (slaInfo && slaInfo.hasSla) {
         tags.add(`SLA: ${slaInfo.slaKey}`);
+        const slaStatusInfo = window.getOrderSlaStatusInfo ? window.getOrderSlaStatusInfo(order) : null;
+        if (slaStatusInfo && slaStatusInfo.tagKey) {
+          tags.add(slaStatusInfo.tagKey);
+        }
       }
 
       // 14. Tipo de Entrega (Marketplaces: FLEX, Centro de Envíos, Dropshipping, etc.)
@@ -15702,13 +15858,22 @@ async function renderAdminOrders() {
         ...otherKnownTags.map(t => t.key)
       ]);
 
+      const slaStatusTags = [
+        { key: 'SLA: ATRASADO', label: 'SLA: ATRASADO', icon: '🚨' },
+        { key: 'SLA: POR VENCER', label: 'SLA: POR VENCER', icon: '⏳' },
+        { key: 'SLA: A TIEMPO', label: 'SLA: A TIEMPO', icon: '✅' }
+      ];
+      const slaStatusKeys = new Set(slaStatusTags.map(t => t.key));
+
       const slaTags = [];
       const deliveryTypeTags = [];
       const optirouteRouteTags = [];
       const customPlatformTags = [];
       tagCounts.forEach((count, tagKey) => {
         if (tagKey.startsWith('SLA:')) {
-          slaTags.push({ key: tagKey, label: tagKey, icon: '⏰' });
+          if (!slaStatusKeys.has(tagKey)) {
+            slaTags.push({ key: tagKey, label: tagKey, icon: '⏰' });
+          }
         } else if (tagKey.startsWith('ENTREGA:')) {
           deliveryTypeTags.push({ key: tagKey, label: tagKey.replace(/^ENTREGA:\s*/, ''), icon: '🚚' });
         } else if (tagKey.startsWith('Ruta Optiroute:')) {
@@ -15739,8 +15904,9 @@ async function renderAdminOrders() {
       if (deliveryTypeTags.length > 0) {
         html += buildOptgroup('Tipo de Entrega (Marketplaces)', deliveryTypeTags);
       }
-      if (slaTags.length > 0) {
-        html += buildOptgroup('Compromiso SLA (Marketplaces)', slaTags);
+      const allSlaTags = [...slaStatusTags, ...slaTags];
+      if (allSlaTags.some(item => (tagCounts.get(item.key) || 0) > 0)) {
+        html += buildOptgroup('Compromiso SLA (Marketplaces)', allSlaTags);
       }
       html += buildOptgroup('Etiquetas del Pedido', orderPillTags);
       html += buildOptgroup('Solicitudes de Picking', pickingRequestTags);
@@ -15998,6 +16164,35 @@ async function renderAdminOrders() {
         <!-- Barra Superior: Buscador y Tarjetas de KPI Compactas -->
         <style>
         /* Estilos para Corte de Tabla y Filas de Pedidos Rezagados (> Rango de Fechas) */
+        /* Contraste visual para la barra de tags debajo de cada pedido */
+        .wms-admin-orders-table > tbody > tr.order-badges-row:not(.wms-overdue-badges-row):not(.wms-hold-badges-row) > td {
+          background-color: #f4f7fb !important;
+          border-top: 1px dashed rgba(148, 163, 184, 0.42) !important;
+          border-bottom: 1.5px solid #cbd5e1 !important;
+          padding: 0.4rem 1.25rem 0.46rem 3.4rem !important;
+        }
+        [data-theme="dark"] .wms-admin-orders-table > tbody > tr.order-badges-row:not(.wms-overdue-badges-row):not(.wms-hold-badges-row) > td {
+          background-color: rgba(15, 23, 42, 0.62) !important;
+          border-top: 1px dashed rgba(148, 163, 184, 0.18) !important;
+          border-bottom: 1.5px solid #1e293b !important;
+        }
+        .wms-admin-orders-table > tbody > tr.order-badges-row.wms-hold-badges-row > td {
+          background-color: rgba(245, 158, 11, 0.11) !important;
+          border-top: 1px dashed rgba(217, 119, 6, 0.35) !important;
+          border-bottom: 1.5px solid rgba(217, 119, 6, 0.35) !important;
+          padding: 0.4rem 1.25rem 0.46rem 3.4rem !important;
+        }
+        .wms-admin-orders-table > tbody > tr.order-row:hover + tr.order-badges-row:not(.wms-overdue-badges-row):not(.wms-hold-badges-row) > td,
+        .wms-admin-orders-table > tbody > tr.order-badges-row:not(.wms-overdue-badges-row):not(.wms-hold-badges-row):hover > td {
+          background-color: #e9eff7 !important;
+        }
+        [data-theme="dark"] .wms-admin-orders-table > tbody > tr.order-row:hover + tr.order-badges-row:not(.wms-overdue-badges-row):not(.wms-hold-badges-row) > td,
+        [data-theme="dark"] .wms-admin-orders-table > tbody > tr.order-badges-row:not(.wms-overdue-badges-row):not(.wms-hold-badges-row):hover > td {
+          background-color: #1b273c !important;
+        }
+        .wms-admin-orders-table > tbody > tr.order-badges-row .badge {
+          margin-top: 0 !important;
+        }
         .wms-admin-orders-table > tbody > tr.wms-overdue-divider-row > td {
           padding: 0 !important;
           border-top: 3px solid #64748b !important;
@@ -17452,7 +17647,14 @@ window.getWmsFilteredOrders = function(excludeColKey = null, forTab = null, opti
 
     if (window.wmsActiveSlaFilter) {
       const slaInfo = window.getOrderSlaInfo ? window.getOrderSlaInfo(order) : null;
-      if (!slaInfo || !slaInfo.hasSla || slaInfo.slaKey !== window.wmsActiveSlaFilter) return false;
+      if (!slaInfo || !slaInfo.hasSla) return false;
+      const activeSlaUpper = String(window.wmsActiveSlaFilter).trim().toUpperCase();
+      if (activeSlaUpper === 'A TIEMPO' || activeSlaUpper === 'POR VENCER' || activeSlaUpper === 'ATRASADO') {
+        const slaStatusInfo = window.getOrderSlaStatusInfo ? window.getOrderSlaStatusInfo(order) : null;
+        if (!slaStatusInfo || slaStatusInfo.label.toUpperCase() !== activeSlaUpper) return false;
+      } else if (slaInfo.slaKey !== window.wmsActiveSlaFilter) {
+        return false;
+      }
     }
 
     if (window.wmsActiveDeliveryTypeFilter) {
@@ -17926,13 +18128,54 @@ window.applyWmsFiltersAndRender = function() {
   const slaBannerContainer = document.getElementById('wms-active-sla-filter-container');
   if (slaBannerContainer) {
     if (window.wmsActiveSlaFilter) {
+      const slaFilterUpper = String(window.wmsActiveSlaFilter).trim().toUpperCase();
+      let slaBanBg = '#fffbeb';
+      let slaBanBorder = '#fde68a';
+      let slaBanText = '#92400e';
+      let slaBanStrong = '#b45309';
+      let slaBanIcon = 'ri-alarm-warning-line';
+      let slaBanIconColor = '#d97706';
+      let slaBanPillBg = 'rgba(217, 119, 6, 0.15)';
+      let slaBanPillBorder = 'rgba(217, 119, 6, 0.25)';
+      let slaBanBtnBg = '#fef3c7';
+      let slaBanBtnBorder = '#fcd34d';
+      let slaBanPrefix = 'Compromiso SLA';
+
+      if (slaFilterUpper === 'A TIEMPO') {
+        slaBanBg = '#ecfdf5';
+        slaBanBorder = '#a7f3d0';
+        slaBanText = '#065f46';
+        slaBanStrong = '#047857';
+        slaBanIcon = 'ri-checkbox-circle-line';
+        slaBanIconColor = '#059669';
+        slaBanPillBg = 'rgba(5, 150, 105, 0.14)';
+        slaBanPillBorder = 'rgba(5, 150, 105, 0.28)';
+        slaBanBtnBg = '#d1fae5';
+        slaBanBtnBorder = '#6ee7b7';
+        slaBanPrefix = 'Estado SLA';
+      } else if (slaFilterUpper === 'ATRASADO') {
+        slaBanBg = '#fef2f2';
+        slaBanBorder = '#fecaca';
+        slaBanText = '#991b1b';
+        slaBanStrong = '#b91c1c';
+        slaBanIcon = 'ri-error-warning-fill';
+        slaBanIconColor = '#dc2626';
+        slaBanPillBg = 'rgba(220, 38, 38, 0.14)';
+        slaBanPillBorder = 'rgba(220, 38, 38, 0.28)';
+        slaBanBtnBg = '#fee2e2';
+        slaBanBtnBorder = '#fca5a5';
+        slaBanPrefix = 'Estado SLA';
+      } else if (slaFilterUpper === 'POR VENCER') {
+        slaBanPrefix = 'Estado SLA';
+      }
+
       slaBannerContainer.innerHTML = `
-        <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: var(--radius-md); padding: 0.55rem 0.95rem; margin-bottom: 0.85rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; box-shadow: var(--shadow-sm);">
-          <div style="display: flex; align-items: center; gap: 0.55rem; color: #92400e; font-size: 0.85rem; font-weight: 500;">
-            <i class="ri-alarm-warning-line" style="font-size: 1.15rem; color: #d97706; flex-shrink: 0;"></i>
-            <span>Filtrando por Compromiso SLA: <strong style="color: #b45309; font-weight: 700;">${window.wmsActiveSlaFilter}</strong> <span style="background: rgba(217, 119, 6, 0.15); color: #b45309; border: 1px solid rgba(217, 119, 6, 0.25); padding: 0.1rem 0.45rem; border-radius: 9999px; font-size: 0.75rem; font-weight: 700; margin-left: 0.35rem;">${filtered.length} pedidos</span></span>
+        <div style="background: ${slaBanBg}; border: 1px solid ${slaBanBorder}; border-radius: var(--radius-md); padding: 0.55rem 0.95rem; margin-bottom: 0.85rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; box-shadow: var(--shadow-sm);">
+          <div style="display: flex; align-items: center; gap: 0.55rem; color: ${slaBanText}; font-size: 0.85rem; font-weight: 500;">
+            <i class="${slaBanIcon}" style="font-size: 1.15rem; color: ${slaBanIconColor}; flex-shrink: 0;"></i>
+            <span>Filtrando por ${slaBanPrefix}: <strong style="color: ${slaBanStrong}; font-weight: 700;">${window.wmsActiveSlaFilter}</strong> <span style="background: ${slaBanPillBg}; color: ${slaBanStrong}; border: 1px solid ${slaBanPillBorder}; padding: 0.1rem 0.45rem; border-radius: 9999px; font-size: 0.75rem; font-weight: 700; margin-left: 0.35rem;">${filtered.length} pedidos</span></span>
           </div>
-          <button type="button" onclick="window.filterByOrderSla(null, event)" class="btn" style="background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; padding: 0.25rem 0.65rem; font-size: 0.75rem; font-weight: 600; border-radius: var(--radius-sm); cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem; transition: all 0.15s;" title="Quitar filtro de SLA">
+          <button type="button" onclick="window.filterByOrderSla(null, event)" class="btn" style="background: ${slaBanBtnBg}; color: ${slaBanStrong}; border: 1px solid ${slaBanBtnBorder}; padding: 0.25rem 0.65rem; font-size: 0.75rem; font-weight: 600; border-radius: var(--radius-sm); cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem; transition: all 0.15s;" title="Quitar filtro de SLA">
             <i class="ri-close-circle-line" style="font-size: 0.9rem;"></i> Quitar filtro SLA
           </button>
         </div>
@@ -19675,7 +19918,9 @@ window.applyWmsFiltersAndRender = function() {
     }
 
     const slaInfo = window.getOrderSlaInfo ? window.getOrderSlaInfo(order) : null;
+    const slaStatusInfo = (slaInfo && slaInfo.hasSla && window.getOrderSlaStatusInfo) ? window.getOrderSlaStatusInfo(order) : null;
     const isSlaActive = !!(slaInfo && slaInfo.hasSla && window.wmsActiveSlaFilter && (window.wmsActiveSlaFilter === slaInfo.slaKey || window.wmsActiveSlaFilter === slaInfo.date));
+    const isSlaStatusActive = !!(slaStatusInfo && window.wmsActiveSlaFilter && String(window.wmsActiveSlaFilter).trim().toUpperCase() === slaStatusInfo.label.toUpperCase());
 
     let displayShipMethod = order.shipping_method || '-';
     let slaCellBadgesHtml = '';
@@ -19697,11 +19942,19 @@ window.applyWmsFiltersAndRender = function() {
         ` : ''}
       `;
 
-      slaBadgeHtml = `
-        <span class="badge wms-sla-tag ${activeClass}" onclick="window.filterByOrderSla('${safeSlaKey}', event)" style="background-color: #fffbeb; color: #b45309; border: 1px solid #fde68a; font-size: 0.65rem; font-weight: 700; padding: 0.12rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer; letter-spacing: 0.2px;" title="Compromiso SLA: ${slaInfo.slaKey} (Clic para filtrar)">
-          <i class="ri-alarm-warning-line" style="color: #d97706; font-size: 0.75rem;"></i> SLA: ${slaInfo.date}${slaInfo.time ? ' ' + slaInfo.time : ''}
-        </span>
-      `;
+      if (slaStatusInfo) {
+        const statusActiveClass = isSlaStatusActive ? 'wms-sla-status-active' : '';
+        const safeStatusLabel = slaStatusInfo.label.replace(/'/g, "\\'").replace(/"/g, '&quot;');
+        const safeStatusTooltip = slaStatusInfo.tooltip.replace(/"/g, '&quot;');
+        const activeOutlineStyle = isSlaStatusActive
+          ? `outline: 2px solid ${slaStatusInfo.activeOutline}; box-shadow: 0 0 6px ${slaStatusInfo.activeOutline}66;`
+          : '';
+        slaBadgeHtml = `
+          <span class="badge wms-sla-tag ${statusActiveClass}" onclick="window.filterByOrderSla('${safeStatusLabel}', event)" style="background-color: ${slaStatusInfo.bg}; color: ${slaStatusInfo.color}; border: 1px solid ${slaStatusInfo.border}; font-size: 0.65rem; font-weight: 800; padding: 0.14rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer; letter-spacing: 0.2px; ${activeOutlineStyle}" title="${safeStatusTooltip}">
+            <i class="${slaStatusInfo.icon}" style="color: ${slaStatusInfo.iconColor}; font-size: 0.75rem;"></i> SLA: ${slaStatusInfo.label}
+          </span>
+        `;
+      }
     }
 
     const dtInfo = window.getOrderDeliveryTypeInfo ? window.getOrderDeliveryTypeInfo(order) : null;
@@ -20439,10 +20692,10 @@ window.applyWmsFiltersAndRender = function() {
         </td>
         <td style="text-align: center; vertical-align: middle;">${periodHtml}</td>
       </tr>
-      <tr id="badges-row-${order.id}" class="order-badges-row ${isOverdueItem ? 'wms-overdue-badges-row' : ''}" style="transition: background-color 0.2s; ${isOrderHeldNow ? 'background-color: rgba(245, 158, 11, 0.065); box-shadow: inset 4px 0 0 #d97706;' : ''}">
-        <td colspan="13" style="padding: 0rem 1.25rem 0.65rem 3.4rem; text-align: left;">
+      <tr id="badges-row-${order.id}" class="order-badges-row ${isOverdueItem ? 'wms-overdue-badges-row' : ''} ${isOrderHeldNow ? 'wms-hold-badges-row' : ''}" style="transition: background-color 0.2s; ${isOrderHeldNow ? 'box-shadow: inset 4px 0 0 #d97706;' : ''}">
+        <td colspan="13" style="padding: 0.4rem 1.25rem 0.46rem 3.4rem; text-align: left;">
           <div style="display:flex; flex-wrap:wrap; gap:0.35rem; align-items:center;">
-            ${wmsHoldBadgeHtml}${isOrderFinalDelivered ? `<span class="badge" style="background-color: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; letter-spacing: 0.25px;" title="Seguimiento cerrado · Snapshot 360° guardado en BD sin nuevas consultas externas"><i class="ri-shield-check-fill" style="color: #059669; font-size: 0.76rem;"></i> FINALIZADO · SNAPSHOT SELLADO</span>` : ''}${overdueRowBadgeHtml}${categoryBadgeHtml}${(window.getConsolidationBadgeHtml ? window.getConsolidationBadgeHtml(order) : '')}${optirouteBadgesHtml}${exportBadgeHtml}${deliveryTypeBadgeHtml}${slaBadgeHtml}${packBadgeHtml}${(window.renderOrderCartpaperBoxBadgeHtml ? window.renderOrderCartpaperBoxBadgeHtml(order) : '')}${qtyMismatchBadgeHtml}${editedBadgeHtml}${shipmentBadgeHtml}${pickerBadgeHtml}${stockWarehouseBadgeHtml}${overdemandBadgeHtml}${stockAlertBadgeHtml}${paymentBadgeHtml}${fulfillmentBadgeHtml}${cancelBadgeHtml}${noteBadgeHtml}${adminNoteBadgeHtml}${(window.getSplitBadgeHtml ? window.getSplitBadgeHtml(order) : '')}${(window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(order) : '')}
+            ${wmsHoldBadgeHtml}${isOrderFinalDelivered ? `<span class="badge" style="background-color: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; letter-spacing: 0.25px;" title="Seguimiento cerrado · Snapshot 360° guardado en BD sin nuevas consultas externas"><i class="ri-shield-check-fill" style="color: #059669; font-size: 0.76rem;"></i> FINALIZADO · SNAPSHOT SELLADO</span>` : ''}${overdueRowBadgeHtml}${categoryBadgeHtml}${(window.getConsolidationBadgeHtml ? window.getConsolidationBadgeHtml(order) : '')}${optirouteBadgesHtml}${exportBadgeHtml}${slaBadgeHtml}${packBadgeHtml}${(window.renderOrderCartpaperBoxBadgeHtml ? window.renderOrderCartpaperBoxBadgeHtml(order) : '')}${qtyMismatchBadgeHtml}${editedBadgeHtml}${shipmentBadgeHtml}${pickerBadgeHtml}${stockWarehouseBadgeHtml}${overdemandBadgeHtml}${stockAlertBadgeHtml}${paymentBadgeHtml}${fulfillmentBadgeHtml}${cancelBadgeHtml}${noteBadgeHtml}${adminNoteBadgeHtml}${(window.getSplitBadgeHtml ? window.getSplitBadgeHtml(order) : '')}${(window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(order) : '')}
           </div>
         </td>
       </tr>
