@@ -611,6 +611,20 @@ async function syncOrders(integration) {
         if (insErr || !newOrder) {
           const errMsg = insErr ? insErr.message : 'No se retornaron datos';
           const isCollision = insErr?.code === '23505' || /unique_orders_comercio_clean_number|duplicate key/i.test(errMsg);
+          if (isCollision && order.id) {
+            const { data: sameShopifyOrder } = await supabase
+              .from('orders')
+              .select('id, external_order_number')
+              .eq('comercio', comercio)
+              .filter('raw_shopify_data->>id', 'eq', String(order.id))
+              .limit(1)
+              .maybeSingle();
+
+            if (sameShopifyOrder) {
+              console.log(`ℹ️ [Sync Shopify] Pedido ${finalOrderNumber} (ID ${order.id}) ya fue insertado concurrentemente por webhook (${sameShopifyOrder.id}). Omitiendo falso error de colisión.`);
+              continue;
+            }
+          }
           console.error(
             isCollision
               ? `❌ [Colisión de folio] No se pudo insertar pedido ${finalOrderNumber} (Shopify ${order.name}, ID ${order.id}): ${errMsg}`

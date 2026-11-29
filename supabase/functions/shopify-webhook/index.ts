@@ -386,25 +386,80 @@ async function handleOrderCreate(merchantId, comercio, order) {
   if (orderErr || !newOrder) {
     const errMsg = orderErr?.message || "No se retornaron datos al insertar";
     const isCollision = orderErr?.code === "23505" || /unique_orders_comercio_clean_number|duplicate key/i.test(errMsg);
-    console.error(`[Shopify Webhook] Error creando pedido ${finalOrderNumber} (${comercio}):`, orderErr);
+
     if (isCollision) {
+      // Verificar si la colisión es en realidad una race condition entre webhooks simultáneos
+      // (p. ej. orders/create + orders/updated o sync_shopify) insertando el MISMO pedido Shopify.
+      if (shopifyOrderIdStr) {
+        const { data: sameShopifyOrder } = await supabase
+          .from("orders")
+          .select("id, external_order_number, external_platform")
+          .eq("comercio", comercio)
+          .filter("raw_shopify_data->>id", "eq", shopifyOrderIdStr)
+          .limit(1)
+          .maybeSingle();
+
+        if (sameShopifyOrder) {
+          console.log(
+            `[Shopify Webhook] Inserción concurrente idempotente para ${finalOrderNumber} (Shopify ID ${shopifyOrderIdStr}); ya existe en WMS como ${sameShopifyOrder.external_order_number} (${sameShopifyOrder.id}). Omitiendo alerta de colisión.`
+          );
+          return;
+        }
+      }
+
+      // Buscar el pedido existente que bloquea los mismos dígitos (y doble chequeo defensivo del Shopify ID)
+      const cleanDigits = String(finalOrderNumber || order.name || "").replace(/\D/g, "");
+      let collidingOrder: any = null;
+      if (cleanDigits) {
+        const { data: candidates } = await supabase
+          .from("orders")
+          .select("id, external_order_number, external_platform, estado_wms, status, raw_shopify_data")
+          .eq("comercio", comercio)
+          .ilike("external_order_number", `%${cleanDigits}%`)
+          .limit(20);
+
+        if (Array.isArray(candidates) && candidates.length > 0) {
+          const sameByCandidate = shopifyOrderIdStr
+            ? candidates.find((c: any) => String(c.raw_shopify_data?.id || "") === shopifyOrderIdStr)
+            : null;
+          if (sameByCandidate) {
+            console.log(
+              `[Shopify Webhook] Inserción concurrente idempotente (fallback dígitos) para ${finalOrderNumber} (Shopify ID ${shopifyOrderIdStr}); ya existe como ${sameByCandidate.external_order_number}. Omitiendo alerta.`
+            );
+            return;
+          }
+          collidingOrder =
+            candidates.find((c: any) => String(c.external_order_number || "").replace(/\D/g, "") === cleanDigits) ||
+            candidates[0];
+        }
+      }
+
+      console.error(`[Shopify Webhook] Colisión real creando pedido ${finalOrderNumber} (${comercio}):`, orderErr);
+      const conflictInfo = collidingOrder
+        ? `\n🔎 *Pedido en conflicto:* ${collidingOrder.external_order_number} (${collidingOrder.external_platform || "WMS"} · ${collidingOrder.estado_wms || collidingOrder.status || "sin estado"})`
+        : "";
+
       try {
         await supabase
           .from("merchant_integrations")
           .update({
-            last_sync_error: `Colisión de folio al insertar ${finalOrderNumber} (${errMsg})`
+            last_sync_error: `Colisión de folio al insertar ${finalOrderNumber} con ${collidingOrder?.external_order_number || "pedido previo"} (${errMsg})`
           })
           .eq("comercio", comercio)
           .eq("platform", "Shopify");
       } catch (_e) {}
+
       await notifyWhatsAppGestion(
         `⚠️ *ALERTA COLISIÓN DE FOLIO (SHOPIFY → WMS)*\n\n` +
         `🏪 *Comercio:* ${comercio}\n` +
-        `📦 *Pedido Shopify:* ${finalOrderNumber} (ID: ${order.id})\n` +
-        `❌ *Motivo:* No pudo insertarse en WMS porque sus dígitos colisionan con un pedido previo (\`unique_orders_comercio_clean_number\`).\n` +
-        `🔧 *Acción:* Revisar si existe un pedido \`#MANUAL-\` con el mismo número y renombrarlo para desbloquear el ingreso.`
+        `📦 *Pedido Shopify:* ${finalOrderNumber} (ID: ${order.id})${conflictInfo}\n` +
+        `❌ *Motivo:* No pudo insertarse en WMS porque sus dígitos colisionan con un pedido distinto previo (\`unique_orders_comercio_clean_number\`).\n` +
+        `🔧 *Acción:* Revisar el pedido en conflicto (p. ej. \`#MANUAL-\`) y renombrarlo para desbloquear el ingreso.`
       );
+      return;
     }
+
+    console.error(`[Shopify Webhook] Error creando pedido ${finalOrderNumber} (${comercio}):`, orderErr);
     return;
   }
 
