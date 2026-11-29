@@ -16,6 +16,8 @@ const BF_START_ISO = '2026-11-26T21:00:00-03:00';
 const BF_START_DATE_FILTER = '2026-11-26';
 const BF_START_MS = new Date(BF_START_ISO).getTime();
 const BF_LABEL_SINCE = 'Desde Jue 26-11 · 21:00 hrs';
+const CLT_OFFSET_MS = -3 * 3600 * 1000;
+const DAY_NAMES_ES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 
 const STORAGE_KEY_POS = 'wms_bf_counter_pos_v1';
 const STORAGE_KEY_MIN = 'wms_bf_counter_min_v1';
@@ -54,6 +56,9 @@ const state = {
   companyLowerSet: new Set(), // Fast lowercase lookup for realtime filtering
   conglomerateName: null, // Detected holding/conglomerate name if multi-brand
   selectedScope: 'ALL', // 'ALL' or specific commerce name (client multi-commerce)
+  activePanelTab: 'summary', // 'summary' | 'analytics'
+  chartMode: 'all', // 'all' | '24h' | 'tod'
+  lastComputedStats: null,
   isExpanded: false,
   isMinimized: false,
   isSyncing: false,
@@ -83,6 +88,28 @@ function escapeHtml(str) {
 
 function fmtNum(n) {
   return Number(n || 0).toLocaleString('es-CL');
+}
+
+function fmtClpCompact(val) {
+  const n = Number(val || 0);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n >= 1000000) return `$${(n / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (n >= 1000) return `$${Math.round(n / 1000)}k`;
+  return `$${Math.round(n)}`;
+}
+
+function getCltParts(utcMs) {
+  const d = new Date(utcMs + CLT_OFFSET_MS);
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth() + 1;
+  const day = d.getUTCDate();
+  const hour = d.getUTCHours();
+  const dow = d.getUTCDay();
+  const dayKey = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const dayLabel = `${DAY_NAMES_ES[dow]} ${String(day).padStart(2, '0')}`;
+  const hourStr = `${String(hour).padStart(2, '0')}:00`;
+  const nextHourStr = `${String((hour + 1) % 24).padStart(2, '0')}:00`;
+  return { year, month, day, hour, dow, dayKey, dayLabel, hourStr, nextHourStr };
 }
 
 function normalizeChannel(row) {
@@ -277,6 +304,8 @@ async function resolveClientCommerces(profile) {
 function computeStats() {
   const now = Date.now();
   const lastHourCutoff = now - 3600000;
+  const last3hCutoff = now - 3 * 3600000;
+  const prev3hCutoff = now - 6 * 3600000;
 
   let totalActive = 0;
   let processed = 0;
@@ -289,10 +318,63 @@ function computeStats() {
   let incidencia = 0;
   let excludedCount = 0;
   let lastHourCount = 0;
+  let last3hCount = 0;
+  let prev3hCount = 0;
 
   const channelCounts = new Map();
   // En modo cliente multi-comercio, el desglose de comercios siempre muestra todas las marcas del conglomerado
   const merchantStats = new Map(); // UPPER -> { name, total, processed }
+
+  // Pre-generar timeline horario continuo en hora Chile (UTC-3) desde BF_START_MS hasta la hora actual
+  const startBucketMs = Math.floor((BF_START_MS + CLT_OFFSET_MS) / 3600000) * 3600000 - CLT_OFFSET_MS;
+  const currentBucketMs = Math.max(
+    startBucketMs,
+    Math.floor((now + CLT_OFFSET_MS) / 3600000) * 3600000 - CLT_OFFSET_MS
+  );
+  const hourlyBuckets = [];
+  const bucketIndexByStartMs = new Map();
+  const hourlyProfile = Array.from({ length: 24 }, (_, h) => ({
+    hour: h,
+    hourStr: `${String(h).padStart(2, '0')}:00`,
+    slotLabel: `${String(h).padStart(2, '0')}:00–${String((h + 1) % 24).padStart(2, '0')}:00`,
+    shortLabel: `${String(h).padStart(2, '0')}h`,
+    total: 0,
+    revenue: 0,
+    occurrences: 0,
+    avgPerDay: 0
+  }));
+  const dailyMap = new Map();
+
+  for (let bMs = startBucketMs, idx = 0; bMs <= currentBucketMs && idx < 336; bMs += 3600000, idx++) {
+    const p = getCltParts(bMs);
+    const isCurrentHour = bMs === currentBucketMs;
+    const bucket = {
+      startMs: bMs,
+      dayKey: p.dayKey,
+      dayLabel: p.dayLabel,
+      hour: p.hour,
+      hourStr: p.hourStr,
+      slotLabel: `${p.dayLabel} · ${p.hourStr}–${p.nextHourStr}`,
+      shortLabel: `${String(p.hour).padStart(2, '0')}h`,
+      count: 0,
+      revenue: 0,
+      isCurrentHour,
+      ma3: 0
+    };
+    hourlyBuckets.push(bucket);
+    bucketIndexByStartMs.set(bMs, idx);
+    hourlyProfile[p.hour].occurrences++;
+
+    const dEntry = dailyMap.get(p.dayKey) || {
+      dayKey: p.dayKey,
+      dayLabel: p.dayLabel,
+      total: 0,
+      revenue: 0,
+      hours: 0
+    };
+    dEntry.hours += isCurrentHour ? Math.max(0.15, (now - bMs) / 3600000) : 1;
+    dailyMap.set(p.dayKey, dEntry);
+  }
 
   if (state.mode === 'client' && state.assignedComercios.length > 1) {
     state.assignedComercios.forEach(cName => {
@@ -328,8 +410,25 @@ function computeStats() {
 
     totalActive++;
     const createdTs = new Date(row.created_at).getTime();
-    if (createdTs >= lastHourCutoff) {
-      lastHourCount++;
+    const orderVal = Number(row.total_value) > 0 ? Number(row.total_value) : 0;
+
+    if (createdTs >= lastHourCutoff) lastHourCount++;
+    if (createdTs >= last3hCutoff) last3hCount++;
+    else if (createdTs >= prev3hCutoff) prev3hCount++;
+
+    const bStart = Math.floor((createdTs + CLT_OFFSET_MS) / 3600000) * 3600000 - CLT_OFFSET_MS;
+    const bIdx = bucketIndexByStartMs.get(bStart);
+    if (bIdx !== undefined) {
+      const b = hourlyBuckets[bIdx];
+      b.count++;
+      b.revenue += orderVal;
+      hourlyProfile[b.hour].total++;
+      hourlyProfile[b.hour].revenue += orderVal;
+      const dEntry = dailyMap.get(b.dayKey);
+      if (dEntry) {
+        dEntry.total++;
+        dEntry.revenue += orderVal;
+      }
     }
 
     if (isProc) {
@@ -349,6 +448,50 @@ function computeStats() {
     const ch = normalizeChannel(row);
     channelCounts.set(ch, (channelCounts.get(ch) || 0) + 1);
   }
+
+  // Media móvil de 3 horas para la línea de tendencia (evitando caída artificial en la hora parcial en curso)
+  const rolling3hRate = Math.round((last3hCount / 3) * 10) / 10;
+  for (let i = 0; i < hourlyBuckets.length; i++) {
+    if (hourlyBuckets[i].isCurrentHour) {
+      hourlyBuckets[i].ma3 = rolling3hRate;
+    } else {
+      const wStart = Math.max(0, i - 2);
+      let sum = 0;
+      for (let j = wStart; j <= i; j++) sum += hourlyBuckets[j].count;
+      hourlyBuckets[i].ma3 = Math.round((sum / (i - wStart + 1)) * 10) / 10;
+    }
+  }
+
+  hourlyProfile.forEach(hp => {
+    hp.avgPerDay = hp.occurrences > 0 ? Math.round((hp.total / hp.occurrences) * 10) / 10 : 0;
+  });
+
+  const topPeakHours = hourlyBuckets
+    .filter(b => b.count > 0)
+    .slice()
+    .sort((a, b) => b.count - a.count || b.startMs - a.startMs)
+    .slice(0, 5);
+
+  const topTimeOfDay = hourlyProfile
+    .filter(hp => hp.total > 0)
+    .slice()
+    .sort((a, b) => b.total - a.total || b.avgPerDay - a.avgPerDay)
+    .slice(0, 5);
+
+  const dailyTotals = Array.from(dailyMap.values()).map(d => ({
+    ...d,
+    avgPerHr: d.hours > 0 ? Math.round((d.total / d.hours) * 10) / 10 : 0
+  }));
+
+  const prev3hRate = Math.round((prev3hCount / 3) * 10) / 10;
+  let trendPct = 0;
+  if (prev3hCount > 0) {
+    trendPct = Math.round(((last3hCount - prev3hCount) / prev3hCount) * 100);
+  } else if (last3hCount > 0) {
+    trendPct = 100;
+  }
+  const trendDir = trendPct >= 8 ? 'up' : (trendPct <= -8 ? 'down' : 'flat');
+  const trendLabel = trendDir === 'up' ? 'Acelerando' : (trendDir === 'down' ? 'Desacelerando' : 'Estable');
 
   const pctRaw = totalActive > 0 ? (processed / totalActive) * 100 : 0;
   const pctRounded = Math.round(pctRaw);
@@ -391,7 +534,21 @@ function computeStats() {
     pctRounded,
     pctDisplay,
     channels,
-    topMerchants
+    topMerchants,
+    hourlyBuckets,
+    hourlyProfile,
+    topPeakHours,
+    topTimeOfDay,
+    dailyTotals,
+    trend: {
+      recentRate: rolling3hRate,
+      prevRate: prev3hRate,
+      last3hCount,
+      prev3hCount,
+      pct: trendPct,
+      dir: trendDir,
+      label: trendLabel
+    }
   };
 }
 
@@ -446,7 +603,7 @@ async function fetchAllBlackFridayOrders({ silent = false } = {}) {
 
       let query = supabase
         .from('orders')
-        .select('id, estado_wms, status, created_at, comercio, origen, external_platform, categoria_entrega')
+        .select('id, estado_wms, status, created_at, comercio, origen, external_platform, categoria_entrega, total_value')
         .gte('created_at', BF_START_ISO);
 
       if (state.mode === 'client') {
@@ -508,7 +665,8 @@ function subscribeRealtime() {
             comercio: row.comercio,
             origen: row.origen,
             external_platform: row.external_platform,
-            categoria_entrega: row.categoria_entrega
+            categoria_entrega: row.categoria_entrega,
+            total_value: row.total_value
           });
           scheduleRender();
         }
@@ -535,7 +693,8 @@ function subscribeRealtime() {
               comercio: row.comercio !== undefined ? row.comercio : existing.comercio,
               origen: row.origen !== undefined ? row.origen : existing.origen,
               external_platform: row.external_platform !== undefined ? row.external_platform : existing.external_platform,
-              categoria_entrega: row.categoria_entrega !== undefined ? row.categoria_entrega : existing.categoria_entrega
+              categoria_entrega: row.categoria_entrega !== undefined ? row.categoria_entrega : existing.categoria_entrega,
+              total_value: row.total_value !== undefined ? row.total_value : existing.total_value
             });
           } else {
             state.ordersMap.delete(idKey);
@@ -785,11 +944,20 @@ function renderStats() {
     setStage('#bf-st-incidencia', s.incidencia);
   }
 
-  // 7. Velocity strip
+  // 7. Velocity strip + live trend badge
   const velRate = state.rootEl.querySelector('#bf-vel-rate');
   const velHour = state.rootEl.querySelector('#bf-vel-last-hour');
+  const velTrendBadge = state.rootEl.querySelector('#bf-vel-trend-badge');
   if (velRate) velRate.textContent = `${s.ordersPerHour} ped/hr`;
-  if (velHour) velHour.textContent = `+${fmtNum(s.lastHourCount)} última hr`;
+  if (velHour) velHour.textContent = `+${fmtNum(s.lastHourCount)} últ. hr`;
+  if (velTrendBadge) {
+    const tr = s.trend;
+    const arrow = tr.dir === 'up' ? '▲' : (tr.dir === 'down' ? '▼' : '●');
+    const sign = tr.pct > 0 ? '+' : '';
+    velTrendBadge.className = `bf-trend-badge is-${tr.dir}`;
+    velTrendBadge.textContent = `${arrow} ${sign}${tr.pct}%`;
+    velTrendBadge.title = `Tendencia últimas 3h (${tr.recentRate} ped/hr) vs 3h previas (${tr.prevRate} ped/hr): ${tr.label}`;
+  }
 
   // 8. Channels
   const channelsWrap = state.rootEl.querySelector('#bf-channels-wrap');
@@ -858,8 +1026,385 @@ function renderStats() {
     resetPosBtn.style.display = state.customPos ? 'inline-flex' : 'none';
   }
 
+  state.lastComputedStats = s;
+  renderAnalyticsTab(s);
+
   state.lastTotal = s.totalActive;
   state.lastProcessed = s.processed;
+}
+
+function setActivePanelTab(tabName) {
+  const nextTab = tabName === 'analytics' ? 'analytics' : 'summary';
+  state.activePanelTab = nextTab;
+  if (!state.rootEl) return;
+
+  state.rootEl.classList.toggle('bf-tab-analytics', nextTab === 'analytics');
+
+  state.rootEl.querySelectorAll('[data-bf-panel-tab]').forEach(btn => {
+    btn.classList.toggle('is-active', btn.getAttribute('data-bf-panel-tab') === nextTab);
+  });
+
+  const summaryPane = state.rootEl.querySelector('#bf-pane-summary');
+  const analyticsPane = state.rootEl.querySelector('#bf-pane-analytics');
+  if (summaryPane) summaryPane.hidden = nextTab !== 'summary';
+  if (analyticsPane) analyticsPane.hidden = nextTab !== 'analytics';
+
+  if (nextTab === 'analytics' && state.lastComputedStats) {
+    renderAnalyticsTab(state.lastComputedStats);
+  }
+  clampPositionToViewport();
+}
+
+function setChartMode(mode) {
+  const valid = ['all', '24h', 'tod'].includes(mode) ? mode : 'all';
+  state.chartMode = valid;
+  if (!state.rootEl) return;
+  state.rootEl.querySelectorAll('[data-bf-chart-mode]').forEach(btn => {
+    btn.classList.toggle('is-active', btn.getAttribute('data-bf-chart-mode') === valid);
+  });
+  if (state.lastComputedStats) {
+    renderHourlyChartSvg(state.lastComputedStats);
+  }
+}
+
+function renderAnalyticsTab(s) {
+  if (!state.rootEl || !s) return;
+
+  // 1. Mini KPI 1: Tendencia del ritmo (3h vs 3h previas)
+  const tr = s.trend;
+  const arrow = tr.dir === 'up' ? '▲' : (tr.dir === 'down' ? '▼' : '●');
+  const sign = tr.pct > 0 ? '+' : '';
+  const kpiPace = state.rootEl.querySelector('#bf-an-pace-val');
+  const kpiPaceSub = state.rootEl.querySelector('#bf-an-pace-sub');
+  if (kpiPace) {
+    kpiPace.innerHTML = `<span>${tr.recentRate}/hr</span> <span class="bf-trend-badge is-${tr.dir}">${arrow} ${sign}${tr.pct}%</span>`;
+  }
+  if (kpiPaceSub) {
+    kpiPaceSub.textContent = `${tr.label} · prev. ${tr.prevRate}/hr`;
+  }
+
+  // 2. Mini KPI 2: Hora pico del evento
+  const topPeak = s.topPeakHours[0] || null;
+  const kpiPeak = state.rootEl.querySelector('#bf-an-peak-val');
+  const kpiPeakSub = state.rootEl.querySelector('#bf-an-peak-sub');
+  if (kpiPeak) {
+    kpiPeak.textContent = topPeak ? `${fmtNum(topPeak.count)} ped` : '—';
+  }
+  if (kpiPeakSub) {
+    kpiPeakSub.textContent = topPeak ? topPeak.slotLabel : 'Sin datos aún';
+  }
+
+  // 3. Mini KPI 3: Mejor franja horaria del día
+  const topTod = s.topTimeOfDay[0] || null;
+  const kpiTod = state.rootEl.querySelector('#bf-an-tod-val');
+  const kpiTodSub = state.rootEl.querySelector('#bf-an-tod-sub');
+  if (kpiTod) {
+    kpiTod.textContent = topTod ? topTod.slotLabel : '—';
+  }
+  if (kpiTodSub) {
+    kpiTodSub.textContent = topTod ? `${fmtNum(topTod.total)} ped · ${topTod.avgPerDay}/día` : 'Sin datos aún';
+  }
+
+  // 4. Gráfico SVG por hora
+  renderHourlyChartSvg(s);
+
+  // 5. Resumen por día del evento
+  const daysWrap = state.rootEl.querySelector('#bf-days-strip');
+  if (daysWrap) {
+    if (!s.dailyTotals || s.dailyTotals.length === 0) {
+      daysWrap.innerHTML = '';
+    } else {
+      daysWrap.innerHTML = s.dailyTotals.map(d => `
+        <div class="bf-day-chip" title="${escapeHtml(d.dayLabel)}: ${fmtNum(d.total)} pedidos (${d.avgPerHr} ped/hr)${d.revenue > 0 ? ' · ' + fmtClpCompact(d.revenue) : ''}">
+          <span class="bf-day-chip-lbl">${escapeHtml(d.dayLabel)}</span>
+          <span class="bf-day-chip-val">${fmtNum(d.total)}</span>
+          <span class="bf-day-chip-sub">${d.avgPerHr}/hr</span>
+        </div>
+      `).join('');
+    }
+  }
+
+  // 6. Top 5 Horas Pico exactas
+  const peaksWrap = state.rootEl.querySelector('#bf-top-peaks-list');
+  if (peaksWrap) {
+    if (s.topPeakHours.length === 0) {
+      peaksWrap.innerHTML = `<div style="font-size: 0.7rem; color: var(--bf-text-muted);">Sin pedidos aún</div>`;
+    } else {
+      const maxPeak = Math.max(1, s.topPeakHours[0].count);
+      peaksWrap.innerHTML = s.topPeakHours.map((b, idx) => {
+        const w = Math.max(8, Math.round((b.count / maxPeak) * 100));
+        const revTag = b.revenue > 0 ? ` · ${fmtClpCompact(b.revenue)}` : '';
+        return `
+          <div class="bf-peak-row" title="${escapeHtml(b.slotLabel)}: ${fmtNum(b.count)} pedidos${revTag}">
+            <div class="bf-peak-row-top">
+              <span class="bf-peak-slot"><span class="bf-peak-rank">#${idx + 1}</span>${escapeHtml(b.dayLabel)} ${escapeHtml(b.hourStr)}</span>
+              <span class="bf-peak-num">${fmtNum(b.count)}</span>
+            </div>
+            <div class="bf-peak-bar-bg"><div class="bf-peak-bar-fill" style="width: ${w}%;"></div></div>
+          </div>
+        `;
+      }).join('');
+    }
+  }
+
+  // 7. Top 5 Mejores Franjas del Día (00–23h)
+  const todWrap = state.rootEl.querySelector('#bf-top-tod-list');
+  if (todWrap) {
+    if (s.topTimeOfDay.length === 0) {
+      todWrap.innerHTML = `<div style="font-size: 0.7rem; color: var(--bf-text-muted);">Sin pedidos aún</div>`;
+    } else {
+      const maxTod = Math.max(1, s.topTimeOfDay[0].total);
+      todWrap.innerHTML = s.topTimeOfDay.map((hp, idx) => {
+        const w = Math.max(8, Math.round((hp.total / maxTod) * 100));
+        return `
+          <div class="bf-peak-row" title="${escapeHtml(hp.slotLabel)}: ${fmtNum(hp.total)} pedidos totales (${hp.avgPerDay}/día en ${hp.occurrences} días)">
+            <div class="bf-peak-row-top">
+              <span class="bf-peak-slot"><span class="bf-peak-rank">#${idx + 1}</span>${escapeHtml(hp.slotLabel)}</span>
+              <span class="bf-peak-num">${fmtNum(hp.total)}</span>
+            </div>
+            <div class="bf-peak-bar-bg"><div class="bf-peak-bar-fill is-tod" style="width: ${w}%;"></div></div>
+          </div>
+        `;
+      }).join('');
+    }
+  }
+}
+
+function renderHourlyChartSvg(s) {
+  const wrap = state.rootEl?.querySelector('#bf-chart-svg-wrap');
+  const readout = state.rootEl?.querySelector('#bf-chart-readout');
+  const legendTrend = state.rootEl?.querySelector('#bf-legend-trend-label');
+  if (!wrap) return;
+
+  const mode = state.chartMode;
+  let items = [];
+  let avgValue = 0;
+
+  if (mode === 'tod') {
+    items = s.hourlyProfile.map((hp, idx) => ({
+      idx,
+      label: hp.slotLabel,
+      shortTick: hp.shortLabel,
+      dayKey: null,
+      dayLabel: null,
+      value: hp.total,
+      trendVal: hp.avgPerDay,
+      revenue: hp.revenue,
+      occurrences: hp.occurrences,
+      isCurrent: false
+    }));
+    const totalSum = items.reduce((acc, it) => acc + it.value, 0);
+    avgValue = items.length > 0 ? Math.round((totalSum / items.length) * 10) / 10 : 0;
+    if (legendTrend) legendTrend.textContent = 'Perfil horario';
+  } else {
+    const raw = mode === '24h'
+      ? s.hourlyBuckets.slice(-24)
+      : s.hourlyBuckets;
+    items = raw.map((b, idx) => ({
+      idx,
+      label: b.slotLabel,
+      shortTick: b.shortLabel,
+      dayKey: b.dayKey,
+      dayLabel: b.dayLabel,
+      value: b.count,
+      trendVal: b.ma3,
+      revenue: b.revenue,
+      isCurrent: b.isCurrentHour
+    }));
+    const completeItems = items.filter(it => !it.isCurrent);
+    const sumForAvg = (completeItems.length > 0 ? completeItems : items).reduce((acc, it) => acc + it.value, 0);
+    const cntForAvg = Math.max(1, completeItems.length > 0 ? completeItems.length : items.length);
+    avgValue = Math.round((sumForAvg / cntForAvg) * 10) / 10;
+    if (legendTrend) legendTrend.textContent = 'Tendencia 3h';
+  }
+
+  if (items.length === 0) {
+    wrap.innerHTML = `<div style="height: 150px; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; color: var(--bf-text-muted);">Sin datos horarios disponibles</div>`;
+    return;
+  }
+
+  const W = 430;
+  const H = 162;
+  const padL = 28;
+  const padR = 8;
+  const padT = 14;
+  const padB = 22;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const maxBar = Math.max(1, ...items.map(it => it.value));
+  const maxTrend = mode === 'tod' ? 0 : Math.max(0, ...items.map(it => it.trendVal));
+  const yMaxRaw = Math.max(maxBar, maxTrend, avgValue, 4);
+  const yMax = Math.ceil(yMaxRaw * 1.12);
+
+  // Peak threshold (top 12% of non-zero bars highlighted in bright gold)
+  const sortedVals = items.map(it => it.value).filter(v => v > 0).sort((a, b) => b - a);
+  const peakCutoff = sortedVals.length >= 3
+    ? sortedVals[Math.min(sortedVals.length - 1, Math.max(1, Math.floor(sortedVals.length * 0.12)))]
+    : (sortedVals[0] || 1);
+
+  const stepX = plotW / items.length;
+  const barGap = items.length > 48 ? 1 : (items.length > 26 ? 1.5 : 2.5);
+  const barW = Math.max(2, stepX - barGap);
+
+  const yOf = (val) => padT + plotH - (Math.max(0, val) / yMax) * plotH;
+
+  // Grid lines (0, 50%, 100%)
+  const yMid = Math.round(yMax / 2);
+  const gridTicks = [0, yMid, yMax];
+  const gridHtml = gridTicks.map(v => {
+    const y = yOf(v);
+    return `
+      <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}"
+            stroke="rgba(255,255,255,0.07)" stroke-width="1" />
+      <text x="${padL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end"
+            fill="#64748b" font-size="8.5" font-weight="600">${v}</text>
+    `;
+  }).join('');
+
+  // Day dividers & X-axis labels
+  let xLabelsHtml = '';
+  let dividersHtml = '';
+
+  if (mode === 'all') {
+    let lastDay = null;
+    items.forEach((it, i) => {
+      if (it.dayKey !== lastDay) {
+        const x = padL + i * stepX;
+        if (lastDay !== null) {
+          dividersHtml += `<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${padT + plotH}" stroke="rgba(255,255,255,0.12)" stroke-dasharray="2,2" stroke-width="1" />`;
+        }
+        // Only draw label if there is enough horizontal room before right edge
+        if (x < W - padR - 26) {
+          xLabelsHtml += `<text x="${(x + 2).toFixed(1)}" y="${H - 6}" text-anchor="start" fill="#94a3b8" font-size="8.5" font-weight="700">${escapeHtml(it.dayLabel)}</text>`;
+        }
+        lastDay = it.dayKey;
+      }
+    });
+  } else {
+    const tickEvery = mode === 'tod' ? 4 : 4;
+    items.forEach((it, i) => {
+      if (i % tickEvery === 0 || i === items.length - 1) {
+        const cx = padL + i * stepX + stepX / 2;
+        xLabelsHtml += `<text x="${cx.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#94a3b8" font-size="8.5" font-weight="600">${escapeHtml(it.shortTick)}</text>`;
+      }
+    });
+  }
+
+  // Average reference line
+  const avgY = yOf(avgValue);
+  const avgLineHtml = avgValue > 0
+    ? `<line x1="${padL}" y1="${avgY.toFixed(1)}" x2="${W - padR}" y2="${avgY.toFixed(1)}" stroke="rgba(255,255,255,0.28)" stroke-dasharray="3,3" stroke-width="1" />`
+    : '';
+
+  // Bars + interactive hit areas
+  const barsHtml = items.map((it, i) => {
+    const x = padL + i * stepX + barGap / 2;
+    const h = Math.max(it.value > 0 ? 2 : 0, (it.value / yMax) * plotH);
+    const y = padT + plotH - h;
+    const isPeak = it.value > 0 && it.value >= peakCutoff;
+
+    let fill = 'url(#bfBarNormal)';
+    if (it.isCurrent) fill = 'url(#bfBarCurrent)';
+    else if (isPeak) fill = 'url(#bfBarPeak)';
+
+    const strokeAttr = it.isCurrent
+      ? `stroke="#38bdf8" stroke-width="1" stroke-dasharray="2,1"`
+      : '';
+
+    return `
+      <g class="bf-chart-bar-hit" data-bf-bar-idx="${i}">
+        <rect x="${(padL + i * stepX).toFixed(1)}" y="${padT}" width="${stepX.toFixed(2)}" height="${plotH}" fill="transparent" />
+        <rect class="bf-chart-bar" x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${barW.toFixed(2)}" height="${h.toFixed(2)}"
+              rx="${barW >= 5 ? 2 : 1}" fill="${fill}" ${strokeAttr} />
+      </g>
+    `;
+  }).join('');
+
+  // Smooth trend polyline (3h moving average on chronological modes, or smooth curve on 0-23h)
+  let trendPathHtml = '';
+  if (items.length >= 2) {
+    const pts = items.map((it, i) => {
+      const cx = padL + i * stepX + stepX / 2;
+      const val = mode === 'tod' ? it.value : it.trendVal;
+      const cy = yOf(val);
+      return `${cx.toFixed(1)},${cy.toFixed(1)}`;
+    }).join(' ');
+    trendPathHtml = `
+      <polyline points="${pts}" fill="none" stroke="#38bdf8" stroke-width="${mode === 'tod' ? 1.5 : 1.8}"
+                stroke-linecap="round" stroke-linejoin="round" opacity="${mode === 'tod' ? 0.65 : 0.92}"
+                style="pointer-events: none;" />
+    `;
+  }
+
+  wrap.innerHTML = `
+    <svg class="bf-chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Gráfico de ventas por hora Black Friday">
+      <defs>
+        <linearGradient id="bfBarNormal" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.88" />
+          <stop offset="100%" stop-color="#d97706" stop-opacity="0.45" />
+        </linearGradient>
+        <linearGradient id="bfBarPeak" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#fde047" stop-opacity="1" />
+          <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.72" />
+        </linearGradient>
+        <linearGradient id="bfBarCurrent" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.75" />
+          <stop offset="100%" stop-color="#0284c7" stop-opacity="0.35" />
+        </linearGradient>
+      </defs>
+      ${gridHtml}
+      ${dividersHtml}
+      ${avgLineHtml}
+      ${barsHtml}
+      ${trendPathHtml}
+      ${xLabelsHtml}
+    </svg>
+  `;
+
+  const setDefaultReadout = () => {
+    if (!readout) return;
+    const peakItem = items.reduce((best, cur) => (cur.value > best.value ? cur : best), items[0]);
+    const avgLbl = mode === 'tod' ? `Prom/franja: <strong>${avgValue}</strong>` : `Prom: <strong>${avgValue}/hr</strong>`;
+    readout.innerHTML = `
+      <span>${avgLbl} · Pico: <strong>${fmtNum(peakItem.value)}</strong> (${escapeHtml(peakItem.label)})</span>
+      <span style="opacity: 0.65; font-size: 0.64rem;">Hover barra</span>
+    `;
+  };
+  setDefaultReadout();
+
+  const barGroups = wrap.querySelectorAll('.bf-chart-bar-hit');
+  const showBarInfo = (idx) => {
+    const it = items[idx];
+    if (!it || !readout) return;
+    barGroups.forEach(g => g.classList.toggle('is-hovered', Number(g.getAttribute('data-bf-bar-idx')) === idx));
+
+    const vsAvg = avgValue > 0 ? Math.round(((it.value - avgValue) / avgValue) * 100) : 0;
+    const vsTxt = avgValue > 0 ? ` (${vsAvg >= 0 ? '+' : ''}${vsAvg}% vs prom.)` : '';
+    const revTxt = it.revenue > 0 ? ` · ${fmtClpCompact(it.revenue)}` : '';
+    const extraTxt = mode === 'tod'
+      ? ` · ${it.trendVal}/día`
+      : (it.isCurrent ? ' · en curso' : ` · tend. ${it.trendVal}/hr`);
+
+    readout.innerHTML = `
+      <span><strong>${escapeHtml(it.label)}</strong>: <strong>${fmtNum(it.value)} ped</strong>${escapeHtml(vsTxt)}${escapeHtml(revTxt)}</span>
+      <span style="color: #7dd3fc;">${escapeHtml(extraTxt.replace(/^ · /, ''))}</span>
+    `;
+  };
+
+  barGroups.forEach(g => {
+    const idx = Number(g.getAttribute('data-bf-bar-idx'));
+    g.addEventListener('mouseenter', () => showBarInfo(idx));
+    g.addEventListener('click', (e) => {
+      e.stopPropagation();
+      showBarInfo(idx);
+    });
+  });
+
+  wrap.onmouseleave = () => {
+    barGroups.forEach(g => g.classList.remove('is-hovered'));
+    setDefaultReadout();
+  };
 }
 
 function navigateToOrdersView(targetTab = 'Todos') {
@@ -1085,12 +1630,24 @@ function mountScoreboardDom() {
         </div>
       </div>
 
+      <!-- Navegación de pestañas del panel -->
+      <div class="bf-tabs-bar" role="tablist">
+        <button type="button" class="bf-tab-btn is-active" data-bf-panel-tab="summary" role="tab">
+          <i class="ri-dashboard-3-line"></i> Resumen
+        </button>
+        <button type="button" class="bf-tab-btn" data-bf-panel-tab="analytics" role="tab">
+          <i class="ri-bar-chart-grouped-line"></i> Ritmo y Horarios
+        </button>
+      </div>
+
       <div class="bf-panel-body">
-        <!-- Selector de marca para Conglomerados / Multi-Comercio -->
+        <!-- Selector de marca para Conglomerados / Multi-Comercio (aplica a ambas pestañas) -->
         <div id="bf-scope-section" style="display: none;">
           <div class="bf-scope-bar" id="bf-scope-bar"></div>
         </div>
 
+        <!-- PESTAÑA 1: RESUMEN -->
+        <div class="bf-tab-pane" id="bf-pane-summary">
         <!-- Hero 3 KPIs -->
         <div class="bf-hero-grid">
           <div class="bf-hero-card is-accent">
@@ -1169,15 +1726,17 @@ function mountScoreboardDom() {
           </div>
         </div>
 
-        <!-- Ritmo / Velocidad -->
-        <div class="bf-velocity-row">
+        <!-- Ritmo / Velocidad (clicable para abrir gráfico por hora) -->
+        <div class="bf-velocity-row" id="bf-velocity-row-btn" title="Clic para ver gráfico de ventas por hora, tendencia y mejores horarios">
           <div class="bf-velocity-item">
             <i class="ri-speed-up-line"></i>
             <span>Ritmo: <strong id="bf-vel-rate">0 ped/hr</strong></span>
+            <span class="bf-trend-badge is-flat" id="bf-vel-trend-badge">● 0%</span>
           </div>
           <div class="bf-velocity-item">
             <i class="ri-time-line"></i>
-            <strong id="bf-vel-last-hour">+0 última hr</strong>
+            <strong id="bf-vel-last-hour">+0 últ. hr</strong>
+            <i class="ri-arrow-right-s-line" style="font-size: 0.9rem; opacity: 0.8;"></i>
           </div>
         </div>
 
@@ -1191,6 +1750,69 @@ function mountScoreboardDom() {
         <div id="bf-merchants-section">
           <div class="bf-section-label"><span id="bf-merchants-title">Top comercios Black Friday</span></div>
           <div class="bf-merchants-list" id="bf-merchants-wrap"></div>
+        </div>
+        </div>
+
+        <!-- PESTAÑA 2: RITMO, GRÁFICO POR HORA Y MEJORES HORARIOS -->
+        <div class="bf-tab-pane" id="bf-pane-analytics" hidden>
+          <!-- 3 Mini KPIs de Ritmo y Picos -->
+          <div class="bf-analytics-kpis">
+            <div class="bf-mini-kpi">
+              <span class="bf-mini-kpi-label">Tendencia (3h)</span>
+              <div class="bf-mini-kpi-val" id="bf-an-pace-val">—</div>
+              <span class="bf-mini-kpi-sub" id="bf-an-pace-sub">Calculando...</span>
+            </div>
+            <div class="bf-mini-kpi">
+              <span class="bf-mini-kpi-label">Hora Pico</span>
+              <div class="bf-mini-kpi-val" id="bf-an-peak-val" style="color: #fde047;">—</div>
+              <span class="bf-mini-kpi-sub" id="bf-an-peak-sub">—</span>
+            </div>
+            <div class="bf-mini-kpi">
+              <span class="bf-mini-kpi-label">Franja Estrella</span>
+              <div class="bf-mini-kpi-val" id="bf-an-tod-val" style="color: #7dd3fc;">—</div>
+              <span class="bf-mini-kpi-sub" id="bf-an-tod-sub">—</span>
+            </div>
+          </div>
+
+          <!-- Gráfico Interactivo de Ventas por Hora -->
+          <div class="bf-chart-card">
+            <div class="bf-chart-top">
+              <span class="bf-section-label" style="margin: 0;">Ventas por hora (CLT)</span>
+              <div class="bf-chart-modes">
+                <button type="button" class="bf-chart-mode-btn is-active" data-bf-chart-mode="all">Todo</button>
+                <button type="button" class="bf-chart-mode-btn" data-bf-chart-mode="24h">Últ. 24h</button>
+                <button type="button" class="bf-chart-mode-btn" data-bf-chart-mode="tod">0–23h</button>
+              </div>
+            </div>
+            <div class="bf-chart-readout" id="bf-chart-readout">Cargando gráfico horario...</div>
+            <div class="bf-chart-svg-wrap" id="bf-chart-svg-wrap"></div>
+            <div class="bf-chart-legend">
+              <div class="bf-legend-items">
+                <span class="bf-legend-item"><span class="bf-legend-swatch" style="background: #fde047;"></span> Hora pico</span>
+                <span class="bf-legend-item"><span class="bf-legend-swatch" style="background: #f59e0b;"></span> Pedidos/hr</span>
+                <span class="bf-legend-item"><span class="bf-legend-line" style="background: #38bdf8;"></span> <span id="bf-legend-trend-label">Tendencia 3h</span></span>
+              </div>
+              <span>- - Promedio</span>
+            </div>
+          </div>
+
+          <!-- Volumen por día -->
+          <div>
+            <div class="bf-section-label"><span>Evolución por día</span></div>
+            <div class="bf-days-strip" id="bf-days-strip"></div>
+          </div>
+
+          <!-- Mejores Horarios del Evento -->
+          <div class="bf-peaks-cols">
+            <div class="bf-peaks-box">
+              <div class="bf-peaks-box-title"><i class="ri-trophy-line"></i> Top Horas Pico</div>
+              <div id="bf-top-peaks-list" style="display: flex; flex-direction: column; gap: 0.34rem;"></div>
+            </div>
+            <div class="bf-peaks-box">
+              <div class="bf-peaks-box-title" style="color: #7dd3fc;"><i class="ri-time-line"></i> Mejores Franjas</div>
+              <div id="bf-top-tod-list" style="display: flex; flex-direction: column; gap: 0.34rem;"></div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1317,6 +1939,23 @@ function mountScoreboardDom() {
       navigateToOrdersView(tab);
     });
   });
+
+  root.querySelectorAll('[data-bf-panel-tab]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      setActivePanelTab(btn.getAttribute('data-bf-panel-tab'));
+    });
+  });
+
+  root.querySelectorAll('[data-bf-chart-mode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      setChartMode(btn.getAttribute('data-bf-chart-mode'));
+    });
+  });
+
+  const velRowBtn = root.querySelector('#bf-velocity-row-btn');
+  if (velRowBtn) {
+    velRowBtn.addEventListener('click', () => setActivePanelTab('analytics'));
+  }
 
   // Close panel on outside click or Escape
   document.addEventListener('click', (e) => {
