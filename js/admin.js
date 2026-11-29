@@ -16521,6 +16521,98 @@ async function renderAdminOrders() {
           color: #60a5fa !important;
           border-color: rgba(59, 130, 246, 0.38) !important;
         }
+        /* Alertas de pestañas (Picker Sin registro / En Espera) y pills de pestañas en modo oscuro */
+        [data-theme="dark"] #wms-tabs-container > div[style*="#fef2f2" i] {
+          background: rgba(239, 68, 68, 0.13) !important;
+          border-color: rgba(239, 68, 68, 0.36) !important;
+          border-left-color: #ef4444 !important;
+        }
+        [data-theme="dark"] #wms-tabs-container > div[style*="#fef2f2" i] > div[style*="#991b1b" i] {
+          color: #fecaca !important;
+        }
+        [data-theme="dark"] #wms-tabs-container > div[style*="#fef2f2" i] i[style*="#dc2626" i] {
+          color: #f87171 !important;
+        }
+        [data-theme="dark"] #wms-tabs-container > div[style*="#fef2f2" i] button[style*="#ffffff" i] {
+          background: rgba(239, 68, 68, 0.16) !important;
+          color: #fca5a5 !important;
+          border-color: rgba(239, 68, 68, 0.42) !important;
+        }
+        [data-theme="dark"] #wms-tabs-container > div[style*="#fffbeb" i] {
+          background: rgba(245, 158, 11, 0.13) !important;
+          border-color: rgba(245, 158, 11, 0.36) !important;
+          border-left-color: #f59e0b !important;
+        }
+        [data-theme="dark"] #wms-tabs-container > div[style*="#fffbeb" i] > div[style*="#78350f" i] {
+          color: #fde68a !important;
+        }
+        [data-theme="dark"] #wms-tabs-container > div[style*="#fffbeb" i] button[style*="#ffffff" i] {
+          background: rgba(245, 158, 11, 0.16) !important;
+          color: #fbbf24 !important;
+          border-color: rgba(245, 158, 11, 0.42) !important;
+        }
+        [data-theme="dark"] #wms-tabs-container span[style*="#fef2f2" i] {
+          background: rgba(239, 68, 68, 0.16) !important;
+          color: #f87171 !important;
+          border-color: rgba(239, 68, 68, 0.38) !important;
+          box-shadow: none !important;
+        }
+        [data-theme="dark"] #wms-tabs-container span[style*="#fffbeb" i] {
+          background: rgba(245, 158, 11, 0.16) !important;
+          color: #fbbf24 !important;
+          border-color: rgba(245, 158, 11, 0.38) !important;
+          box-shadow: none !important;
+        }
+        [data-theme="dark"] #wms-tabs-container span[style*="#ecfdf5" i] {
+          background: rgba(16, 185, 129, 0.16) !important;
+          color: #34d399 !important;
+          border-color: rgba(16, 185, 129, 0.36) !important;
+        }
+        [data-theme="dark"] #wms-tabs-container span[style*="#f5f3ff" i] {
+          background: rgba(168, 85, 247, 0.16) !important;
+          color: #c084fc !important;
+          border-color: rgba(168, 85, 247, 0.36) !important;
+        }
+        /* Botón split Actualizar Rápido + Opciones y botones outline de la barra del Panel de Control en modo oscuro */
+        [data-theme="dark"] #btn-wms-refresh-main {
+          background: rgba(99, 102, 241, 0.16) !important;
+          color: #a5b4fc !important;
+          border-color: rgba(129, 140, 248, 0.48) !important;
+        }
+        [data-theme="dark"] #btn-wms-refresh-main:hover {
+          background: rgba(99, 102, 241, 0.26) !important;
+          color: #e0e7ff !important;
+        }
+        [data-theme="dark"] #btn-wms-refresh-toggle {
+          background: rgba(99, 102, 241, 0.22) !important;
+          color: #c7d2fe !important;
+          border-color: rgba(129, 140, 248, 0.48) !important;
+          border-left-color: rgba(129, 140, 248, 0.35) !important;
+        }
+        [data-theme="dark"] #btn-wms-refresh-toggle:hover {
+          background: #4f46e5 !important;
+          color: #ffffff !important;
+        }
+        [data-theme="dark"] #wms-orders-control-bar button[style*="#7117eb" i] {
+          color: #c084fc !important;
+          border-color: rgba(168, 85, 247, 0.45) !important;
+          background: rgba(168, 85, 247, 0.12) !important;
+        }
+        [data-theme="dark"] #wms-orders-control-bar button[style*="#2e7d32" i] {
+          color: #4ade80 !important;
+          border-color: rgba(34, 197, 94, 0.42) !important;
+          background: rgba(34, 197, 94, 0.12) !important;
+        }
+        [data-theme="dark"] #wms-orders-control-bar button[style*="#2563eb" i] {
+          color: #60a5fa !important;
+          border-color: rgba(59, 130, 246, 0.45) !important;
+          background: rgba(59, 130, 246, 0.12) !important;
+        }
+        [data-theme="dark"] #wms-orders-control-bar button[style*="#059669" i] {
+          color: #34d399 !important;
+          border-color: rgba(16, 185, 129, 0.45) !important;
+          background: rgba(16, 185, 129, 0.12) !important;
+        }
         .wms-admin-orders-table > tbody > tr.wms-overdue-divider-row > td {
           padding: 0 !important;
           border-top: 3px solid #64748b !important;
