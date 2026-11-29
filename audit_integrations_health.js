@@ -343,18 +343,26 @@ async function runIntegrationsGuardian() {
               missingOrderNums.push(candidates[candidates.length - 1] || storeOrd.rawNumber);
             }
           } else if (storeOrd.isPaidActive) {
-            // Verificar si está falsamente Cancelado en el WMS (Caso Pago Fallido -> Pagado)
+            // Verificar si está Cancelado en el WMS por el SISTEMA (Caso Pago Fallido -> Pagado en WooCommerce/Jumpseller).
+            // Si fue enviado a Cancelado por un USUARIO (ej. en Shopify, o cuando el pedido ya había entrado como pagado
+            // en raw_*_data, o tiene wms_manually_cancelled === true), se mantiene Cancelado y el Guardián lo pasa por alto.
             const currentWmsState = String(matchedWmsOrder.estado_wms || 'En procesamiento').trim().toLowerCase();
             const wasCancelledInWms =
               String(matchedWmsOrder.status || '').toLowerCase() === 'cancelado' ||
               currentWmsState === 'cancelado';
             const existingRaw = matchedWmsOrder.raw_woocommerce_data || matchedWmsOrder.raw_jumpseller_data || matchedWmsOrder.raw_shopify_data || {};
+            const lastRecordedStoreStatus = String(existingRaw.status || '').toLowerCase().trim();
+            const wasSystemPaymentCancelInStore =
+              (platform === 'WooCommerce' && ['failed', 'cancelled', 'pending', 'on-hold', 'trash', 'checkout-draft'].includes(lastRecordedStoreStatus)) ||
+              (platform === 'Jumpseller' && ['canceled', 'cancelled', 'cancelado', 'abandoned', 'abandonado', 'pending payment', 'pending_payment', 'open'].includes(lastRecordedStoreStatus));
+
             const wasManuallyProcessed =
               Boolean(matchedWmsOrder.operador) ||
               Boolean(matchedWmsOrder.tracking_number) ||
               Boolean(matchedWmsOrder.fecha_procesamiento) ||
               Boolean(matchedWmsOrder.stock_descontado) ||
-              existingRaw.wms_manually_cancelled === true;
+              existingRaw.wms_manually_cancelled === true ||
+              !wasSystemPaymentCancelInStore;
 
             if (wasCancelledInWms && !wasManuallyProcessed && !ESTADOS_WMS_PROTEGIDOS.includes(currentWmsState)) {
               const { error: reactErr } = await supabase
@@ -367,7 +375,7 @@ async function runIntegrationsGuardian() {
 
               if (!reactErr) {
                 reactivatedCount++;
-                healedActions.push(`Pedido ${matchedWmsOrder.external_order_number} reactivado automáticamente (estaba Cancelado en WMS pero activo/pagado en ${platform})`);
+                healedActions.push(`Pedido ${matchedWmsOrder.external_order_number} reactivado automáticamente (pasó de pago fallido a pagado en ${platform})`);
               }
             }
           }
@@ -399,10 +407,17 @@ async function runIntegrationsGuardian() {
 
       if (Array.isArray(recentActiveWmsOrders) && recentActiveWmsOrders.length > 0) {
         const orderIds = recentActiveWmsOrders.map(o => o.id);
-        const { data: orderItems } = await supabase
-          .from('order_items')
-          .select('id, order_id, warehouse_id')
-          .in('order_id', orderIds);
+        let orderItems = [];
+        for (let i = 0; i < orderIds.length; i += 100) {
+          const chunkIds = orderIds.slice(i, i + 100);
+          const { data: chunkItems } = await supabase
+            .from('order_items')
+            .select('id, order_id, warehouse_id')
+            .in('order_id', chunkIds);
+          if (Array.isArray(chunkItems)) {
+            orderItems = orderItems.concat(chunkItems);
+          }
+        }
 
         const itemsByOrder = new Map();
         (orderItems || []).forEach(oi => {

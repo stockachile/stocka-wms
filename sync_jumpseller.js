@@ -727,12 +727,17 @@ async function syncOrders(integration, headers, warehouseId) {
         const wasCancelledInWms =
           (existingOrder.status || '').toLowerCase() === 'cancelado' ||
           currentWmsState === 'cancelado';
+        const lastRecordedJsStatus = String(existingRaw.status || '').toLowerCase().trim();
+        const wasSystemPaymentCancelInJs = ['canceled', 'cancelled', 'cancelado', 'abandoned', 'abandonado', 'pending payment', 'pending_payment', 'open'].includes(lastRecordedJsStatus);
+        const wasCancelledByUserInWms =
+          existingRaw.wms_manually_cancelled === true ||
+          (wasCancelledInWms && Boolean(lastRecordedJsStatus) && !wasSystemPaymentCancelInJs);
         const wasManuallyProcessedInWms =
           Boolean(existingOrder.operador) ||
           Boolean(existingOrder.tracking_number) ||
           Boolean(existingOrder.fecha_procesamiento) ||
           Boolean(existingOrder.stock_descontado) ||
-          existingRaw.wms_manually_cancelled === true;
+          wasCancelledByUserInWms;
 
         let wasReactivated = false;
 
@@ -753,6 +758,7 @@ async function syncOrders(integration, headers, warehouseId) {
 
         orderDataToUpdate.raw_jumpseller_data = {
           ...o,
+          ...(wasCancelledByUserInWms ? { wms_manually_cancelled: true } : {}),
           ...(isWmsItemsEdited ? { wms_items_edited: true } : {}),
           ...(isWmsShippingEdited ? { wms_shipping_edited: true } : {}),
           ...((existingRaw.wms_custom_edited || isWmsItemsEdited || isWmsShippingEdited) ? { wms_custom_edited: true } : {})

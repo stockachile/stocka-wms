@@ -556,6 +556,8 @@ async function syncOrders(integration) {
           ...(existingRaw.wms_admin_notes ? { wms_admin_notes: existingRaw.wms_admin_notes } : {}),
           ...(existingRaw.internal_notes ? { internal_notes: existingRaw.internal_notes } : {}),
           ...(existingRaw.wms_on_hold ? { wms_on_hold: existingRaw.wms_on_hold } : {}),
+          ...(existingRaw.wms_manually_cancelled ? { wms_manually_cancelled: true } : {}),
+          ...(existingRaw.wms_cancelled_at ? { wms_cancelled_at: existingRaw.wms_cancelled_at } : {}),
           ...(existingRaw.wms_forced_tracking ? { wms_forced_tracking: existingRaw.wms_forced_tracking } : {}),
           ...(existingRaw._is_consolidated !== undefined ? {
             _is_consolidated: existingRaw._is_consolidated,

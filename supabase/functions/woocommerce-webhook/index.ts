@@ -1355,12 +1355,17 @@ async function handleWooOrderUpdate(merchantId: string, comercio: string, order:
   const wasCancelledInWms =
     currentRawStatus === "cancelado" ||
     currentWmsState === "cancelado";
+  const lastRecordedWooStatus = String(existingRaw.status || "").toLowerCase().trim();
+  const wasSystemPaymentCancelInWoo = ["failed", "cancelled", "pending", "on-hold", "trash", "checkout-draft"].includes(lastRecordedWooStatus);
+  const wasCancelledByUserInWms =
+    existingRaw.wms_manually_cancelled === true ||
+    (wasCancelledInWms && Boolean(lastRecordedWooStatus) && !wasSystemPaymentCancelInWoo);
   const wasManuallyProcessedInWms =
     Boolean((existingOrder as any).operador) ||
     Boolean((existingOrder as any).tracking_number) ||
     Boolean((existingOrder as any).fecha_procesamiento) ||
     Boolean((existingOrder as any).stock_descontado) ||
-    existingRaw.wms_manually_cancelled === true;
+    wasCancelledByUserInWms;
 
   const willBeReactivated =
     !isCancelled && isActive && statusName !== "pending" && wasCancelledInWms && !wasManuallyProcessedInWms && !estadosWmsProtegidos.includes(currentWmsState);
@@ -1373,7 +1378,7 @@ async function handleWooOrderUpdate(merchantId: string, comercio: string, order:
       ...(existingRaw.wms_admin_notes ? { wms_admin_notes: existingRaw.wms_admin_notes } : {}),
       ...(existingRaw.internal_notes ? { internal_notes: existingRaw.internal_notes } : {}),
       ...(existingRaw.wms_on_hold ? { wms_on_hold: existingRaw.wms_on_hold } : {}),
-      ...(existingRaw.wms_manually_cancelled ? { wms_manually_cancelled: true } : {}),
+      ...(wasCancelledByUserInWms ? { wms_manually_cancelled: true } : {}),
       ...(isWmsItemsEdited ? { wms_items_edited: true } : {}),
       ...(isWmsShippingEdited ? { wms_shipping_edited: true } : {}),
       ...((existingRaw.wms_custom_edited || isWmsItemsEdited || isWmsShippingEdited) ? { wms_custom_edited: true } : {})

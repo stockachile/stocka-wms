@@ -5274,30 +5274,30 @@ window.renderOrderEditChangesBannerHtml = function(order) {
   const escape = window.escapeHtml || (s => String(s || ''));
   const originBadges = [];
   if (editInfo.hasShopifyEdit) {
-    originBadges.push(`<span style="background: #dcfce7; color: #166534; border: 1px solid #86efac; font-size: 0.68rem; font-weight: 700; padding: 0.1rem 0.45rem; border-radius: 99px; display: inline-flex; align-items: center; gap: 0.2rem;"><i class="ri-store-2-line"></i> Shopify</span>`);
+    originBadges.push(`<span class="badge wms-edits-origin-badge" style="background: #dcfce7; color: #166534; border: 1px solid #86efac; font-size: 0.68rem; font-weight: 700; padding: 0.1rem 0.45rem; border-radius: 99px; display: inline-flex; align-items: center; gap: 0.2rem;"><i class="ri-store-2-line"></i> Shopify</span>`);
   }
   if (editInfo.hasWmsEdit) {
-    originBadges.push(`<span style="background: #ede9fe; color: #5b21b6; border: 1px solid #c4b5fd; font-size: 0.68rem; font-weight: 700; padding: 0.1rem 0.45rem; border-radius: 99px; display: inline-flex; align-items: center; gap: 0.2rem;"><i class="ri-edit-2-line"></i> WMS</span>`);
+    originBadges.push(`<span class="badge wms-edits-origin-badge" style="background: #ede9fe; color: #5b21b6; border: 1px solid #c4b5fd; font-size: 0.68rem; font-weight: 700; padding: 0.1rem 0.45rem; border-radius: 99px; display: inline-flex; align-items: center; gap: 0.2rem;"><i class="ri-edit-2-line"></i> WMS</span>`);
   }
 
   const entriesHtml = editInfo.entries.slice(0, 5).map(entry => {
     const dtStr = entry.at ? new Date(entry.at).toLocaleString('es-CL') : '';
     const isShop = entry.source === 'shopify';
     const srcPill = isShop
-      ? `<span style="background: #dcfce7; color: #166534; font-size: 0.65rem; font-weight: 700; padding: 0.08rem 0.38rem; border-radius: 4px;">Shopify</span>`
-      : `<span style="background: #ede9fe; color: #5b21b6; font-size: 0.65rem; font-weight: 700; padding: 0.08rem 0.38rem; border-radius: 4px;">WMS</span>`;
+      ? `<span class="badge wms-edits-src-pill" style="background: #dcfce7; color: #166534; font-size: 0.65rem; font-weight: 700; padding: 0.08rem 0.38rem; border-radius: 4px;">Shopify</span>`
+      : `<span class="badge wms-edits-src-pill" style="background: #ede9fe; color: #5b21b6; font-size: 0.65rem; font-weight: 700; padding: 0.08rem 0.38rem; border-radius: 4px;">WMS</span>`;
     const changesList = (entry.changes && entry.changes.length > 0)
-      ? `<ul style="margin: 0.25rem 0 0 1.15rem; padding: 0; list-style-type: disc; color: #1e293b; font-size: 0.79rem; line-height: 1.4;">${entry.changes.map(c => `<li>${escape(c)}</li>`).join('')}</ul>`
+      ? `<ul class="wms-edits-entry-list" style="margin: 0.25rem 0 0 1.15rem; padding: 0; list-style-type: disc; color: #1e293b; font-size: 0.79rem; line-height: 1.4;">${entry.changes.map(c => `<li>${escape(c)}</li>`).join('')}</ul>`
       : '';
     return `
-      <div style="background: rgba(255, 255, 255, 0.85); border: 1px solid rgba(14, 116, 144, 0.22); border-radius: 6px; padding: 0.5rem 0.7rem;">
+      <div class="wms-edits-entry-card" style="background: rgba(255, 255, 255, 0.85); border: 1px solid rgba(14, 116, 144, 0.22); border-radius: 6px; padding: 0.5rem 0.7rem;">
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
           <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
             ${srcPill}
-            <strong style="font-size: 0.8rem; color: #0f172a;">${escape(entry.action)}</strong>
-            <span style="font-size: 0.73rem; color: #475569;">por ${escape(entry.by)}</span>
+            <strong class="wms-edits-entry-action" style="font-size: 0.8rem; color: #0f172a;">${escape(entry.action)}</strong>
+            <span class="wms-edits-entry-by" style="font-size: 0.73rem; color: #475569;">por ${escape(entry.by)}</span>
           </div>
-          ${dtStr ? `<span style="font-size: 0.72rem; color: #64748b; font-weight: 600;">${escape(dtStr)}</span>` : ''}
+          ${dtStr ? `<span class="wms-edits-entry-dt" style="font-size: 0.72rem; color: #64748b; font-weight: 600;">${escape(dtStr)}</span>` : ''}
         </div>
         ${changesList}
       </div>
@@ -5305,14 +5305,14 @@ window.renderOrderEditChangesBannerHtml = function(order) {
   }).join('');
 
   return `
-    <div id="wms-order-edits-banner-${oid}" style="background: linear-gradient(90deg, #f0f9ff 0%, #eef2ff 100%); border: 1.5px solid #38bdf8; border-left: 5px solid #0284c7; border-radius: var(--radius-md); padding: 0.8rem 1rem; display: flex; flex-direction: column; gap: 0.6rem;">
+    <div id="wms-order-edits-banner-${oid}" class="wms-edits-banner" style="background: linear-gradient(90deg, #f0f9ff 0%, #eef2ff 100%); border: 1.5px solid #38bdf8; border-left: 5px solid #0284c7; border-radius: var(--radius-md); padding: 0.8rem 1rem; display: flex; flex-direction: column; gap: 0.6rem;">
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; flex-wrap: wrap;">
         <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-          <i class="ri-edit-box-fill" style="color: #0284c7; font-size: 1.2rem;"></i>
-          <span style="font-weight: 800; color: #0c4a6e; font-size: 0.86rem;">PEDIDO EDITADO TRAS SU INGRESO AL WMS (${editInfo.count} ${editInfo.count === 1 ? 'modificación' : 'modificaciones'})</span>
+          <i class="ri-edit-box-fill wms-edits-banner-icon" style="color: #0284c7; font-size: 1.2rem;"></i>
+          <span class="wms-edits-banner-title" style="font-weight: 800; color: #0c4a6e; font-size: 0.86rem;">PEDIDO EDITADO TRAS SU INGRESO AL WMS (${editInfo.count} ${editInfo.count === 1 ? 'modificación' : 'modificaciones'})</span>
           ${originBadges.join('')}
         </div>
-        <button type="button" onclick="window.filterByOrderTag('EDITADO', event)" class="btn btn-outline btn-sm" style="padding: 0.16rem 0.5rem; font-size: 0.72rem; font-weight: 700; border-color: #0284c7; color: #0369a1; background: #ffffff; cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem;" title="Filtrar todos los pedidos editados">
+        <button type="button" onclick="window.filterByOrderTag('EDITADO', event)" class="btn btn-outline btn-sm wms-edits-filter-btn" style="padding: 0.16rem 0.5rem; font-size: 0.72rem; font-weight: 700; border-color: #0284c7; color: #0369a1; background: #ffffff; cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem;" title="Filtrar todos los pedidos editados">
           <i class="ri-filter-3-line"></i> Filtrar Editados
         </button>
       </div>
@@ -16393,6 +16393,107 @@ async function renderAdminOrders() {
         [data-theme="dark"] .wms-admin-orders-table > tbody > tr.wms-older-pickups-divider-row i {
           color: #ddd6fe !important;
         }
+        /* Detalle expandible (.order-details-row): Banner PEDIDO EDITADO, Consolidación, En Espera y botones claros en modo oscuro */
+        [data-theme="dark"] .order-details-row .wms-edits-banner {
+          background: linear-gradient(90deg, rgba(14, 165, 233, 0.12) 0%, rgba(99, 102, 241, 0.10) 100%) !important;
+          border: 1px solid rgba(56, 189, 248, 0.34) !important;
+          border-left: 4px solid #38bdf8 !important;
+        }
+        [data-theme="dark"] .order-details-row .wms-edits-banner-icon {
+          color: #38bdf8 !important;
+        }
+        [data-theme="dark"] .order-details-row .wms-edits-banner-title {
+          color: #7dd3fc !important;
+        }
+        [data-theme="dark"] .order-details-row .wms-edits-filter-btn {
+          background: rgba(14, 165, 233, 0.14) !important;
+          color: #38bdf8 !important;
+          border-color: rgba(56, 189, 248, 0.36) !important;
+        }
+        [data-theme="dark"] .order-details-row .wms-edits-filter-btn:hover {
+          background: rgba(14, 165, 233, 0.24) !important;
+        }
+        [data-theme="dark"] .order-details-row .wms-edits-entry-card {
+          background: rgba(15, 23, 42, 0.65) !important;
+          border-color: rgba(56, 189, 248, 0.22) !important;
+        }
+        [data-theme="dark"] .order-details-row .wms-edits-entry-action {
+          color: #f1f5f9 !important;
+        }
+        [data-theme="dark"] .order-details-row .wms-edits-entry-by,
+        [data-theme="dark"] .order-details-row .wms-edits-entry-dt {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .order-details-row .wms-edits-entry-list {
+          color: #cbd5e1 !important;
+        }
+        /* Tarjeta de consolidación dentro del detalle expandible en modo oscuro */
+        [data-theme="dark"] .order-details-row .wms-detail-cons-card {
+          background: rgba(20, 184, 166, 0.12) !important;
+          border: 1px solid rgba(45, 212, 191, 0.34) !important;
+        }
+        [data-theme="dark"] .order-details-row .wms-detail-cons-card[data-tone="primary"] {
+          background: rgba(99, 102, 241, 0.13) !important;
+          border-color: rgba(129, 140, 248, 0.36) !important;
+        }
+        [data-theme="dark"] .order-details-row .wms-detail-cons-card[data-tone="pickeado_critico"] {
+          background: rgba(239, 68, 68, 0.13) !important;
+          border-color: rgba(239, 68, 68, 0.36) !important;
+        }
+        [data-theme="dark"] .order-details-row .wms-detail-cons-card[data-tone="en_preparacion"] {
+          background: rgba(245, 158, 11, 0.13) !important;
+          border-color: rgba(245, 158, 11, 0.36) !important;
+        }
+        [data-theme="dark"] .order-details-row .wms-detail-cons-title {
+          color: #5eead4 !important;
+        }
+        [data-theme="dark"] .order-details-row .wms-detail-cons-card[data-tone="primary"] .wms-detail-cons-title {
+          color: #a5b4fc !important;
+        }
+        [data-theme="dark"] .order-details-row .wms-detail-cons-card[data-tone="pickeado_critico"] .wms-detail-cons-title {
+          color: #f87171 !important;
+        }
+        [data-theme="dark"] .order-details-row .wms-detail-cons-card[data-tone="en_preparacion"] .wms-detail-cons-title {
+          color: #fbbf24 !important;
+        }
+        [data-theme="dark"] .order-details-row .wms-detail-cons-sub {
+          color: #cbd5e1 !important;
+        }
+        [data-theme="dark"] .order-details-row .wms-detail-cons-btn-manage {
+          background: rgba(148, 163, 184, 0.14) !important;
+          color: #e2e8f0 !important;
+          border-color: rgba(148, 163, 184, 0.32) !important;
+        }
+        [data-theme="dark"] .order-details-row .wms-detail-cons-btn-undo {
+          background: rgba(239, 68, 68, 0.15) !important;
+          color: #f87171 !important;
+          border-color: rgba(239, 68, 68, 0.36) !important;
+        }
+        /* Banner En Espera y Alerta Descuadre UDS dentro del detalle expandible en modo oscuro */
+        [data-theme="dark"] .order-details-row .order-detail-container > div[style*="#fffbeb" i] {
+          background: linear-gradient(90deg, rgba(245, 158, 11, 0.14) 0%, rgba(239, 68, 68, 0.12) 100%) !important;
+          border-color: rgba(245, 158, 11, 0.4) !important;
+          border-left-color: #ef4444 !important;
+        }
+        [data-theme="dark"] .order-details-row .order-detail-container > div[style*="#fffbeb" i] div[style*="#78350f" i] {
+          color: #fde68a !important;
+        }
+        [data-theme="dark"] .order-details-row .order-detail-container > div[style*="#fffbeb" i] div[style*="#991b1b" i] {
+          color: #fca5a5 !important;
+        }
+        [data-theme="dark"] .order-details-row div[style*="#fff7ed" i] {
+          background: rgba(249, 115, 22, 0.13) !important;
+          border-color: rgba(249, 115, 22, 0.36) !important;
+          color: #fdba74 !important;
+        }
+        [data-theme="dark"] .order-details-row div[style*="#fffbeb" i] {
+          background: rgba(245, 158, 11, 0.12) !important;
+          border-color: rgba(245, 158, 11, 0.35) !important;
+        }
+        [data-theme="dark"] .order-details-row button.btn[style*="#ffffff" i] {
+          background: rgba(148, 163, 184, 0.12) !important;
+          color: #e2e8f0 !important;
+        }
         .wms-admin-orders-table > tbody > tr.wms-overdue-divider-row > td {
           padding: 0 !important;
           border-top: 3px solid #64748b !important;
@@ -25728,6 +25829,7 @@ window.handleCancelListoParaRetiroOrder = async function(order, opts = {}) {
       return { cancelled: false };
     }
 
+    await window.markOrdersAsManuallyCancelledInWms([order]);
     await window.syncPickupTablesStatus([order], 'CANCELADO');
     order.estado_wms = 'Cancelado';
     order.status = 'cancelado';
@@ -25837,6 +25939,7 @@ window.handleCancelListoParaRetiroOrder = async function(order, opts = {}) {
       .eq('id', order.id);
     if (cancelErr) throw cancelErr;
 
+    await window.markOrdersAsManuallyCancelledInWms([order]);
     await window.syncPickupTablesStatus([order], 'CANCELADO');
 
     order.estado_wms = 'Cancelado';
@@ -26204,6 +26307,31 @@ window.promptCancelOrdersWithStockReversal = async function(ordersList, opts = {
   };
 };
 
+window.markOrdersAsManuallyCancelledInWms = async function(ordersList) {
+  const arr = Array.isArray(ordersList) ? ordersList.filter(o => o && o.id) : [];
+  if (arr.length === 0) return;
+  const nowIso = new Date().toISOString();
+  await Promise.all(arr.map(async (ord) => {
+    try {
+      const patch = {};
+      if (ord.raw_woocommerce_data || ord.external_platform === 'WooCommerce') {
+        const nextWoo = { ...(ord.raw_woocommerce_data || {}), wms_manually_cancelled: true, wms_cancelled_at: nowIso };
+        patch.raw_woocommerce_data = nextWoo;
+        ord.raw_woocommerce_data = nextWoo;
+      } else if (ord.raw_jumpseller_data || ord.external_platform === 'Jumpseller') {
+        const nextJs = { ...(ord.raw_jumpseller_data || {}), wms_manually_cancelled: true, wms_cancelled_at: nowIso };
+        patch.raw_jumpseller_data = nextJs;
+        ord.raw_jumpseller_data = nextJs;
+      } else {
+        const nextSh = { ...(ord.raw_shopify_data || {}), wms_manually_cancelled: true, wms_cancelled_at: nowIso };
+        patch.raw_shopify_data = nextSh;
+        ord.raw_shopify_data = nextSh;
+      }
+      await supabase.from('orders').update(patch).eq('id', ord.id);
+    } catch (_) {}
+  }));
+};
+
 window.executeCancelOrdersWithOptionalReversal = async function(ordersList, opts = {}) {
   const ordersArr = Array.isArray(ordersList) ? ordersList.filter(o => o && o.id) : [];
   if (ordersArr.length === 0) return { ok: true, cancelled_orders_count: 0, reversed_units_total: 0 };
@@ -26267,6 +26395,9 @@ window.executeCancelOrdersWithOptionalReversal = async function(ordersList, opts
   }
 
   const detailById = new Map((rpcResult.details || []).map(d => [String(d.order_id), d]));
+
+  // Estampar marca explícita de cancelación manual por usuario para que el Guardián y los syncs lo ignoren
+  await window.markOrdersAsManuallyCancelledInWms(ordersArr);
 
   // Sincronizar memoria local
   ordersArr.forEach(ord => {
@@ -58996,6 +59127,242 @@ window.onStoxControlTowerOrderPicked = function(inputVal) {
   if (addrEl) addrEl.value = [info.shippingAddress, info.shippingCity].filter(Boolean).join(', ');
   if (subjEl && !subjEl.value.trim()) {
     subjEl.value = `Información sobre tu pedido${info.orderNumber ? ` #${info.orderNumber}` : ''}${info.comercio ? ` (${info.comercio})` : ''}`;
+  }
+};
+
+window.wmsStoxContactsMap = window.wmsStoxContactsMap || new Map();
+window._stoxTrackedApiFetchedAt = window._stoxTrackedApiFetchedAt || 0;
+window._stoxAuditLoadedOrderIds = window._stoxAuditLoadedOrderIds || new Set();
+
+window._normalizeStoxOrderNumKey = function(orderNumber) {
+  return String(orderNumber || '').trim().replace(/^#+/, '').toUpperCase();
+};
+
+window.ingestStoxContactRecord = function(rec) {
+  if (!rec) return;
+  const orderId = rec.orderId ? String(rec.orderId).trim() : '';
+  const orderNumKey = window._normalizeStoxOrderNumKey(rec.orderNumber);
+  if (!orderId && !orderNumKey) return;
+
+  const keys = [];
+  if (orderId) keys.push(`ORDER_ID::${orderId}`);
+  if (orderNumKey) keys.push(`ORDER_NUM::${orderNumKey}`);
+
+  let existing = null;
+  for (const k of keys) {
+    if (window.wmsStoxContactsMap.has(k)) {
+      existing = window.wmsStoxContactsMap.get(k);
+      break;
+    }
+  }
+
+  const entry = existing || {
+    contacted: true,
+    hasWhatsapp: false,
+    hasEmail: false,
+    hasReply: false,
+    repliesCount: 0,
+    pendingCount: 0,
+    lastReplyText: '',
+    lastReplyAt: null,
+    lastSentAt: null,
+    sentCount: 0,
+    _seenKeys: new Set()
+  };
+
+  const isEmail = rec.channel === 'email';
+  if (isEmail) entry.hasEmail = true;
+  else entry.hasWhatsapp = true;
+  entry.contacted = true;
+
+  const pendingCount = Array.isArray(rec.pendingReplies) ? rec.pendingReplies.length : (Number(rec.pendingCount) || 0);
+  const repliesCount = Number(rec.repliesCount) || 0;
+  if (pendingCount > entry.pendingCount) entry.pendingCount = pendingCount;
+  if (repliesCount > entry.repliesCount) entry.repliesCount = repliesCount;
+  if (rec.lastReplyText) {
+    const prevReplyTs = entry.lastReplyAt ? new Date(entry.lastReplyAt).getTime() : 0;
+    const newReplyTs = rec.lastReplyAt ? new Date(rec.lastReplyAt).getTime() : Date.now();
+    if (!entry.lastReplyText || newReplyTs >= prevReplyTs) {
+      entry.lastReplyText = String(rec.lastReplyText);
+      entry.lastReplyAt = rec.lastReplyAt || entry.lastReplyAt;
+    }
+  }
+  if (entry.repliesCount > 0 || entry.pendingCount > 0 || Boolean(entry.lastReplyText)) {
+    entry.hasReply = true;
+  }
+
+  if (rec.sentAt) {
+    const prevTs = entry.lastSentAt ? new Date(entry.lastSentAt).getTime() : 0;
+    const newTs = new Date(rec.sentAt).getTime();
+    if (!isNaN(newTs) && newTs >= prevTs) {
+      entry.lastSentAt = rec.sentAt;
+    }
+  }
+
+  const dedupeKey = `${isEmail ? 'email' : 'wa'}::${String(rec.sentAt || '').slice(0, 16)}::${String(rec.sentMessage || '').slice(0, 30)}`;
+  if (!entry._seenKeys.has(dedupeKey)) {
+    entry._seenKeys.add(dedupeKey);
+    entry.sentCount += 1;
+  }
+
+  keys.forEach(k => window.wmsStoxContactsMap.set(k, entry));
+};
+
+window.seedStoxContactsFromLocalStorage = function() {
+  try {
+    const localList = JSON.parse(localStorage.getItem('stox_ct_local_tracked_v1') || '[]');
+    if (Array.isArray(localList)) {
+      localList.forEach(loc => window.ingestStoxContactRecord(loc));
+    }
+  } catch (_) {}
+};
+
+window.getOrderStoxContactInfo = function(order) {
+  if (!order) return null;
+  if (!window._stoxLocalSeeded) {
+    window._stoxLocalSeeded = true;
+    window.seedStoxContactsFromLocalStorage();
+  }
+  const byId = order.id ? window.wmsStoxContactsMap.get(`ORDER_ID::${String(order.id)}`) : null;
+  if (byId) return byId;
+  const numKey = window._normalizeStoxOrderNumKey(order.external_order_number);
+  if (numKey) {
+    const byNum = window.wmsStoxContactsMap.get(`ORDER_NUM::${numKey}`);
+    if (byNum) return byNum;
+  }
+  return null;
+};
+
+window.buildOrderStoxContactBadgeInnerHtml = function(order) {
+  const info = window.getOrderStoxContactInfo ? window.getOrderStoxContactInfo(order) : null;
+  if (!info || !info.contacted) return '';
+
+  const esc = window.escapeHtml || (s => String(s || ''));
+  const sentStr = info.lastSentAt ? new Date(info.lastSentAt).toLocaleString('es-CL') : '';
+  const channelLabel = (info.hasWhatsapp && info.hasEmail)
+    ? 'WA + Correo'
+    : (info.hasEmail ? 'Correo' : 'WA');
+
+  if (info.hasReply) {
+    const replyPreview = info.lastReplyText
+      ? String(info.lastReplyText).replace(/\s+/g, ' ').trim().slice(0, 120)
+      : '';
+    const replyLabel = info.pendingCount > 0
+      ? `STOX: RESPONDIÓ (${info.pendingCount} pend.)`
+      : (info.repliesCount > 1 ? `STOX: RESPONDIÓ (${info.repliesCount})` : 'STOX: RESPONDIÓ');
+    const tooltip = `Cliente respondió por Stox (${channelLabel})${replyPreview ? ` · Última respuesta: "${replyPreview}"` : ''}${sentStr ? ` · Contactado: ${sentStr}` : ''}. Clic para revisar respuestas de este pedido.`;
+    return `<span class="badge wms-order-tag-badge wms-stox-contact-badge wms-stox-replied" onclick="event.stopPropagation(); window.openStoxControlTowerMessageModal('${order.id}', null, 'tracked')" style="background-color: rgba(16, 185, 129, 0.16); color: #059669; border: 1px solid rgba(16, 185, 129, 0.38); font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; cursor: pointer; letter-spacing: 0.2px;" title="${esc(tooltip)}"><i class="ri-chat-check-fill" style="font-size: 0.76rem;"></i> ${replyLabel}</span>`;
+  }
+
+  const isEmailOnly = info.hasEmail && !info.hasWhatsapp;
+  const bg = isEmailOnly ? 'rgba(59, 130, 246, 0.14)' : 'rgba(20, 184, 166, 0.14)';
+  const color = isEmailOnly ? '#2563eb' : '#0d9488';
+  const border = isEmailOnly ? 'rgba(59, 130, 246, 0.36)' : 'rgba(20, 184, 166, 0.36)';
+  const icon = isEmailOnly ? 'ri-mail-check-line' : (info.hasEmail ? 'ri-message-3-line' : 'ri-whatsapp-line');
+  const tooltip = `Cliente contactado vía Stox (${channelLabel})${sentStr ? ` el ${sentStr}` : ''}${info.sentCount > 1 ? ` (${info.sentCount} envíos)` : ''}. Clic para revisar seguimiento o respuestas de este pedido.`;
+
+  return `<span class="badge wms-order-tag-badge wms-stox-contact-badge ${isEmailOnly ? 'wms-stox-email' : 'wms-stox-wa'}" onclick="event.stopPropagation(); window.openStoxControlTowerMessageModal('${order.id}', null, 'tracked')" style="background-color: ${bg}; color: ${color}; border: 1px solid ${border}; font-size: 0.65rem; font-weight: 700; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; cursor: pointer; letter-spacing: 0.2px;" title="${esc(tooltip)}"><i class="${icon}" style="font-size: 0.76rem;"></i> CONTACTADO STOX · ${channelLabel}</span>`;
+};
+
+window.renderOrderStoxContactBadgeHtml = function(order) {
+  if (!order || !order.id) return '';
+  return `<span id="stox-contact-badge-slot-${order.id}" style="display: contents;">${window.buildOrderStoxContactBadgeInnerHtml(order)}</span>`;
+};
+
+window.refreshStoxContactBadgesInDom = function(targetOrderIds = null) {
+  const orders = window.loadedOrders || [];
+  const targetSet = Array.isArray(targetOrderIds) ? new Set(targetOrderIds.map(String)) : null;
+  let updatedAny = false;
+  orders.forEach(order => {
+    if (!order || !order.id) return;
+    if (targetSet && !targetSet.has(String(order.id))) return;
+    const slot = document.getElementById(`stox-contact-badge-slot-${order.id}`);
+    if (slot) {
+      const nextHtml = window.buildOrderStoxContactBadgeInnerHtml(order);
+      if (slot.innerHTML !== nextHtml) {
+        slot.innerHTML = nextHtml;
+        delete order._wmsTags;
+        updatedAny = true;
+      }
+    } else if (window.getOrderStoxContactInfo && window.getOrderStoxContactInfo(order)) {
+      delete order._wmsTags;
+    }
+  });
+  if (updatedAny && typeof window.updateOrderTagFilterOptions === 'function') {
+    window.updateOrderTagFilterOptions();
+  }
+};
+
+window.loadBatchStoxContacts = async function(orderIds, options = {}) {
+  window.seedStoxContactsFromLocalStorage();
+  const force = Boolean(options.force);
+  const now = Date.now();
+  const tasks = [];
+
+  // 1. Consultar API en vivo del bot Stox (máx. cada 60s salvo force)
+  if (force || (now - (window._stoxTrackedApiFetchedAt || 0) > 60000)) {
+    window._stoxTrackedApiFetchedAt = now;
+    const waUrl = (window.WHATSAPP_API_URL || 'https://stocka-whatsapp-bot.onrender.com').replace(/\/+$/, '');
+    const waKey = window.WHATSAPP_API_KEY || 'stocka_wa_internal_secret_2026';
+    tasks.push(
+      fetch(`${waUrl}/tracked-messages`, { headers: { 'x-api-key': waKey } })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if (data && Array.isArray(data.activeContacts)) {
+            data.activeContacts.forEach(c => window.ingestStoxContactRecord({ ...c, channel: c.channel || 'whatsapp' }));
+          }
+        })
+        .catch(() => {})
+    );
+  }
+
+  // 2. Consultar order_audit_logs en Supabase para las órdenes visibles no cargadas aún
+  if (Array.isArray(orderIds) && orderIds.length > 0 && typeof supabase !== 'undefined') {
+    const idsToFetch = force
+      ? orderIds.filter(Boolean).map(String)
+      : orderIds.filter(id => id && !window._stoxAuditLoadedOrderIds.has(String(id))).map(String);
+
+    if (idsToFetch.length > 0) {
+      idsToFetch.forEach(id => window._stoxAuditLoadedOrderIds.add(id));
+      const chunkSize = 150;
+      for (let i = 0; i < idsToFetch.length; i += chunkSize) {
+        const chunk = idsToFetch.slice(i, i + chunkSize);
+        tasks.push(
+          supabase
+            .from('order_audit_logs')
+            .select('order_id, action, details, user_email, created_at')
+            .in('order_id', chunk)
+            .in('action', ['Mensaje WhatsApp Enviado (Stox)', 'Correo Enviado (Contacto Stox)'])
+            .order('created_at', { ascending: false })
+            .then(({ data, error }) => {
+              if (!error && Array.isArray(data)) {
+                data.forEach(row => {
+                  const det = row.details || {};
+                  const isEmail = row.action === 'Correo Enviado (Contacto Stox)';
+                  window.ingestStoxContactRecord({
+                    channel: isEmail ? 'email' : 'whatsapp',
+                    orderId: row.order_id,
+                    orderNumber: det.order_number || '',
+                    comercio: det.comercio || '',
+                    contactName: det.contact_name || '',
+                    phone: det.phone || '',
+                    email: det.email || '',
+                    sentMessage: det.sent_message || det.comment || '',
+                    sentBy: det.sent_by || row.user_email || '',
+                    sentAt: row.created_at
+                  });
+                });
+              }
+            })
+            .catch(() => {})
+        );
+      }
+    }
+  }
+
+  if (tasks.length > 0) {
+    await Promise.all(tasks);
+    window.refreshStoxContactBadgesInDom();
   }
 };
 
@@ -153596,13 +153963,13 @@ window.renderOrderItemDimensionsInlineBadgeHtml = function(product) {
   const vol = parseFloat(product.volumen ?? cachedDims.volumen) || 0;
 
   if (l > 0 && w > 0 && h > 0) {
-    return `<span style="font-size: 0.68rem; color: #0369a1; background: #e0f2fe; border: 1px solid #bae6fd; padding: 0.05rem 0.35rem; border-radius: 4px; font-weight: 700; display: inline-flex; align-items: center; gap: 0.18rem;" title="Dimensiones físicas del producto en catálogo"><i class="ri-ruler-2-line"></i> ${l}×${w}×${h} cm</span>`;
+    return `<span class="badge" style="font-size: 0.68rem; color: #0369a1; background: #e0f2fe; border: 1px solid #bae6fd; padding: 0.05rem 0.35rem; border-radius: 4px; font-weight: 700; display: inline-flex; align-items: center; gap: 0.18rem;" title="Dimensiones físicas del producto en catálogo"><i class="ri-ruler-2-line"></i> ${l}×${w}×${h} cm</span>`;
   }
   if (vol > 0) {
     const edge = Math.max(1, Number(Math.cbrt(vol * 1000000).toFixed(1)));
-    return `<span style="font-size: 0.68rem; color: #b45309; background: #fef3c7; border: 1px solid #fde68a; padding: 0.05rem 0.35rem; border-radius: 4px; font-weight: 700; display: inline-flex; align-items: center; gap: 0.18rem;" title="Sin L×An×Al pero con volumen (${vol} m³). Arista cúbica estimada: ~${edge}×${edge}×${edge} cm"><i class="ri-box-3-line"></i> ~${edge}³ cm (Est. m³)</span>`;
+    return `<span class="badge" style="font-size: 0.68rem; color: #b45309; background: #fef3c7; border: 1px solid #fde68a; padding: 0.05rem 0.35rem; border-radius: 4px; font-weight: 700; display: inline-flex; align-items: center; gap: 0.18rem;" title="Sin L×An×Al pero con volumen (${vol} m³). Arista cúbica estimada: ~${edge}×${edge}×${edge} cm"><i class="ri-box-3-line"></i> ~${edge}³ cm (Est. m³)</span>`;
   }
-  return `<span style="font-size: 0.68rem; color: #dc2626; background: #fef2f2; border: 1px solid #fecaca; padding: 0.05rem 0.35rem; border-radius: 4px; font-weight: 600; display: inline-flex; align-items: center; gap: 0.18rem;" title="Este SKU aún no tiene dimensiones ni volumen cargados en el catálogo"><i class="ri-ruler-line"></i> Sin medidas</span>`;
+  return `<span class="badge" style="font-size: 0.68rem; color: #dc2626; background: #fef2f2; border: 1px solid #fecaca; padding: 0.05rem 0.35rem; border-radius: 4px; font-weight: 600; display: inline-flex; align-items: center; gap: 0.18rem;" title="Este SKU aún no tiene dimensiones ni volumen cargados en el catálogo"><i class="ri-ruler-line"></i> Sin medidas</span>`;
 };
 
 /**
@@ -153655,9 +154022,9 @@ window.renderOrderCartpaperBoxBadgeHtml = function(order) {
 
   if (calc.status === 'oversized_item') {
     return `
-      <span class="badge" onclick="event.stopPropagation(); window.openOrderCartpaperBoxModal('${order.id}')" style="background-color: #fef2f2; color: #b91c1c; border: 1px solid #fca5a5; font-size: 0.65rem; font-weight: 800; padding: 0.14rem 0.48rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer;" title="El SKU ${esc(calc.oversizedItem?.sku || '')} excede la caja más grande de Cartpaper (50×40×30 cm). Requiere embalaje especial o a medida.">
-        <i class="ri-Spam-2-line ri-alert-fill" style="color: #dc2626; font-size: 0.76rem;"></i>
-        <span>Sobredimensionado (&gt;50×40×30 cm)</span>
+      <span class="badge" onclick="event.stopPropagation(); window.openOrderCartpaperBoxModal('${order.id}')" style="background-color: #f3e8ff; color: #6d28d9; border: 1px solid #d8b4fe; font-size: 0.65rem; font-weight: 800; padding: 0.14rem 0.48rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer;" title="El SKU ${esc(calc.oversizedItem?.sku || '')} excede la caja estándar de Cartpaper. Requiere embalaje especial o a medida.">
+        <i class="ri-box-3-line" style="color: #7c3aed; font-size: 0.76rem;"></i>
+        <span>Sobredimensionado</span>
       </span>
     `;
   }
@@ -153754,16 +154121,16 @@ window.renderOrderCartpaperBoxCardHtml = function(order) {
 
   if (calc.status === 'oversized_item') {
     return `
-      <div style="margin-top: 0.9rem; padding: 0.8rem 0.95rem; border-radius: var(--radius-sm); background: rgba(239, 68, 68, 0.06); border: 1px solid rgba(239, 68, 68, 0.3); border-left: 4px solid #dc2626; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
+      <div style="margin-top: 0.9rem; padding: 0.8rem 0.95rem; border-radius: var(--radius-sm); background: rgba(139, 92, 246, 0.08); border: 1px solid rgba(139, 92, 246, 0.3); border-left: 4px solid #7c3aed; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
         <div style="font-size: 0.78rem;">
-          <div style="font-weight: 800; color: #b91c1c; display: flex; align-items: center; gap: 0.35rem;">
-            <i class="ri-alert-fill"></i> Excede Caja Estándar Máxima Cartpaper (50×40×30 cm)
+          <div style="font-weight: 800; color: #7c3aed; display: flex; align-items: center; gap: 0.35rem;">
+            <i class="ri-box-3-line"></i> Pedido Sobredimensionado (Embalaje Especial)
           </div>
           <div style="color: var(--color-text-muted); font-size: 0.74rem;">
             El SKU <strong>${esc(calc.oversizedItem?.sku || '')}</strong> (${calc.oversizedItem?.length}×${calc.oversizedItem?.width}×${calc.oversizedItem?.height} cm) requiere embalaje especial o caja a medida.
           </div>
         </div>
-        <button type="button" onclick="window.openOrderCartpaperBoxModal('${order.id}')" class="btn btn-outline btn-sm" style="padding: 0.24rem 0.6rem; font-size: 0.72rem; font-weight: 700; border-color: #dc2626; color: #b91c1c; background: var(--color-surface); cursor: pointer;">
+        <button type="button" onclick="window.openOrderCartpaperBoxModal('${order.id}')" class="btn btn-outline btn-sm" style="padding: 0.24rem 0.6rem; font-size: 0.72rem; font-weight: 700; border-color: #7c3aed; color: #7c3aed; background: var(--color-surface); cursor: pointer;">
           Ver Detalle
         </button>
       </div>
