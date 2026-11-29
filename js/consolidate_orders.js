@@ -785,15 +785,17 @@ export function renderConsolidationBannerHtml(filteredOrders = null) {
     const foliosStr = g.folios.join(' + ');
     return `
       <button type="button"
+              class="wms-cons-group-pill"
+              data-stage="${escapeHtmlSafe(st.key || 'en_procesamiento')}"
               onclick="window.openConsolidateOrdersModal('${g.suggestedPrimaryId}')"
               style="background: #ffffff; border: 1.5px solid ${st.border}; border-radius: 8px; padding: 0.32rem 0.65rem; display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer; font-size: 0.75rem; color: #1e293b; box-shadow: 0 1px 2px rgba(0,0,0,0.04); transition: transform 0.15s ease, box-shadow 0.15s ease;"
               onmouseover="this.style.transform='translateY(-1px)'; this.style.boxShadow='0 3px 6px rgba(0,0,0,0.08)';"
               onmouseout="this.style.transform='none'; this.style.boxShadow='0 1px 2px rgba(0,0,0,0.04)';"
               title="Cliente: ${escapeHtmlSafe(g.customerName)} (${escapeHtmlSafe(g.customerEmail)})&#10;Dirección: ${escapeHtmlSafe(g.displayAddress)}&#10;Diferencia: ${escapeHtmlSafe(g.diffLabel)} · Etapa: ${escapeHtmlSafe(st.label)}">
         <span style="width: 8px; height: 8px; border-radius: 50%; background: ${st.color}; display: inline-block; flex-shrink: 0;"></span>
-        <strong style="color: #0f172a; font-family: monospace; font-size: 0.78rem;">${escapeHtmlSafe(foliosStr)}</strong>
-        <span style="color: #475569; font-weight: 600; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtmlSafe(g.customerName)}</span>
-        <span style="background: ${st.bg}; color: ${st.color}; border: 1px solid ${st.border}; font-size: 0.66rem; font-weight: 700; padding: 0.05rem 0.35rem; border-radius: 999px;">
+        <strong class="wms-cons-group-folios" style="color: #0f172a; font-family: monospace; font-size: 0.78rem;">${escapeHtmlSafe(foliosStr)}</strong>
+        <span class="wms-cons-group-customer" style="color: #475569; font-weight: 600; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtmlSafe(g.customerName)}</span>
+        <span class="wms-cons-group-stage" data-stage="${escapeHtmlSafe(st.key || 'en_procesamiento')}" style="background: ${st.bg}; color: ${st.color}; border: 1px solid ${st.border}; font-size: 0.66rem; font-weight: 700; padding: 0.05rem 0.35rem; border-radius: 999px;">
           ${escapeHtmlSafe(g.diffLabel)} · ${escapeHtmlSafe(st.shortLabel)}
         </span>
       </button>
@@ -801,7 +803,7 @@ export function renderConsolidationBannerHtml(filteredOrders = null) {
   }).join('');
 
   return `
-    <div style="background: linear-gradient(135deg, #f0fdfa 0%, #eff6ff 100%); border: 1.5px solid #5eead4; border-radius: var(--radius-md, 10px); padding: 0.65rem 1rem; margin-bottom: 0.85rem; box-shadow: 0 2px 6px rgba(13, 148, 136, 0.08);">
+    <div class="wms-cons-banner-card" style="background: linear-gradient(135deg, #f0fdfa 0%, #eff6ff 100%); border: 1.5px solid #5eead4; border-radius: var(--radius-md, 10px); padding: 0.65rem 1rem; margin-bottom: 0.85rem; box-shadow: 0 2px 6px rgba(13, 148, 136, 0.08);">
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
         <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
           <div style="width: 32px; height: 32px; border-radius: 8px; background: #0d9488; color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: 1.1rem; flex-shrink: 0;">
@@ -809,24 +811,24 @@ export function renderConsolidationBannerHtml(filteredOrders = null) {
           </div>
           <div>
             <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
-              <strong style="color: #0f766e; font-size: 0.86rem;">
+              <strong class="wms-cons-banner-title" style="color: #0f766e; font-size: 0.86rem;">
                 Oportunidad de Consolidado (&lt;24 hrs): ${relevantGroups.length} ${relevantGroups.length === 1 ? 'grupo detectado' : 'grupos detectados'} (${totalOrdersInGroups} pedidos)
               </strong>
-              <span style="font-size: 0.72rem; background: #ccfbf1; color: #115e59; padding: 0.1rem 0.45rem; border-radius: 999px; font-weight: 700;">
+              <span class="wms-cons-pill-criteria" style="font-size: 0.72rem; background: #ccfbf1; color: #115e59; padding: 0.1rem 0.45rem; border-radius: 999px; font-weight: 700;">
                 Criterio: Correo + Dirección
               </span>
               ${criticalCount > 0 ? `
-                <span style="font-size: 0.7rem; background: #fee2e2; color: #dc2626; border: 1px solid #fca5a5; padding: 0.1rem 0.45rem; border-radius: 999px; font-weight: 800; display: inline-flex; align-items: center; gap: 3px;">
+                <span class="wms-cons-pill-critical" style="font-size: 0.7rem; background: #fee2e2; color: #dc2626; border: 1px solid #fca5a5; padding: 0.1rem 0.45rem; border-radius: 999px; font-weight: 800; display: inline-flex; align-items: center; gap: 3px;">
                   <i class="ri-alarm-warning-fill"></i> ${criticalCount} con paquete ya Pickeado
                 </span>
               ` : ''}
               ${prepCount > 0 ? `
-                <span style="font-size: 0.7rem; background: #fef3c7; color: #b45309; border: 1px solid #fde68a; padding: 0.1rem 0.45rem; border-radius: 999px; font-weight: 700;">
+                <span class="wms-cons-pill-prep" style="font-size: 0.7rem; background: #fef3c7; color: #b45309; border: 1px solid #fde68a; padding: 0.1rem 0.45rem; border-radius: 999px; font-weight: 700;">
                   ${prepCount} en Picker
                 </span>
               ` : ''}
             </div>
-            <div style="font-size: 0.74rem; color: #475569; margin-top: 1px;">
+            <div class="wms-cons-banner-sub" style="font-size: 0.74rem; color: #475569; margin-top: 1px;">
               Mismo cliente y dirección en menos de 24h. Al consolidar: <strong>Picker recibe alerta de Solicitud Especial en cada pedido</strong> y <strong>Facturación cobra 1 envío + las preparaciones individuales</strong>.
             </div>
           </div>
@@ -834,12 +836,14 @@ export function renderConsolidationBannerHtml(filteredOrders = null) {
 
         <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
           <button type="button"
+                  class="wms-cons-btn-filter ${isFilteredByConsolidable ? 'is-active' : ''}"
                   onclick="window.filterByOrderTag('${isFilteredByConsolidable ? '' : 'CONSOLIDABLE (<24H)'}', event)"
                   style="background: ${isFilteredByConsolidable ? '#0f766e' : '#ffffff'}; color: ${isFilteredByConsolidable ? '#ffffff' : '#0f766e'}; border: 1px solid #0d9488; padding: 0.28rem 0.65rem; border-radius: 6px; font-size: 0.74rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem;">
             <i class="${isFilteredByConsolidable ? 'ri-close-circle-line' : 'ri-filter-3-line'}"></i>
             ${isFilteredByConsolidable ? 'Quitar filtro Consolidables' : 'Filtrar en tabla'}
           </button>
           <button type="button"
+                  class="wms-cons-btn-toggle"
                   onclick="window.toggleConsolidationBannerCollapse()"
                   style="background: transparent; color: #0f766e; border: 1px solid #99f6e4; padding: 0.28rem 0.55rem; border-radius: 6px; font-size: 0.73rem; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem;">
             <span>${isCollapsed ? 'Ver grupos' : 'Ocultar'}</span>
@@ -849,12 +853,12 @@ export function renderConsolidationBannerHtml(filteredOrders = null) {
       </div>
 
       ${!isCollapsed ? `
-        <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.6rem; padding-top: 0.55rem; border-top: 1px dashed #99f6e4;">
-          <span style="font-size: 0.72rem; font-weight: 700; color: #0f766e; text-transform: uppercase; letter-spacing: 0.03em;">
+        <div class="wms-cons-groups-row" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.6rem; padding-top: 0.55rem; border-top: 1px dashed #99f6e4;">
+          <span class="wms-cons-groups-label" style="font-size: 0.72rem; font-weight: 700; color: #0f766e; text-transform: uppercase; letter-spacing: 0.03em;">
             <i class="ri-hand-coin-line"></i> Clic para revisar y consolidar:
           </span>
           ${pillsHtml}
-          ${relevantGroups.length > 8 ? `<span style="font-size: 0.72rem; color: #0f766e; font-weight: 600;">+${relevantGroups.length - 8} grupo(s) más...</span>` : ''}
+          ${relevantGroups.length > 8 ? `<span class="wms-cons-groups-label" style="font-size: 0.72rem; color: #0f766e; font-weight: 600;">+${relevantGroups.length - 8} grupo(s) más...</span>` : ''}
         </div>
       ` : ''}
     </div>

@@ -931,7 +931,7 @@ async function resolveMerchantId(commerce) {
 window.wmsColumnFilters = window.wmsColumnFilters || {};
 
 window.getPeriodColor = function(period) {
-  if (!period) return { bg: '#e5e7eb', text: '#374151' };
+  if (!period) return { bg: '#e5e7eb', text: '#374151', hue: 220 };
   let hash = 0;
   for (let i = 0; i < period.length; i++) {
     hash = period.charCodeAt(i) + ((hash << 5) - hash);
@@ -939,7 +939,7 @@ window.getPeriodColor = function(period) {
   const hue = Math.abs(hash % 360);
   const bg = `hsl(${hue}, 65%, 85%)`;
   const text = `hsl(${hue}, 70%, 25%)`;
-  return { bg, text };
+  return { bg, text, hue };
 };
 
 window.pickerOperatorsMap = window.pickerOperatorsMap || {};
@@ -16193,6 +16193,206 @@ async function renderAdminOrders() {
         .wms-admin-orders-table > tbody > tr.order-badges-row .badge {
           margin-top: 0 !important;
         }
+
+        /* =====================================================================
+           MODO OSCURO: Suavizado translúcido de tags y pills de fondo claro
+           (Estilo homogéneo con "Solicitud Picking" — bajo contraste agresivo)
+           ===================================================================== */
+        [data-theme="dark"] .wms-admin-orders-table :is(.badge, .wms-origin-status-pill, .wms-tracking-count-card, .wms-delivered-seal, .wms-hold-inline-banner, button[style*="#eef2ff" i], button[style*="#ccfbf1" i]) {
+          box-shadow: none !important;
+        }
+        /* Sky / Cyan (#e0f2fe, #f0f9ff) */
+        [data-theme="dark"] .wms-admin-orders-table :is(.badge, .wms-origin-status-pill, .wms-tracking-count-card):is([style*="#e0f2fe" i], [style*="#f0f9ff" i]) {
+          background: rgba(14, 165, 233, 0.14) !important;
+          color: #38bdf8 !important;
+          border: 1px solid rgba(14, 165, 233, 0.34) !important;
+        }
+        /* Blue (#eff6ff, #dbeafe) */
+        [data-theme="dark"] .wms-admin-orders-table :is(.badge, .wms-origin-status-pill, .wms-tracking-count-card):is([style*="#eff6ff" i], [style*="#dbeafe" i]) {
+          background: rgba(59, 130, 246, 0.14) !important;
+          color: #60a5fa !important;
+          border: 1px solid rgba(59, 130, 246, 0.34) !important;
+        }
+        /* Indigo (#eef2ff, #e0e7ff) */
+        [data-theme="dark"] .wms-admin-orders-table :is(.badge, .wms-origin-status-pill, .wms-tracking-count-card, button):is([style*="#eef2ff" i], [style*="#e0e7ff" i]) {
+          background: rgba(99, 102, 241, 0.15) !important;
+          color: #a5b4fc !important;
+          border: 1px solid rgba(99, 102, 241, 0.35) !important;
+        }
+        /* Emerald / Green (#d1fae5, #ecfdf5, #f0fdf4, #dcfce7) */
+        [data-theme="dark"] .wms-admin-orders-table :is(.badge, .wms-origin-status-pill, .wms-tracking-count-card, .wms-delivered-seal):is([style*="#d1fae5" i], [style*="#ecfdf5" i], [style*="#f0fdf4" i], [style*="#dcfce7" i]) {
+          background: rgba(16, 185, 129, 0.14) !important;
+          color: #34d399 !important;
+          border: 1px solid rgba(16, 185, 129, 0.34) !important;
+        }
+        /* Teal (#f0fdfa, #ccfbf1) */
+        [data-theme="dark"] .wms-admin-orders-table :is(.badge, .wms-origin-status-pill, button):is([style*="#f0fdfa" i], [style*="#ccfbf1" i]) {
+          background: rgba(20, 184, 166, 0.14) !important;
+          color: #2dd4bf !important;
+          border: 1px solid rgba(20, 184, 166, 0.34) !important;
+        }
+        /* Amber / Yellow (#fffbeb, #fef3c7, #fef9c3, #fef08a, #ffd600) */
+        [data-theme="dark"] .wms-admin-orders-table :is(.badge, .wms-origin-status-pill, .wms-tracking-count-card, button, select.wms-status-select):is([style*="#fffbeb" i], [style*="#fef3c7" i], [style*="#fef9c3" i], [style*="#fef08a" i], [style*="#ffd600" i]) {
+          background: rgba(245, 158, 11, 0.14) !important;
+          color: #fbbf24 !important;
+          border: 1px solid rgba(245, 158, 11, 0.36) !important;
+        }
+        /* Orange (#fff7ed, #ffedd5) */
+        [data-theme="dark"] .wms-admin-orders-table :is(.badge, .wms-origin-status-pill, div[onclick*="toggleOrderRow"]):is([style*="#fff7ed" i], [style*="#ffedd5" i]) {
+          background: rgba(249, 115, 22, 0.15) !important;
+          color: #fb923c !important;
+          border: 1px solid rgba(249, 115, 22, 0.36) !important;
+        }
+        /* Red / Rose (#fef2f2, #fee2e2, #ffe4e6, #fff1f2) */
+        [data-theme="dark"] .wms-admin-orders-table :is(.badge, .wms-origin-status-pill, .wms-hold-inline-banner):is([style*="#fef2f2" i], [style*="#fee2e2" i], [style*="#ffe4e6" i], [style*="#fff1f2" i]) {
+          background: rgba(239, 68, 68, 0.15) !important;
+          color: #f87171 !important;
+          border: 1px solid rgba(239, 68, 68, 0.36) !important;
+        }
+        /* Purple / Violet (#f3e8ff, #ede9fe, #f5f3ff) */
+        [data-theme="dark"] .wms-admin-orders-table :is(.badge, .wms-origin-status-pill):is([style*="#f3e8ff" i], [style*="#ede9fe" i], [style*="#f5f3ff" i]) {
+          background: rgba(168, 85, 247, 0.15) !important;
+          color: #c084fc !important;
+          border: 1px solid rgba(168, 85, 247, 0.36) !important;
+        }
+        /* Neutral / Slate / Gray (#f1f5f9, #f8fafc, #f3f4f6, #e5e7eb, #e2e8f0) */
+        [data-theme="dark"] .wms-admin-orders-table :is(.badge, .wms-origin-status-pill, .wms-tracking-count-card, .wms-reopen-delivered-btn, span[style*="#e2e8f0" i]):is([style*="#f1f5f9" i], [style*="#f8fafc" i], [style*="#f3f4f6" i], [style*="#e5e7eb" i], [style*="#e2e8f0" i], [style*="#ffffff" i], [style*="--color-gray" i]) {
+          background: rgba(148, 163, 184, 0.12) !important;
+          color: #cbd5e1 !important;
+          border: 1px solid rgba(148, 163, 184, 0.28) !important;
+        }
+        /* Preservar bordes discontinuos (ej. 0 Trackings · Asignar, Sin medidas p/ Caja) */
+        [data-theme="dark"] .wms-admin-orders-table :is(.badge, .wms-tracking-count-card)[style*="dashed" i] {
+          border-style: dashed !important;
+        }
+        /* Heredar color legible en íconos y subtextos internos de tags suavizados */
+        [data-theme="dark"] .wms-admin-orders-table :is(.badge, .wms-origin-status-pill, .wms-tracking-count-card, .wms-delivered-seal, .wms-hold-inline-banner) > i,
+        [data-theme="dark"] .wms-admin-orders-table :is(.badge, .wms-hold-inline-banner) > span:not([style*="#ffffff" i]) {
+          color: inherit !important;
+        }
+        /* Periodo de facturación suavizado en modo oscuro */
+        [data-theme="dark"] .wms-admin-orders-table .wms-period-pill {
+          background-color: hsla(var(--wms-period-hue, 220), 70%, 55%, 0.16) !important;
+          color: hsl(var(--wms-period-hue, 220), 82%, 75%) !important;
+          border-color: hsla(var(--wms-period-hue, 220), 70%, 55%, 0.36) !important;
+        }
+        /* Banners de filtro activo (SLA / Cobertura / Consolidados) en modo oscuro */
+        [data-theme="dark"] :is(#wms-active-sla-filter-container, #wms-active-coverage-filter-container) > div {
+          background: rgba(30, 41, 59, 0.78) !important;
+          border-color: rgba(148, 163, 184, 0.28) !important;
+          color: #e2e8f0 !important;
+        }
+        [data-theme="dark"] :is(#wms-active-sla-filter-container, #wms-active-coverage-filter-container) strong {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] :is(#wms-active-sla-filter-container, #wms-active-coverage-filter-container) button.btn {
+          background: rgba(148, 163, 184, 0.14) !important;
+          border-color: rgba(148, 163, 184, 0.32) !important;
+          color: #e2e8f0 !important;
+        }
+        /* Banner de Oportunidad de Consolidado (<24 hrs) en modo oscuro */
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-banner-card {
+          background: linear-gradient(135deg, rgba(13, 148, 136, 0.12) 0%, rgba(15, 23, 42, 0.88) 100%) !important;
+          border: 1px solid rgba(45, 212, 191, 0.28) !important;
+          box-shadow: none !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-banner-title {
+          color: #5eead4 !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-banner-sub {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-banner-sub strong {
+          color: #e2e8f0 !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-pill-criteria {
+          background: rgba(20, 184, 166, 0.15) !important;
+          color: #5eead4 !important;
+          border: 1px solid rgba(45, 212, 191, 0.32) !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-pill-critical {
+          background: rgba(239, 68, 68, 0.15) !important;
+          color: #f87171 !important;
+          border: 1px solid rgba(239, 68, 68, 0.36) !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-pill-prep {
+          background: rgba(245, 158, 11, 0.15) !important;
+          color: #fbbf24 !important;
+          border: 1px solid rgba(245, 158, 11, 0.36) !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-btn-filter {
+          background: rgba(20, 184, 166, 0.16) !important;
+          color: #5eead4 !important;
+          border: 1px solid rgba(45, 212, 191, 0.36) !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-btn-filter:hover {
+          background: rgba(20, 184, 166, 0.24) !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-btn-filter.is-active {
+          background: #0d9488 !important;
+          color: #ffffff !important;
+          border-color: #14b8a6 !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-btn-toggle {
+          background: rgba(148, 163, 184, 0.1) !important;
+          color: #cbd5e1 !important;
+          border: 1px solid rgba(148, 163, 184, 0.28) !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-btn-toggle:hover {
+          background: rgba(148, 163, 184, 0.18) !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-groups-row {
+          border-top-color: rgba(45, 212, 191, 0.22) !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-groups-label {
+          color: #5eead4 !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-group-pill {
+          background: rgba(15, 23, 42, 0.72) !important;
+          border: 1px solid rgba(45, 212, 191, 0.34) !important;
+          color: #cbd5e1 !important;
+          box-shadow: none !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-group-pill[data-stage="pickeado_critico"] {
+          border-color: rgba(239, 68, 68, 0.38) !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-group-pill[data-stage="en_preparacion"] {
+          border-color: rgba(245, 158, 11, 0.38) !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-group-pill:hover {
+          background: rgba(30, 41, 59, 0.92) !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-group-folios {
+          color: #f1f5f9 !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-group-customer {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-group-stage {
+          background: rgba(20, 184, 166, 0.15) !important;
+          color: #2dd4bf !important;
+          border: 1px solid rgba(20, 184, 166, 0.34) !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-group-stage[data-stage="pickeado_critico"] {
+          background: rgba(239, 68, 68, 0.15) !important;
+          color: #f87171 !important;
+          border: 1px solid rgba(239, 68, 68, 0.36) !important;
+        }
+        [data-theme="dark"] #wms-active-consolidation-banner-container .wms-cons-group-stage[data-stage="en_preparacion"] {
+          background: rgba(245, 158, 11, 0.15) !important;
+          color: #fbbf24 !important;
+          border: 1px solid rgba(245, 158, 11, 0.36) !important;
+        }
+        /* Divisor de paquetes en mesón anteriores en modo oscuro */
+        [data-theme="dark"] .wms-admin-orders-table > tbody > tr.wms-older-pickups-divider-row > td {
+          background: linear-gradient(90deg, rgba(139, 92, 246, 0.16) 0%, rgba(109, 40, 217, 0.12) 100%) !important;
+          border-top-color: rgba(167, 139, 250, 0.55) !important;
+          border-bottom-color: rgba(167, 139, 250, 0.28) !important;
+        }
+        [data-theme="dark"] .wms-admin-orders-table > tbody > tr.wms-older-pickups-divider-row span,
+        [data-theme="dark"] .wms-admin-orders-table > tbody > tr.wms-older-pickups-divider-row i {
+          color: #ddd6fe !important;
+        }
         .wms-admin-orders-table > tbody > tr.wms-overdue-divider-row > td {
           padding: 0 !important;
           border-top: 3px solid #64748b !important;
@@ -19144,7 +19344,7 @@ window.applyWmsFiltersAndRender = function() {
         const forcedPill = isTrackingForced ? `<span style="background:#f59e0b; color:#fff; padding:0.04rem 0.3rem; border-radius:99px; font-size:0.56rem; font-weight:800; letter-spacing:0.2px;">FIJADO</span>` : '';
 
         trackingCountCardHtml = `
-          <div onclick="event.stopPropagation(); window.editWmsOrderCourierAndTracking('${order.id}');" style="display: inline-flex; align-items: center; justify-content: space-between; gap: 0.3rem; background: ${cardBg}; color: ${cardColor}; border: 1px solid ${cardBorder}; padding: 0.14rem 0.45rem; border-radius: 6px; font-size: 0.64rem; font-weight: 700; cursor: pointer; margin-top: 0.12rem; width: fit-content; max-width: 100%; box-shadow: 0 1px 2px rgba(0,0,0,0.04); transition: all 0.15s;" onmouseover="this.style.transform='translateY(-1px)'; this.style.boxShadow='0 2px 5px rgba(0,0,0,0.1)';" onmouseout="this.style.transform='none'; this.style.boxShadow='0 1px 2px rgba(0,0,0,0.04)';" title="${trackingsTooltipSummary.replace(/"/g, '&quot;')}">
+          <div class="wms-tracking-count-card" onclick="event.stopPropagation(); window.editWmsOrderCourierAndTracking('${order.id}');" style="display: inline-flex; align-items: center; justify-content: space-between; gap: 0.3rem; background: ${cardBg}; color: ${cardColor}; border: 1px solid ${cardBorder}; padding: 0.14rem 0.45rem; border-radius: 6px; font-size: 0.64rem; font-weight: 700; cursor: pointer; margin-top: 0.12rem; width: fit-content; max-width: 100%; box-shadow: 0 1px 2px rgba(0,0,0,0.04); transition: all 0.15s;" onmouseover="this.style.transform='translateY(-1px)'; this.style.boxShadow='0 2px 5px rgba(0,0,0,0.1)';" onmouseout="this.style.transform='none'; this.style.boxShadow='0 1px 2px rgba(0,0,0,0.04)';" title="${trackingsTooltipSummary.replace(/"/g, '&quot;')}">
             <span style="display: inline-flex; align-items: center; gap: 0.22rem; white-space: nowrap;">
               <i class="${cardIcon}" style="font-size: 0.72rem;"></i>
               <span>${countLabel}</span>
@@ -19155,7 +19355,7 @@ window.applyWmsFiltersAndRender = function() {
         `;
       } else {
         trackingCountCardHtml = `
-          <div onclick="event.stopPropagation(); window.editWmsOrderCourierAndTracking('${order.id}');" style="display: inline-flex; align-items: center; gap: 0.22rem; background: #f8fafc; color: #64748b; border: 1px dashed #cbd5e1; padding: 0.12rem 0.42rem; border-radius: 6px; font-size: 0.62rem; font-weight: 600; cursor: pointer; margin-top: 0.1rem; width: fit-content;" title="Sin trackings asociados — Clic para asignar o forzar un tracking manualmente">
+          <div class="wms-tracking-count-card" onclick="event.stopPropagation(); window.editWmsOrderCourierAndTracking('${order.id}');" style="display: inline-flex; align-items: center; gap: 0.22rem; background: #f8fafc; color: #64748b; border: 1px dashed #cbd5e1; padding: 0.12rem 0.42rem; border-radius: 6px; font-size: 0.62rem; font-weight: 600; cursor: pointer; margin-top: 0.1rem; width: fit-content;" title="Sin trackings asociados — Clic para asignar o forzar un tracking manualmente">
             <i class="ri-add-circle-line" style="font-size: 0.68rem; color: #6366f1;"></i>
             <span>0 Trackings · Asignar</span>
           </div>
@@ -19873,7 +20073,7 @@ window.applyWmsFiltersAndRender = function() {
 
     const pColor = window.getPeriodColor(order.periodo_facturacion);
     const periodHtml = order.periodo_facturacion 
-      ? `<span onclick="window.changeOrderBillingPeriod('${order.id}', '${order.periodo_facturacion}')" style="background-color: ${pColor.bg}; color: ${pColor.text}; padding: 0.15rem 0.35rem; border-radius: var(--radius-sm); font-size: 0.72rem; font-weight: 700; cursor: pointer; border: 1px solid ${pColor.text}33; display: inline-block; white-space: nowrap; transition: all 0.2s;" onmouseover="this.style.opacity=0.8" onmouseout="this.style.opacity=1" title="Editar periodo de facturación">${order.periodo_facturacion}</span>`
+      ? `<span class="wms-period-pill" onclick="window.changeOrderBillingPeriod('${order.id}', '${order.periodo_facturacion}')" style="--wms-period-hue: ${pColor.hue ?? 220}; background-color: ${pColor.bg}; color: ${pColor.text}; padding: 0.15rem 0.35rem; border-radius: var(--radius-sm); font-size: 0.72rem; font-weight: 700; cursor: pointer; border: 1px solid ${pColor.text}33; display: inline-block; white-space: nowrap; transition: all 0.2s;" onmouseover="this.style.opacity=0.8" onmouseout="this.style.opacity=1" title="Editar periodo de facturación">${order.periodo_facturacion}</span>`
       : `<button onclick="window.changeOrderBillingPeriod('${order.id}', '')" style="background: transparent; border: 1px dashed var(--color-border); color: var(--color-text-muted); padding: 0.12rem 0.3rem; border-radius: var(--radius-sm); font-size: 0.68rem; font-weight: 500; cursor: pointer; white-space: nowrap; transition: all 0.2s; outline: none;" onmouseover="this.style.borderColor='var(--color-primary)'; this.style.color='var(--color-primary)';" onmouseout="this.style.borderColor='var(--color-border)'; this.style.color='var(--color-text-muted)';">+ Asignar</button>`;
 
     const orderNote = window.getOrderNoteText ? window.getOrderNoteText(order) : '';
@@ -20654,10 +20854,10 @@ window.applyWmsFiltersAndRender = function() {
               <span style="font-size: 0.65rem; color: var(--color-text-muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px; width: 44px; flex-shrink: 0; line-height: 1;">WMS:</span>
               ${isOrderFinalDelivered ? `
                 <div style="display: flex; align-items: center; gap: 0.22rem; width: 100%;">
-                  <span style="flex: 1; display: inline-flex; align-items: center; gap: 0.22rem; padding: 0.18rem 0.42rem; font-size: 0.72rem; font-weight: 800; border-radius: 5px; background: #ecfdf5; color: #065f46; border: 1.5px solid #34d399; white-space: nowrap;" title="Pedido Finalizado · Trazabilidad sellada en BD sin nuevas consultas externas">
+                  <span class="wms-delivered-seal" style="flex: 1; display: inline-flex; align-items: center; gap: 0.22rem; padding: 0.18rem 0.42rem; font-size: 0.72rem; font-weight: 800; border-radius: 5px; background: #ecfdf5; color: #065f46; border: 1.5px solid #34d399; white-space: nowrap;" title="Pedido Finalizado · Trazabilidad sellada en BD sin nuevas consultas externas">
                     <i class="ri-verified-badge-fill" style="color: #059669; font-size: 0.82rem;"></i> ENTREGADO
                   </span>
-                  <button type="button" onclick="event.stopPropagation(); window.openReopenDeliveredOrderModal('${order.id}')" style="background: #ffffff; border: 1px solid #cbd5e1; color: #475569; border-radius: 4px; padding: 0.12rem 0.3rem; font-size: 0.68rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center;" title="Reabrir pedido cerrado (Solo Administradores con motivo de auditoría)">
+                  <button class="wms-reopen-delivered-btn" type="button" onclick="event.stopPropagation(); window.openReopenDeliveredOrderModal('${order.id}')" style="background: #ffffff; border: 1px solid #cbd5e1; color: #475569; border-radius: 4px; padding: 0.12rem 0.3rem; font-size: 0.68rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center;" title="Reabrir pedido cerrado (Solo Administradores con motivo de auditoría)">
                     <i class="ri-lock-unlock-line"></i>
                   </button>
                 </div>
@@ -20676,14 +20876,14 @@ window.applyWmsFiltersAndRender = function() {
               `}
             </div>
             ${isOrderHeldNow ? `
-              <div onclick="event.stopPropagation(); window.openOrderWmsHoldModal('${order.id}')" style="display: flex; align-items: center; justify-content: space-between; gap: 0.2rem; background: #fef2f2; color: #991b1b; border: 1.5px solid #fca5a5; border-left: 3px solid #dc2626; border-radius: 4px; padding: 0.14rem 0.36rem; font-size: 0.64rem; font-weight: 800; cursor: pointer; line-height: 1.15;" title="⛔ NO AVANZAR DE EN PROCESAMIENTO${holdInfoForCol?.reason ? ' · Motivo: ' + holdInfoForCol.reason.replace(/"/g, '&quot;') : ''} — Clic para gestionar o liberar espera">
+              <div class="wms-hold-inline-banner" onclick="event.stopPropagation(); window.openOrderWmsHoldModal('${order.id}')" style="display: flex; align-items: center; justify-content: space-between; gap: 0.2rem; background: #fef2f2; color: #991b1b; border: 1.5px solid #fca5a5; border-left: 3px solid #dc2626; border-radius: 4px; padding: 0.14rem 0.36rem; font-size: 0.64rem; font-weight: 800; cursor: pointer; line-height: 1.15;" title="⛔ NO AVANZAR DE EN PROCESAMIENTO${holdInfoForCol?.reason ? ' · Motivo: ' + holdInfoForCol.reason.replace(/"/g, '&quot;') : ''} — Clic para gestionar o liberar espera">
                 <span style="display: inline-flex; align-items: center; gap: 0.18rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"><i class="ri-hand-line" style="color: #dc2626; font-size: 0.74rem; flex-shrink: 0;"></i> EN ESPERA · NO AVANZAR</span>
                 <i class="ri-lock-unlock-line" style="font-size: 0.68rem; color: #b91c1c; flex-shrink: 0;"></i>
               </div>
             ` : ''}
             <div style="display: flex; align-items: center; gap: 0.25rem;">
               <span style="font-size: 0.65rem; color: var(--color-text-muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px; width: 44px; flex-shrink: 0; line-height: 1;">Origen:</span>
-              <span style="background-color: ${badgeBg}; color: ${badgeTextColor}; padding: 0.1rem 0.45rem; border-radius: 99px; font-size: 0.68rem; font-weight: 700; white-space: nowrap; display: inline-block; line-height: 1.25;">${isReturned ? 'devolución' : order.status}</span>
+              <span class="wms-origin-status-pill" style="background-color: ${badgeBg}; color: ${badgeTextColor}; padding: 0.1rem 0.45rem; border-radius: 99px; font-size: 0.68rem; font-weight: 700; white-space: nowrap; display: inline-block; line-height: 1.25;">${isReturned ? 'devolución' : order.status}</span>
             </div>
             ${courierTrackingRowHtml}
             ${courierStatusRowHtml}
