@@ -15737,6 +15737,17 @@ async function renderAdminOrders() {
         tags.add('EDITADO');
       }
 
+      // 21. Contactado vía Stox (WhatsApp / Correo) y estado de respuesta
+      const stoxContactInfo = typeof window.getOrderStoxContactInfo === 'function' ? window.getOrderStoxContactInfo(order) : null;
+      if (stoxContactInfo && stoxContactInfo.contacted) {
+        tags.add('CONTACTADO STOX');
+        if (stoxContactInfo.hasReply) {
+          tags.add('STOX: CON RESPUESTA');
+        } else {
+          tags.add('STOX: SIN RESPUESTA');
+        }
+      }
+
       order._wmsTags = Array.from(tags);
       return order._wmsTags;
     };
@@ -15786,6 +15797,9 @@ async function renderAdminOrders() {
         { key: 'Con Packs', label: 'Con Packs', icon: '📦' },
         { key: 'CON NOTA', label: 'CON NOTA', icon: '💬' },
         { key: 'CON NOTA INTERNA', label: 'CON NOTA INTERNA (Admin)', icon: '🔒' },
+        { key: 'CONTACTADO STOX', label: 'CONTACTADO STOX (WA / Correo)', icon: '💬' },
+        { key: 'STOX: CON RESPUESTA', label: 'STOX: CON RESPUESTA DEL CLIENTE', icon: '📩' },
+        { key: 'STOX: SIN RESPUESTA', label: 'STOX: SIN RESPUESTA AÚN', icon: '⏳' },
         { key: 'Exportado', label: 'Exportado a Shopify', icon: '✔️' },
         { key: 'SOBREDEMANDA STOCK', label: 'SOBREDEMANDA STOCK (Físico < Comp.+Mesa)', icon: '⚖️' },
         { key: 'SIN STOCK', label: 'SIN STOCK', icon: '🚨' }
@@ -16493,6 +16507,19 @@ async function renderAdminOrders() {
         [data-theme="dark"] .order-details-row button.btn[style*="#ffffff" i] {
           background: rgba(148, 163, 184, 0.12) !important;
           color: #e2e8f0 !important;
+        }
+        /* Etiquetas de Contacto Stox en modo oscuro */
+        [data-theme="dark"] .wms-admin-orders-table .wms-stox-replied {
+          color: #34d399 !important;
+          border-color: rgba(16, 185, 129, 0.42) !important;
+        }
+        [data-theme="dark"] .wms-admin-orders-table .wms-stox-wa {
+          color: #2dd4bf !important;
+          border-color: rgba(20, 184, 166, 0.38) !important;
+        }
+        [data-theme="dark"] .wms-admin-orders-table .wms-stox-email {
+          color: #60a5fa !important;
+          border-color: rgba(59, 130, 246, 0.38) !important;
         }
         .wms-admin-orders-table > tbody > tr.wms-overdue-divider-row > td {
           padding: 0 !important;
@@ -18658,6 +18685,9 @@ window.applyWmsFiltersAndRender = function() {
   ];
   if (window.loadBatchPickingRequests && batchPickingOrderIds.length > 0) {
     window.loadBatchPickingRequests(batchPickingOrderIds);
+  }
+  if (window.loadBatchStoxContacts && batchPickingOrderIds.length > 0) {
+    window.loadBatchStoxContacts(batchPickingOrderIds);
   }
 
   let rowsHtml = '';
@@ -20996,7 +21026,7 @@ window.applyWmsFiltersAndRender = function() {
       <tr id="badges-row-${order.id}" class="order-badges-row ${isOverdueItem ? 'wms-overdue-badges-row' : ''} ${isOrderHeldNow ? 'wms-hold-badges-row' : ''}" style="transition: background-color 0.2s; ${isOrderHeldNow ? 'box-shadow: inset 4px 0 0 #d97706;' : ''}">
         <td colspan="13" style="padding: 0.4rem 1.25rem 0.46rem 3.4rem; text-align: left;">
           <div style="display:flex; flex-wrap:wrap; gap:0.35rem; align-items:center;">
-            ${wmsHoldBadgeHtml}${isOrderFinalDelivered ? `<span class="badge" style="background-color: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; letter-spacing: 0.25px;" title="Seguimiento cerrado · Snapshot 360° guardado en BD sin nuevas consultas externas"><i class="ri-shield-check-fill" style="color: #059669; font-size: 0.76rem;"></i> FINALIZADO · SNAPSHOT SELLADO</span>` : ''}${overdueRowBadgeHtml}${categoryBadgeHtml}${(window.getConsolidationBadgeHtml ? window.getConsolidationBadgeHtml(order) : '')}${optirouteBadgesHtml}${exportBadgeHtml}${slaBadgeHtml}${packBadgeHtml}${(window.renderOrderCartpaperBoxBadgeHtml ? window.renderOrderCartpaperBoxBadgeHtml(order) : '')}${qtyMismatchBadgeHtml}${editedBadgeHtml}${shipmentBadgeHtml}${pickerBadgeHtml}${stockWarehouseBadgeHtml}${overdemandBadgeHtml}${stockAlertBadgeHtml}${paymentBadgeHtml}${fulfillmentBadgeHtml}${cancelBadgeHtml}${noteBadgeHtml}${adminNoteBadgeHtml}${(window.getSplitBadgeHtml ? window.getSplitBadgeHtml(order) : '')}${(window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(order) : '')}
+            ${wmsHoldBadgeHtml}${isOrderFinalDelivered ? `<span class="badge" style="background-color: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; letter-spacing: 0.25px;" title="Seguimiento cerrado · Snapshot 360° guardado en BD sin nuevas consultas externas"><i class="ri-shield-check-fill" style="color: #059669; font-size: 0.76rem;"></i> FINALIZADO · SNAPSHOT SELLADO</span>` : ''}${overdueRowBadgeHtml}${categoryBadgeHtml}${(window.getConsolidationBadgeHtml ? window.getConsolidationBadgeHtml(order) : '')}${optirouteBadgesHtml}${exportBadgeHtml}${slaBadgeHtml}${packBadgeHtml}${(window.renderOrderCartpaperBoxBadgeHtml ? window.renderOrderCartpaperBoxBadgeHtml(order) : '')}${qtyMismatchBadgeHtml}${editedBadgeHtml}${shipmentBadgeHtml}${pickerBadgeHtml}${stockWarehouseBadgeHtml}${overdemandBadgeHtml}${stockAlertBadgeHtml}${paymentBadgeHtml}${fulfillmentBadgeHtml}${cancelBadgeHtml}${noteBadgeHtml}${adminNoteBadgeHtml}${(window.renderOrderStoxContactBadgeHtml ? window.renderOrderStoxContactBadgeHtml(order) : '')}${(window.getSplitBadgeHtml ? window.getSplitBadgeHtml(order) : '')}${(window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(order) : '')}
           </div>
         </td>
       </tr>
@@ -59128,6 +59158,19 @@ window.onStoxControlTowerOrderPicked = function(inputVal) {
   if (subjEl && !subjEl.value.trim()) {
     subjEl.value = `Información sobre tu pedido${info.orderNumber ? ` #${info.orderNumber}` : ''}${info.comercio ? ` (${info.comercio})` : ''}`;
   }
+
+  window._stoxModalContext = {
+    orderId: String(matched.id),
+    orderNumber: info.orderNumber,
+    comercio: info.comercio,
+    contactName: info.contactName,
+    phone: info.phone,
+    email: info.email
+  };
+  window._stoxTrackedFilterState = {
+    ...(window._stoxTrackedFilterState || { status: 'all', query: '' }),
+    scope: 'order'
+  };
 };
 
 window.wmsStoxContactsMap = window.wmsStoxContactsMap || new Map();
@@ -59440,13 +59483,252 @@ window.flushStoxTrackedContactNow = async function(phone, btn) {
   }
 };
 
-window.loadStoxTrackedContactsList = async function() {
+window._stoxTrackedLoadedContacts = window._stoxTrackedLoadedContacts || [];
+window._stoxTrackedFilterState = window._stoxTrackedFilterState || { scope: 'all', status: 'all', query: '' };
+window._stoxModalContext = window._stoxModalContext || null;
+
+window._doesStoxContactMatchOrderCtx = function(contact, ctx) {
+  if (!contact || !ctx) return false;
+  if (ctx.orderId && contact.orderId && String(contact.orderId).trim() === String(ctx.orderId).trim()) {
+    return true;
+  }
+  const ctxNum = window._normalizeStoxOrderNumKey(ctx.orderNumber);
+  const cNum = window._normalizeStoxOrderNumKey(contact.orderNumber);
+  if (ctxNum && cNum) {
+    return ctxNum === cNum;
+  }
+  // Si el contacto no tiene número de pedido guardado, hacer match por teléfono o correo del pedido
+  const ctxDigits = String(ctx.phone || '').replace(/\D/g, '').slice(-8);
+  const cDigits = String(contact.phone || '').replace(/\D/g, '').slice(-8);
+  if (ctxDigits && cDigits && ctxDigits.length >= 8 && ctxDigits === cDigits) {
+    return true;
+  }
+  const ctxEmail = String(ctx.email || '').trim().toLowerCase();
+  const cEmail = String(contact.email || '').trim().toLowerCase();
+  if (ctxEmail && cEmail && ctxEmail === cEmail) {
+    return true;
+  }
+  return false;
+};
+
+window.setStoxTrackedScope = function(scope) {
+  window._stoxTrackedFilterState.scope = scope === 'order' ? 'order' : 'all';
+  window.renderStoxTrackedContactsView();
+};
+
+window.setStoxTrackedStatusFilter = function(status) {
+  window._stoxTrackedFilterState.status = status || 'all';
+  window.renderStoxTrackedContactsView();
+};
+
+window.setStoxTrackedSearchQuery = function(q) {
+  window._stoxTrackedFilterState.query = String(q || '');
+  window.renderStoxTrackedContactsView({ preserveFocus: true });
+};
+
+window.renderStoxTrackedContactsView = function(options = {}) {
+  const container = document.getElementById('stox-ct-tracked-list-container');
+  if (!container) return;
+
+  const esc = window.escapeHtml || (s => String(s || ''));
+  const allContacts = Array.isArray(window._stoxTrackedLoadedContacts) ? window._stoxTrackedLoadedContacts : [];
+  const ctx = window._stoxModalContext;
+  const st = window._stoxTrackedFilterState || { scope: ctx ? 'order' : 'all', status: 'all', query: '' };
+  if (!ctx && st.scope === 'order') st.scope = 'all';
+
+  const orderMatchedContacts = ctx
+    ? allContacts.filter(c => window._doesStoxContactMatchOrderCtx(c, ctx))
+    : [];
+
+  const scopedContacts = (ctx && st.scope === 'order') ? orderMatchedContacts : allContacts;
+
+  const isContactReplied = (c) => {
+    const pCnt = Array.isArray(c.pendingReplies) ? c.pendingReplies.length : (Number(c.pendingCount) || 0);
+    return (Number(c.repliesCount) || 0) > 0 || Boolean(c.lastReplyText) || pCnt > 0;
+  };
+
+  const countAll = scopedContacts.length;
+  const countReplied = scopedContacts.filter(c => c.channel !== 'email' && isContactReplied(c)).length;
+  const countWaiting = scopedContacts.filter(c => c.channel !== 'email' && !isContactReplied(c)).length;
+  const countEmail = scopedContacts.filter(c => c.channel === 'email').length;
+
+  const qLower = String(st.query || '').trim().toLowerCase();
+  const filteredContacts = scopedContacts.filter(c => {
+    const isEmail = c.channel === 'email';
+    const hasRep = isContactReplied(c);
+    if (st.status === 'replied' && (isEmail || !hasRep)) return false;
+    if (st.status === 'waiting' && (isEmail || hasRep)) return false;
+    if (st.status === 'email' && !isEmail) return false;
+    if (qLower) {
+      const hay = `${c.contactName || ''} ${c.phone || ''} ${c.email || ''} ${c.orderNumber || ''} ${c.comercio || ''} ${c.sentMessage || ''} ${c.lastReplyText || ''}`.toLowerCase();
+      if (!hay.includes(qLower)) return false;
+    }
+    return true;
+  });
+
+  const activeScopeBtnStyle = 'background: rgba(16, 185, 129, 0.16); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.45); font-weight: 800;';
+  const inactiveScopeBtnStyle = 'background: var(--color-bg, rgba(148,163,184,0.08)); color: var(--color-text-muted); border: 1px solid var(--color-border, #cbd5e1); font-weight: 600;';
+
+  const pillBtn = (key, label, count) => {
+    const isAct = st.status === key;
+    const style = isAct
+      ? 'background: rgba(16, 185, 129, 0.16); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.45); font-weight: 800;'
+      : 'background: transparent; color: var(--color-text-muted); border: 1px solid var(--color-border, #cbd5e1); font-weight: 600;';
+    return `<button type="button" onclick="window.setStoxTrackedStatusFilter('${key}')" style="${style} padding: 0.2rem 0.5rem; border-radius: 99px; font-size: 0.7rem; cursor: pointer; display: inline-flex; align-items: center; gap: 0.22rem; transition: all 0.15s;">${label} <span style="opacity: 0.85;">(${count})</span></button>`;
+  };
+
+  const scopeBarHtml = ctx ? `
+    <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+      <button type="button" onclick="window.setStoxTrackedScope('order')" style="${st.scope === 'order' ? activeScopeBtnStyle : inactiveScopeBtnStyle} flex: 1; min-width: 170px; padding: 0.34rem 0.6rem; border-radius: 7px; font-size: 0.74rem; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 0.3rem;">
+        <i class="ri-focus-3-line"></i> Solo pedido ${ctx.orderNumber ? `#${esc(ctx.orderNumber)}` : 'actual'} (${orderMatchedContacts.length})
+      </button>
+      <button type="button" onclick="window.setStoxTrackedScope('all')" style="${st.scope === 'all' ? activeScopeBtnStyle : inactiveScopeBtnStyle} flex: 1; min-width: 170px; padding: 0.34rem 0.6rem; border-radius: 7px; font-size: 0.74rem; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 0.3rem;">
+        <i class="ri-list-check-2"></i> Todos los contactos (${allContacts.length})
+      </button>
+    </div>
+  ` : '';
+
+  const filterBarHtml = `
+    <div style="display: flex; flex-direction: column; gap: 0.45rem; margin-bottom: 0.65rem; padding-bottom: 0.6rem; border-bottom: 1px solid var(--color-border, #cbd5e1);">
+      ${scopeBarHtml}
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; flex-wrap: wrap;">
+        <div style="display: flex; align-items: center; gap: 0.3rem; flex-wrap: wrap;">
+          ${pillBtn('all', 'Todos', countAll)}
+          ${pillBtn('replied', '📩 Con respuesta', countReplied)}
+          ${pillBtn('waiting', '⏳ Sin respuesta', countWaiting)}
+          ${pillBtn('email', '✉️ Correo', countEmail)}
+        </div>
+        <button type="button" onclick="window.loadStoxTrackedContactsList({ force: true })" style="background: transparent; color: var(--color-text-muted); border: 1px solid var(--color-border, #cbd5e1); border-radius: 6px; padding: 0.18rem 0.48rem; font-size: 0.7rem; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 0.2rem;" title="Actualizar respuestas desde Stox">
+          <i class="ri-refresh-line"></i> Actualizar
+        </button>
+      </div>
+      <div style="position: relative;">
+        <i class="ri-search-line" style="position: absolute; left: 0.55rem; top: 50%; transform: translateY(-50%); color: var(--color-text-muted); font-size: 0.85rem; pointer-events: none;"></i>
+        <input type="text" id="stox-ct-tracked-search-input" value="${esc(st.query)}" oninput="window.setStoxTrackedSearchQuery(this.value)" placeholder="Buscar por #pedido, cliente, teléfono, comercio o respuesta..." style="width: 100%; box-sizing: border-box; padding: 0.34rem 0.6rem 0.34rem 1.85rem; border-radius: 6px; border: 1px solid var(--color-border, #cbd5e1); background: var(--color-surface, #fff); color: var(--color-text-main); font-size: 0.77rem;">
+      </div>
+    </div>
+  `;
+
+  let listHtml = '';
+  if (filteredContacts.length === 0) {
+    const emptyMsg = (ctx && st.scope === 'order' && orderMatchedContacts.length === 0)
+      ? `Aún no hay mensajes enviados por Stox para el pedido <strong>${ctx.orderNumber ? `#${esc(ctx.orderNumber)}` : 'actual'}</strong>.`
+      : (allContacts.length === 0
+          ? 'No hay contactos registrados todavía. Cuando envíes un WhatsApp o Correo desde Contacto Stox, verás aquí el seguimiento activo.'
+          : 'No hay consultas que coincidan con el filtro seleccionado.');
+    const quickActions = (ctx && st.scope === 'order' && orderMatchedContacts.length === 0)
+      ? `
+        <div style="display: flex; align-items: center; justify-content: center; gap: 0.45rem; margin-top: 0.65rem; flex-wrap: wrap;">
+          <button type="button" onclick="window.switchStoxControlTowerTab('send')" style="background: #10b981; color: #ffffff; border: none; border-radius: 6px; padding: 0.32rem 0.7rem; font-size: 0.74rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem;">
+            <i class="ri-send-plane-fill"></i> Contactar ahora
+          </button>
+          ${allContacts.length > 0 ? `
+            <button type="button" onclick="window.setStoxTrackedScope('all')" style="background: transparent; color: var(--color-text-main); border: 1px solid var(--color-border, #cbd5e1); border-radius: 6px; padding: 0.32rem 0.7rem; font-size: 0.74rem; font-weight: 600; cursor: pointer;">
+              Ver todos los contactos (${allContacts.length})
+            </button>
+          ` : ''}
+        </div>
+      `
+      : '';
+    listHtml = `
+      <div style="padding: 1.35rem 1rem; text-align: center; background: var(--color-bg, #f8fafc); border: 1px dashed var(--color-border, #cbd5e1); border-radius: 10px; color: var(--color-text-muted); font-size: 0.8rem;">
+        <div>${emptyMsg}</div>
+        ${quickActions}
+      </div>
+    `;
+  } else {
+    listHtml = `
+      <div style="display: flex; flex-direction: column; gap: 0.55rem; max-height: 310px; overflow-y: auto; padding-right: 4px;">
+        ${filteredContacts.map(c => {
+          const isEmail = c.channel === 'email';
+          const sentTime = c.sentAt ? new Date(c.sentAt).toLocaleString('es-CL') : '-';
+          const pendingCount = Array.isArray(c.pendingReplies) ? c.pendingReplies.length : (Number(c.pendingCount) || 0);
+          const flushTimeStr = c.pendingFlushAt
+            ? new Date(c.pendingFlushAt).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })
+            : '';
+          const hasReplies = (Number(c.repliesCount) || 0) > 0 || !!c.lastReplyText || pendingCount > 0;
+          const statusBadgeBg = isEmail
+            ? 'rgba(59, 130, 246, 0.15)'
+            : (pendingCount > 0
+                ? 'rgba(245, 158, 11, 0.16)'
+                : (hasReplies ? 'rgba(16, 185, 129, 0.16)' : 'rgba(99, 102, 241, 0.15)'));
+          const statusBadgeBorder = isEmail
+            ? 'rgba(59, 130, 246, 0.36)'
+            : (pendingCount > 0
+                ? 'rgba(245, 158, 11, 0.38)'
+                : (hasReplies ? 'rgba(16, 185, 129, 0.38)' : 'rgba(99, 102, 241, 0.36)'));
+          const statusBadgeColor = isEmail
+            ? 'var(--badge-info-text, #1e40af)'
+            : (pendingCount > 0
+                ? 'var(--badge-warning-text, #92400e)'
+                : (hasReplies ? 'var(--badge-success-text, #065f46)' : '#818cf8'));
+          const statusBadgeText = isEmail
+            ? '✉️ Correo enviado (info@stocka.cl)'
+            : (pendingCount > 0
+                ? `⏳ Acumulando ${pendingCount} msg · resumen a las ${flushTimeStr} hrs`
+                : (hasReplies ? `💬 ${c.repliesCount || 1} resumen(es) enviado(s)` : '⏳ Esperando respuesta WA'));
+
+          return `
+            <div style="background: var(--color-bg, #f8fafc); border: 1px solid ${isEmail ? 'rgba(59, 130, 246, 0.45)' : (pendingCount > 0 ? 'rgba(245, 158, 11, 0.5)' : (hasReplies ? 'rgba(16, 185, 129, 0.48)' : 'var(--color-border, #cbd5e1)'))}; border-left: 4px solid ${isEmail ? '#3b82f6' : (pendingCount > 0 ? '#f59e0b' : (hasReplies ? '#10b981' : '#6366f1'))}; border-radius: 8px; padding: 0.65rem 0.8rem; font-size: 0.8rem;">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
+                <div>
+                  <strong style="color: var(--color-text-main); font-size: 0.85rem;">${esc(c.contactName || 'Contacto')}</strong>
+                  <span style="color: var(--color-text-muted); font-family: monospace; margin-left: 0.35rem; font-size: 0.76rem;">${isEmail ? esc(c.email || '') : (c.phone ? `+${esc(c.phone)}` : '')}</span>
+                  ${c.orderNumber ? `<span style="background: rgba(99, 102, 241, 0.16); color: #818cf8; border: 1px solid rgba(99, 102, 241, 0.32); padding: 0.06rem 0.38rem; border-radius: 4px; font-weight: 700; font-size: 0.7rem; margin-left: 0.35rem;">#${esc(c.orderNumber)}${c.comercio ? ` · ${esc(c.comercio)}` : ''}</span>` : ''}
+                </div>
+                <span style="font-size: 0.69rem; font-weight: 700; padding: 0.12rem 0.48rem; border-radius: 99px; background: ${statusBadgeBg}; color: ${statusBadgeColor}; border: 1px solid ${statusBadgeBorder};">
+                  ${statusBadgeText}
+                </span>
+              </div>
+              <div style="margin-top: 0.35rem; color: var(--color-text-muted); font-size: 0.76rem;">
+                <strong>Enviado (${sentTime}):</strong> <em>"${esc(String(c.sentMessage || '').slice(0, 160))}"</em>
+              </div>
+              ${c.lastReplyText ? `
+                <div style="margin-top: 0.38rem; padding: 0.45rem 0.6rem; background: ${pendingCount > 0 ? 'rgba(245, 158, 11, 0.13)' : 'rgba(16, 185, 129, 0.13)'}; border: 1px solid ${pendingCount > 0 ? 'rgba(245, 158, 11, 0.32)' : 'rgba(16, 185, 129, 0.32)'}; border-radius: 6px; color: ${pendingCount > 0 ? 'var(--badge-warning-text, #92400e)' : 'var(--badge-success-text, #065f46)'}; font-size: 0.78rem; line-height: 1.4;">
+                  <strong>📩 ${pendingCount > 0 ? 'Texto acumulado hasta ahora' : 'Último resumen'} (${c.lastReplyAt ? new Date(c.lastReplyAt).toLocaleString('es-CL') : ''}):</strong> "${esc(c.lastReplyText)}"
+                </div>
+              ` : ''}
+              <div style="margin-top: 0.35rem; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; font-size: 0.72rem; color: var(--color-text-muted);">
+                ${isEmail
+                  ? `<span><i class="ri-reply-line"></i> Respuestas llegan a: <strong>stockachile@gmail.com</strong></span>`
+                  : `<span><i class="ri-group-line"></i> Reenvía a: <strong>${esc(c.targetGroupName || 'NOTIFICACIONES STOX')}</strong> (ventana 30 min)</span>`
+                }
+                ${!isEmail && pendingCount > 0 ? `
+                  <button type="button" onclick="window.flushStoxTrackedContactNow('${c.phone}', this)" style="background: #f59e0b; color: #fff; border: none; border-radius: 5px; padding: 0.18rem 0.5rem; font-size: 0.7rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem;">
+                    <i class="ri-send-plane-fill"></i> Enviar resumen ahora
+                  </button>
+                ` : ''}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  const prevFocus = options.preserveFocus ? document.activeElement?.id : null;
+  const prevSelStart = prevFocus === 'stox-ct-tracked-search-input' ? document.activeElement.selectionStart : null;
+
+  container.innerHTML = filterBarHtml + listHtml;
+
+  if (prevFocus === 'stox-ct-tracked-search-input') {
+    const inp = document.getElementById('stox-ct-tracked-search-input');
+    if (inp) {
+      inp.focus();
+      if (typeof prevSelStart === 'number') {
+        try { inp.setSelectionRange(prevSelStart, prevSelStart); } catch (_) {}
+      }
+    }
+  }
+};
+
+window.loadStoxTrackedContactsList = async function(options = {}) {
   const container = document.getElementById('stox-ct-tracked-list-container');
   if (!container) return;
 
   container.innerHTML = `
     <div style="text-align: center; padding: 1.5rem; color: var(--color-text-muted);">
-      <i class="ri-loader-4-line ri-spin" style="font-size: 1.3rem;"></i> Cargando contactos y envíos recientes...
+      <i class="ri-loader-4-line ri-spin" style="font-size: 1.3rem;"></i> Cargando contactos y respuestas de Stox...
     </div>
   `;
 
@@ -59461,7 +59743,9 @@ window.loadStoxTrackedContactsList = async function() {
     if (resp.ok) {
       const data = await resp.json();
       if (Array.isArray(data.activeContacts)) {
-        activeContacts = data.activeContacts;
+        activeContacts = data.activeContacts.map(c => ({ ...c, channel: c.channel || 'whatsapp' }));
+        window._stoxTrackedApiFetchedAt = Date.now();
+        activeContacts.forEach(c => window.ingestStoxContactRecord(c));
       }
     }
   } catch (_) {}
@@ -59473,78 +59757,71 @@ window.loadStoxTrackedContactsList = async function() {
       localList.forEach(loc => {
         if (loc.channel === 'email') {
           activeContacts.push(loc);
-        } else if (!activeContacts.some(r => String(r.phone || '').slice(-8) === String(loc.phone || '').slice(-8))) {
+        } else if (!activeContacts.some(r =>
+          (loc.orderId && r.orderId && String(r.orderId) === String(loc.orderId)) ||
+          (loc.phone && r.phone && String(r.phone).slice(-8) === String(loc.phone).slice(-8))
+        )) {
           activeContacts.push(loc);
         }
       });
     }
   } catch (_) {}
 
-  activeContacts.sort((a, b) => new Date(b.sentAt || 0).getTime() - new Date(a.sentAt || 0).getTime());
-
-  if (activeContacts.length === 0) {
-    container.innerHTML = `
-      <div style="padding: 1.5rem; text-align: center; background: var(--color-bg, #f8fafc); border: 1px dashed var(--color-border, #cbd5e1); border-radius: 10px; color: var(--color-text-muted); font-size: 0.82rem;">
-        No hay contactos registrados todavía. Cuando envíes un WhatsApp o Correo desde Contacto Stox, verás aquí el seguimiento activo.
-      </div>
-    `;
-    return;
+  // Si se abrió desde un pedido específico, incorporar también el historial persistido en Supabase (order_audit_logs)
+  const ctx = window._stoxModalContext;
+  if (ctx?.orderId && typeof supabase !== 'undefined') {
+    try {
+      const { data: auditRows, error: auditErr } = await supabase
+        .from('order_audit_logs')
+        .select('order_id, action, details, user_email, created_at')
+        .eq('order_id', ctx.orderId)
+        .in('action', ['Mensaje WhatsApp Enviado (Stox)', 'Correo Enviado (Contacto Stox)'])
+        .order('created_at', { ascending: false })
+        .limit(25);
+      if (!auditErr && Array.isArray(auditRows)) {
+        auditRows.forEach(row => {
+          const det = row.details || {};
+          const isEmail = row.action === 'Correo Enviado (Contacto Stox)';
+          const rec = {
+            channel: isEmail ? 'email' : 'whatsapp',
+            orderId: row.order_id,
+            orderNumber: det.order_number || ctx.orderNumber || '',
+            comercio: det.comercio || ctx.comercio || '',
+            contactName: det.contact_name || ctx.contactName || 'Cliente',
+            phone: det.phone || '',
+            email: det.email || '',
+            subject: det.subject || '',
+            sentMessage: det.sent_message || det.comment || '',
+            targetGroupName: det.target_group_name || 'NOTIFICACIONES STOX',
+            sentBy: det.sent_by || row.user_email || '',
+            sentAt: row.created_at
+          };
+          window.ingestStoxContactRecord(rec);
+          const alreadyExists = activeContacts.some(existing => {
+            if ((existing.channel || 'whatsapp') !== rec.channel) return false;
+            const sameOrder = (existing.orderId && String(existing.orderId) === String(rec.orderId))
+              || (window._normalizeStoxOrderNumKey(existing.orderNumber) && window._normalizeStoxOrderNumKey(existing.orderNumber) === window._normalizeStoxOrderNumKey(rec.orderNumber));
+            if (!sameOrder) return false;
+            if (!isEmail) {
+              // Si ya viene del bot en vivo (con repliesCount/lastReplyText), preferir ese registro
+              return true;
+            }
+            const t1 = existing.sentAt ? new Date(existing.sentAt).getTime() : 0;
+            const t2 = rec.sentAt ? new Date(rec.sentAt).getTime() : 0;
+            return Math.abs(t1 - t2) < 120000;
+          });
+          if (!alreadyExists) {
+            activeContacts.push(rec);
+          }
+        });
+      }
+    } catch (_) {}
   }
 
-  container.innerHTML = `
-    <div style="display: flex; flex-direction: column; gap: 0.55rem; max-height: 360px; overflow-y: auto; padding-right: 4px;">
-      ${activeContacts.map(c => {
-        const isEmail = c.channel === 'email';
-        const sentTime = c.sentAt ? new Date(c.sentAt).toLocaleString('es-CL') : '-';
-        const pendingCount = Array.isArray(c.pendingReplies) ? c.pendingReplies.length : 0;
-        const flushTimeStr = c.pendingFlushAt
-          ? new Date(c.pendingFlushAt).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })
-          : '';
-        const hasReplies = (c.repliesCount || 0) > 0 || !!c.lastReplyText || pendingCount > 0;
-        const statusBadgeBg = isEmail ? '#dbeafe' : (pendingCount > 0 ? '#fef3c7' : (hasReplies ? '#d1fae5' : '#e0e7ff'));
-        const statusBadgeColor = isEmail ? '#1e40af' : (pendingCount > 0 ? '#92400e' : (hasReplies ? '#065f46' : '#3730a3'));
-        const statusBadgeText = isEmail
-          ? '✉️ Correo enviado (info@stocka.cl)'
-          : (pendingCount > 0
-              ? `⏳ Acumulando ${pendingCount} msg · resumen a las ${flushTimeStr} hrs`
-              : (hasReplies ? `💬 ${c.repliesCount || 1} resumen(es) enviado(s)` : '⏳ Esperando respuesta WA'));
-
-        return `
-          <div style="background: var(--color-bg, #f8fafc); border: 1px solid ${isEmail ? '#93c5fd' : (pendingCount > 0 ? '#f59e0b' : (hasReplies ? '#10b981' : 'var(--color-border, #cbd5e1)'))}; border-left: 4px solid ${isEmail ? '#2563eb' : (pendingCount > 0 ? '#f59e0b' : (hasReplies ? '#10b981' : '#6366f1'))}; border-radius: 8px; padding: 0.65rem 0.8rem; font-size: 0.8rem;">
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
-              <div>
-                <strong style="color: var(--color-text-main); font-size: 0.86rem;">${window.escapeHtml ? window.escapeHtml(c.contactName || 'Contacto') : (c.contactName || 'Contacto')}</strong>
-                <span style="color: var(--color-text-muted); font-family: monospace; margin-left: 0.35rem;">${isEmail ? (window.escapeHtml ? window.escapeHtml(c.email || '') : (c.email || '')) : `+${c.phone}`}</span>
-                ${c.orderNumber ? `<span style="background: rgba(99, 102, 241, 0.1); color: #4f46e5; padding: 0.08rem 0.4rem; border-radius: 4px; font-weight: 700; font-size: 0.72rem; margin-left: 0.35rem;">#${window.escapeHtml ? window.escapeHtml(c.orderNumber) : c.orderNumber}${c.comercio ? ` · ${window.escapeHtml ? window.escapeHtml(c.comercio) : c.comercio}` : ''}</span>` : ''}
-              </div>
-              <span style="font-size: 0.7rem; font-weight: 700; padding: 0.12rem 0.45rem; border-radius: 99px; background: ${statusBadgeBg}; color: ${statusBadgeColor};">
-                ${statusBadgeText}
-              </span>
-            </div>
-            <div style="margin-top: 0.35rem; color: var(--color-text-muted); font-size: 0.76rem;">
-              <strong>Enviado (${sentTime}):</strong> <em>"${window.escapeHtml ? window.escapeHtml(String(c.sentMessage || '').slice(0, 140)) : String(c.sentMessage || '').slice(0, 140)}"</em>
-            </div>
-            ${c.lastReplyText ? `
-              <div style="margin-top: 0.35rem; padding: 0.4rem 0.55rem; background: ${pendingCount > 0 ? 'rgba(245, 158, 11, 0.1)' : 'rgba(16, 185, 129, 0.08)'}; border-radius: 6px; color: ${pendingCount > 0 ? '#92400e' : '#065f46'}; font-size: 0.78rem;">
-                <strong>📩 ${pendingCount > 0 ? 'Texto acumulado hasta ahora' : 'Último resumen'} (${c.lastReplyAt ? new Date(c.lastReplyAt).toLocaleString('es-CL') : ''}):</strong> "${window.escapeHtml ? window.escapeHtml(c.lastReplyText) : c.lastReplyText}"
-              </div>
-            ` : ''}
-            <div style="margin-top: 0.35rem; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; font-size: 0.72rem; color: var(--color-text-muted);">
-              ${isEmail
-                ? `<span><i class="ri-reply-line"></i> Respuestas llegan a: <strong>stockachile@gmail.com</strong></span>`
-                : `<span><i class="ri-group-line"></i> Reenvía a: <strong>${window.escapeHtml ? window.escapeHtml(c.targetGroupName || 'NOTIFICACIONES STOX') : 'NOTIFICACIONES STOX'}</strong> (ventana 30 min)</span>`
-              }
-              ${!isEmail && pendingCount > 0 ? `
-                <button type="button" onclick="window.flushStoxTrackedContactNow('${c.phone}', this)" style="background: #f59e0b; color: #fff; border: none; border-radius: 5px; padding: 0.18rem 0.5rem; font-size: 0.7rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem;">
-                  <i class="ri-send-plane-fill"></i> Enviar resumen ahora
-                </button>
-              ` : ''}
-            </div>
-          </div>
-        `;
-      }).join('')}
-    </div>
-  `;
+  activeContacts.sort((a, b) => new Date(b.sentAt || 0).getTime() - new Date(a.sentAt || 0).getTime());
+  window._stoxTrackedLoadedContacts = activeContacts;
+  window.refreshStoxContactBadgesInDom();
+  window.renderStoxTrackedContactsView();
 };
 
 window.buildStoxContactEmailHtml = function({ contactName, orderNumber, comercio, shippingAddress, message }) {
@@ -59596,7 +59873,7 @@ window.buildStoxContactEmailHtml = function({ contactName, orderNumber, comercio
   `;
 };
 
-window.openStoxControlTowerMessageModal = async function(orderId = null, initialChannel = null) {
+window.openStoxControlTowerMessageModal = async function(orderId = null, initialChannel = null, initialTab = 'send') {
   let order = null;
   if (orderId) {
     order = (window.loadedOrders || []).find(o => String(o.id) === String(orderId));
@@ -59617,6 +59894,28 @@ window.openStoxControlTowerMessageModal = async function(orderId = null, initial
   const startChannel = initialChannel === 'email'
     ? 'email'
     : (initialChannel === 'whatsapp' ? 'whatsapp' : ((!info.phone && info.email) ? 'email' : 'whatsapp'));
+
+  window._stoxModalContext = order ? {
+    orderId: String(order.id),
+    orderNumber: info.orderNumber,
+    comercio: info.comercio,
+    contactName: info.contactName,
+    phone: info.phone,
+    email: info.email
+  } : null;
+
+  window._stoxTrackedFilterState = {
+    scope: order ? 'order' : 'all',
+    status: 'all',
+    query: ''
+  };
+
+  const existingOrderStoxInfo = order && window.getOrderStoxContactInfo ? window.getOrderStoxContactInfo(order) : null;
+  const trackedTabBadgeHtml = existingOrderStoxInfo && existingOrderStoxInfo.contacted
+    ? (existingOrderStoxInfo.hasReply
+        ? `<span style="background: rgba(16, 185, 129, 0.22); color: inherit; border: 1px solid currentColor; border-radius: 99px; font-size: 0.65rem; padding: 0 0.35rem; font-weight: 800;">📩 Respondió</span>`
+        : `<span style="background: rgba(20, 184, 166, 0.2); color: inherit; border: 1px solid currentColor; border-radius: 99px; font-size: 0.65rem; padding: 0 0.35rem; font-weight: 800;">Contactado</span>`)
+    : '';
 
   // Preparar datalist de pedidos de Torre de Control por si se abre desde el botón superior
   const recentOrders = (window.loadedOrders || []).slice(0, 150);
@@ -59639,7 +59938,7 @@ window.openStoxControlTowerMessageModal = async function(orderId = null, initial
           <i class="ri-send-plane-fill"></i> Contactar Cliente
         </button>
         <button type="button" id="stox-ct-tab-tracked" onclick="window.switchStoxControlTowerTab('tracked')" style="flex: 1; border: none; border-radius: 6px; padding: 0.4rem 0.6rem; font-size: 0.78rem; font-weight: 700; cursor: pointer; background: transparent; color: var(--color-text-muted); display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem;">
-          <i class="ri-chat-follow-up-line"></i> Respuestas y Seguimiento
+          <i class="ri-chat-follow-up-line"></i> Respuestas y Seguimiento ${trackedTabBadgeHtml}
         </button>
       </div>
 
@@ -59801,6 +60100,9 @@ window.openStoxControlTowerMessageModal = async function(orderId = null, initial
       if (order) {
         window.applyStoxControlTowerTemplate('direccion');
       }
+      if (initialTab === 'tracked') {
+        window.switchStoxControlTowerTab('tracked');
+      }
       // Cargar grupos disponibles del bot de Stox en segundo plano
       try {
         const waUrl = (window.WHATSAPP_API_URL || 'https://stocka-whatsapp-bot.onrender.com').replace(/\/+$/, '');
@@ -59949,24 +60251,29 @@ window.openStoxControlTowerMessageModal = async function(orderId = null, initial
         throw new Error(`Error Brevo (${resp.status}): ${errText}`);
       }
 
-      // Guardar en historial local
+      // Guardar en historial local y actualizar indicador en Torre de Control
+      const sentEmailRecord = {
+        channel: 'email',
+        email: formValues.email,
+        contactName: formValues.contactName,
+        orderId: formValues.orderId,
+        orderNumber: formValues.orderNumber,
+        comercio: formValues.comercio,
+        subject: formValues.subject,
+        sentMessage: formValues.message,
+        sentBy: userEmail,
+        sentAt: new Date().toISOString()
+      };
       try {
         const localList = JSON.parse(localStorage.getItem('stox_ct_local_tracked_v1') || '[]');
         const arr = Array.isArray(localList) ? localList : [];
-        arr.unshift({
-          channel: 'email',
-          email: formValues.email,
-          contactName: formValues.contactName,
-          orderId: formValues.orderId,
-          orderNumber: formValues.orderNumber,
-          comercio: formValues.comercio,
-          subject: formValues.subject,
-          sentMessage: formValues.message,
-          sentBy: userEmail,
-          sentAt: new Date().toISOString()
-        });
+        arr.unshift(sentEmailRecord);
         localStorage.setItem('stox_ct_local_tracked_v1', JSON.stringify(arr.slice(0, 60)));
       } catch (_) {}
+      if (typeof window.ingestStoxContactRecord === 'function') {
+        window.ingestStoxContactRecord(sentEmailRecord);
+        window.refreshStoxContactBadgesInDom(formValues.orderId ? [formValues.orderId] : null);
+      }
 
       // Registrar en order_audit_logs de Supabase
       if (formValues.orderId && typeof supabase !== 'undefined') {
@@ -60074,28 +60381,33 @@ window.openStoxControlTowerMessageModal = async function(orderId = null, initial
       throw new Error(resData.error || 'No se pudo enviar el mensaje por Stox WhatsApp.');
     }
 
-    // 2. Guardar espejo local de seguimiento en el navegador
+    // 2. Guardar espejo local de seguimiento en el navegador y actualizar indicador en Torre de Control
+    const sentWaRecord = {
+      channel: 'whatsapp',
+      phone: formValues.phone,
+      contactName: formValues.contactName,
+      orderId: formValues.orderId,
+      orderNumber: formValues.orderNumber,
+      comercio: formValues.comercio,
+      sentMessage: formValues.message,
+      targetGroup: formValues.targetGroup,
+      targetGroupName: formValues.targetGroupName,
+      sentBy: userEmail,
+      sentAt: new Date().toISOString(),
+      repliesCount: 0
+    };
     try {
       const localList = JSON.parse(localStorage.getItem('stox_ct_local_tracked_v1') || '[]');
       const filtered = Array.isArray(localList)
         ? localList.filter(i => i.channel === 'email' || String(i.phone).slice(-8) !== String(formValues.phone).slice(-8))
         : [];
-      filtered.unshift({
-        channel: 'whatsapp',
-        phone: formValues.phone,
-        contactName: formValues.contactName,
-        orderId: formValues.orderId,
-        orderNumber: formValues.orderNumber,
-        comercio: formValues.comercio,
-        sentMessage: formValues.message,
-        targetGroup: formValues.targetGroup,
-        targetGroupName: formValues.targetGroupName,
-        sentBy: userEmail,
-        sentAt: new Date().toISOString(),
-        repliesCount: 0
-      });
+      filtered.unshift(sentWaRecord);
       localStorage.setItem('stox_ct_local_tracked_v1', JSON.stringify(filtered.slice(0, 60)));
     } catch (_) {}
+    if (typeof window.ingestStoxContactRecord === 'function') {
+      window.ingestStoxContactRecord(sentWaRecord);
+      window.refreshStoxContactBadgesInDom(formValues.orderId ? [formValues.orderId] : null);
+    }
 
     // 3. Registrar en order_audit_logs de Supabase para trazabilidad y respaldo del reenviador
     if (formValues.orderId && typeof supabase !== 'undefined') {

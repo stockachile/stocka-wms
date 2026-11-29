@@ -893,16 +893,16 @@ export function renderOrderDetailConsolidationCardHtml(order) {
       : `Los productos de este pedido se despachan dentro del paquete del <strong>Pedido Principal ${escapeHtmlSafe(info.primaryFolio || '')}</strong> (sin costo de flete adicional).`;
 
     return `
-      <div style="margin-bottom: 0.85rem; padding: 0.7rem 0.95rem; border-radius: 8px; background: ${isPrimary ? '#eef2ff' : '#f0fdfa'}; border: 1.5px solid ${isPrimary ? '#a5b4fc' : '#5eead4'}; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
+      <div class="wms-detail-cons-card" data-tone="${isPrimary ? 'primary' : 'secondary'}" style="margin-bottom: 0.85rem; padding: 0.7rem 0.95rem; border-radius: 8px; background: ${isPrimary ? '#eef2ff' : '#f0fdfa'}; border: 1.5px solid ${isPrimary ? '#a5b4fc' : '#5eead4'}; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
         <div style="display: flex; align-items: center; gap: 0.6rem;">
           <div style="width: 32px; height: 32px; border-radius: 8px; background: ${isPrimary ? '#4f46e5' : '#0d9488'}; color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: 1.05rem; flex-shrink: 0;">
             <i class="ri-links-fill"></i>
           </div>
           <div>
-            <div style="font-size: 0.82rem; font-weight: 800; color: ${isPrimary ? '#312e81' : '#134e4a'};">
+            <div class="wms-detail-cons-title" style="font-size: 0.82rem; font-weight: 800; color: ${isPrimary ? '#312e81' : '#134e4a'};">
               ${isPrimary ? '📦 Pedido Principal Consolidado (1 Envío + Preparaciones Individuales)' : `🔗 Pedido Secundario Consolidado en ${escapeHtmlSafe(info.primaryFolio || 'Principal')} (Flete $0)`}
             </div>
-            <div style="font-size: 0.75rem; color: #334155; margin-top: 2px;">
+            <div class="wms-detail-cons-sub" style="font-size: 0.75rem; color: #334155; margin-top: 2px;">
               ${siblingDesc}
             </div>
           </div>
@@ -911,13 +911,13 @@ export function renderOrderDetailConsolidationCardHtml(order) {
           <div style="display: flex; align-items: center; gap: 0.45rem;">
             <button type="button"
                     onclick="window.openConsolidateOrdersModal('${order.id}')"
-                    class="btn btn-sm"
+                    class="btn btn-sm wms-detail-cons-btn-manage"
                     style="background: #ffffff; color: #334155; border: 1px solid #cbd5e1; font-size: 0.75rem; font-weight: 700; padding: 0.3rem 0.65rem; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;">
               <i class="ri-settings-3-line"></i> Ver / Gestionar Consolidación
             </button>
             <button type="button"
                     onclick="window.undoOrderConsolidation('${order.id}')"
-                    class="btn btn-sm"
+                    class="btn btn-sm wms-detail-cons-btn-undo"
                     style="background: #fef2f2; color: #dc2626; border: 1px solid #fca5a5; font-size: 0.75rem; font-weight: 700; padding: 0.3rem 0.65rem; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;">
               <i class="ri-link-unlink-m"></i> Deshacer Consolidación
             </button>
@@ -933,16 +933,16 @@ export function renderOrderDetailConsolidationCardHtml(order) {
   const otherFolios = otherOrders.map(o => `${getOrderDisplayFolio(o)} (${o.estado_wms || 'En procesamiento'})`).join(', ');
 
   return `
-    <div style="margin-bottom: 0.85rem; padding: 0.7rem 0.95rem; border-radius: 8px; background: ${st.bg}; border: 1.5px solid ${st.border}; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
+    <div class="wms-detail-cons-card" data-tone="${escapeHtmlSafe(st.key || 'en_procesamiento')}" style="margin-bottom: 0.85rem; padding: 0.7rem 0.95rem; border-radius: 8px; background: ${st.bg}; border: 1.5px solid ${st.border}; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
       <div style="display: flex; align-items: center; gap: 0.6rem;">
         <div style="width: 32px; height: 32px; border-radius: 8px; background: ${st.color}; color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: 1.05rem; flex-shrink: 0;">
           <i class="${st.icon}"></i>
         </div>
         <div>
-          <div style="font-size: 0.82rem; font-weight: 800; color: ${st.color};">
+          <div class="wms-detail-cons-title" style="font-size: 0.82rem; font-weight: 800; color: ${st.color};">
             🔗 Pedido Consolidable (&lt;24h) detectado con ${escapeHtmlSafe(otherFolios)} · Diferencia: ${escapeHtmlSafe(group.diffLabel)}
           </div>
-          <div style="font-size: 0.74rem; color: #334155; margin-top: 2px;">
+          <div class="wms-detail-cons-sub" style="font-size: 0.74rem; color: #334155; margin-top: 2px;">
             Mismo correo (<strong>${escapeHtmlSafe(group.customerEmail)}</strong>) y dirección (<strong>${escapeHtmlSafe(group.displayAddress)}</strong>). ${escapeHtmlSafe(st.description)}
           </div>
         </div>
