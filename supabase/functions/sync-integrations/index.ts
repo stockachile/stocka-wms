@@ -3,7 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.4"
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-cron-secret',
 }
 
 serve(async (req) => {
@@ -14,29 +14,14 @@ serve(async (req) => {
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? ''
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-    const authHeader = req.headers.get('Authorization')
-
-    if (!authHeader) {
-      return new Response(JSON.stringify({ error: 'No authorization header' }), {
-        status: 401,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-      })
-    }
-
-    const token = authHeader.replace('Bearer ', '')
-    const supabaseClient = createClient(supabaseUrl, supabaseServiceKey)
-
-    const { data: { user }, error: authErr } = await supabaseClient.auth.getUser(token)
-    if (authErr || !user) {
-      return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-        status: 401,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-      })
-    }
+    const cronSecretEnv = (Deno.env.get('SYNC_CRON_SECRET') ?? '').trim()
+    const cronSecretHeader = (req.headers.get('x-cron-secret') ?? '').trim()
+    const isCronAuthorized = Boolean(cronSecretEnv && cronSecretHeader && cronSecretHeader === cronSecretEnv)
 
     // Obtener la plataforma y comercio opcional según el método HTTP
     let platform = 'MercadoLibre'
     let requestedComercio = ''
+    let workflowInputs: Record<string, string> | undefined = undefined
     if (req.method === 'GET') {
       const url = new URL(req.url)
       platform = url.searchParams.get('platform') || 'MercadoLibre'
@@ -45,64 +30,90 @@ serve(async (req) => {
       const body = await req.json().catch(() => ({}))
       platform = body.platform || 'MercadoLibre'
       requestedComercio = String(body.comercio || '').trim()
+      if (body.inputs && typeof body.inputs === 'object') {
+        workflowInputs = body.inputs
+      }
     }
 
-    // Verificar el rol y comercios asignados del usuario
-    const { data: profile, error: profErr } = await supabaseClient
-      .from('profiles')
-      .select('role, comercio')
-      .eq('id', user.id)
-      .maybeSingle()
+    let isAuthorized = isCronAuthorized
 
-    if (profErr || !profile) {
-      return new Response(JSON.stringify({ error: 'Profile not found' }), {
-        status: 403,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-      })
-    }
-
-    const rawProfileComercio = String(profile.comercio || '').trim()
-    const isAdmin = profile.role === 'admin' || profile.role === 'all' || rawProfileComercio.toLowerCase() === 'all'
-    let isAuthorized = isAdmin
-
-    if (!isAuthorized && profile.role === 'client') {
-      const assignedComercios = rawProfileComercio
-        .split(',')
-        .map((c: string) => c.trim())
-        .filter((c: string) => c && c.toLowerCase() !== 'no asignado')
-
-      // Validar por comercio asignado (soporta conglomerados y conexiones creadas por otro usuario/admin)
-      let targetComercios = assignedComercios
-      if (requestedComercio) {
-        const matched = assignedComercios.find((c: string) => c.toLowerCase() === requestedComercio.toLowerCase())
-        targetComercios = matched ? [matched] : []
+    if (!isAuthorized) {
+      const authHeader = req.headers.get('Authorization')
+      if (!authHeader) {
+        return new Response(JSON.stringify({ error: 'No authorization header' }), {
+          status: 401,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        })
       }
 
-      if (targetComercios.length > 0) {
-        const { data: intByCom, error: intComErr } = await supabaseClient
-          .from('merchant_integrations')
-          .select('id')
-          .eq('platform', platform)
-          .in('comercio', targetComercios)
-          .eq('is_active', true)
-          .limit(1)
-        if (!intComErr && intByCom && intByCom.length > 0) {
-          isAuthorized = true
+      const token = authHeader.replace('Bearer ', '')
+      const supabaseClient = createClient(supabaseUrl, supabaseServiceKey)
+
+      const { data: { user }, error: authErr } = await supabaseClient.auth.getUser(token)
+      if (authErr || !user) {
+        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+          status: 401,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        })
+      }
+
+      // Verificar el rol y comercios asignados del usuario
+      const { data: profile, error: profErr } = await supabaseClient
+        .from('profiles')
+        .select('role, comercio')
+        .eq('id', user.id)
+        .maybeSingle()
+
+      if (profErr || !profile) {
+        return new Response(JSON.stringify({ error: 'Profile not found' }), {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        })
+      }
+
+      const rawProfileComercio = String(profile.comercio || '').trim()
+      const isAdmin = profile.role === 'admin' || profile.role === 'all' || rawProfileComercio.toLowerCase() === 'all'
+      isAuthorized = isAdmin
+
+      if (!isAuthorized && profile.role === 'client') {
+        const assignedComercios = rawProfileComercio
+          .split(',')
+          .map((c: string) => c.trim())
+          .filter((c: string) => c && c.toLowerCase() !== 'no asignado')
+
+        // Validar por comercio asignado (soporta conglomerados y conexiones creadas por otro usuario/admin)
+        let targetComercios = assignedComercios
+        if (requestedComercio) {
+          const matched = assignedComercios.find((c: string) => c.toLowerCase() === requestedComercio.toLowerCase())
+          targetComercios = matched ? [matched] : []
         }
-      }
 
-      if (!isAuthorized && !requestedComercio) {
-        const { data: integration, error: intErr } = await supabaseClient
-          .from('merchant_integrations')
-          .select('id')
-          .eq('platform', platform)
-          .eq('merchant_id', user.id)
-          .eq('is_active', true)
-          .limit(1)
-          .maybeSingle()
+        if (targetComercios.length > 0) {
+          const { data: intByCom, error: intComErr } = await supabaseClient
+            .from('merchant_integrations')
+            .select('id')
+            .eq('platform', platform)
+            .in('comercio', targetComercios)
+            .eq('is_active', true)
+            .limit(1)
+          if (!intComErr && intByCom && intByCom.length > 0) {
+            isAuthorized = true
+          }
+        }
 
-        if (!intErr && integration) {
-          isAuthorized = true
+        if (!isAuthorized && !requestedComercio) {
+          const { data: integration, error: intErr } = await supabaseClient
+            .from('merchant_integrations')
+            .select('id')
+            .eq('platform', platform)
+            .eq('merchant_id', user.id)
+            .eq('is_active', true)
+            .limit(1)
+            .maybeSingle()
+
+          if (!intErr && integration) {
+            isAuthorized = true
+          }
         }
       }
     }
@@ -115,35 +126,41 @@ serve(async (req) => {
     }
 
     // Mapear plataformas a sus respectivos workflows en GitHub Actions
-    const workflowMap: Record<string, string> = {
-      'MercadoLibre': 'sync_meli.yml',
-      'WooCommerce': 'sync_woocommerce.yml',
-      'Falabella': 'sync_falabella.yml',
-      'Paris': 'sync_paris.yml',
-      'LightData': 'sync_lightdata.yml',
-      'WooDelivery': 'sync_woodelivery.yml',
-      'Wodely': 'sync_woodelivery.yml',
-      'BlueExpress': 'sync_bluex.yml',
-      'Starken': 'sync_starken.yml',
-      'StarkenPro': 'sync_starken.yml',
-      'Optiroute': 'optiroute_sync.yml',
-      'Walmart': 'sync_walmart.yml',
-      'Shopify': 'sync_shopify.yml',
-      'Tiendanube': 'sync_tiendanube.yml',
-      'Ripley': 'sync_ripley.yml',
-      'Jumpseller': 'sync_jumpseller.yml',
-      'Enviame': 'sync_enviame.yml',
-      'Envíame': 'sync_enviame.yml',
-      'HealthCheck': 'healthcheck_integrations.yml'
+    const workflowMap: Record<string, { file: string; inputs?: Record<string, string> }> = {
+      'MercadoLibre': { file: 'sync_meli.yml' },
+      'WooCommerce': { file: 'sync_woocommerce.yml' },
+      'Falabella': { file: 'sync_falabella.yml' },
+      'Paris': { file: 'sync_paris.yml' },
+      'LightData': { file: 'sync_lightdata.yml' },
+      'WooDelivery': { file: 'sync_woodelivery.yml' },
+      'Wodely': { file: 'sync_woodelivery.yml' },
+      'BlueExpress': { file: 'sync_bluex.yml' },
+      'Starken': { file: 'sync_starken.yml' },
+      'StarkenPro': { file: 'sync_starken.yml' },
+      'Optiroute': { file: 'optiroute_sync.yml' },
+      'Walmart': { file: 'sync_walmart.yml' },
+      'Shopify': { file: 'sync_shopify.yml' },
+      'Tiendanube': { file: 'sync_tiendanube.yml' },
+      'Ripley': { file: 'sync_ripley.yml' },
+      'Jumpseller': { file: 'sync_jumpseller.yml' },
+      'Enviame': { file: 'sync_enviame.yml' },
+      'Envíame': { file: 'sync_enviame.yml' },
+      'HealthCheck': { file: 'healthcheck_integrations.yml' },
+      'Marketplaces': { file: 'sync_marketplaces.yml', inputs: { scope: 'marketplaces' } },
+      'EcommerceBackup': { file: 'sync_marketplaces.yml', inputs: { scope: 'ecommerce' } },
+      'AllChannels': { file: 'sync_marketplaces.yml', inputs: { scope: 'all' } }
     }
 
-    const workflowFile = workflowMap[platform]
+    const wfConfig = workflowMap[platform]
+    const workflowFile = wfConfig?.file
     if (!workflowFile) {
       return new Response(JSON.stringify({ error: `Manual sync not supported for platform: ${platform}` }), {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' }
       })
     }
+
+    const finalInputs = workflowInputs || wfConfig.inputs
 
     const githubPat = Deno.env.get('GITHUB_PAT')
     if (!githubPat) {
@@ -181,7 +198,12 @@ serve(async (req) => {
     }
 
     // Despachar ejecución del workflow en GitHub Actions
-    console.log(`Triggering GitHub Action workflow: ${workflowFile} for platform ${platform}...`)
+    console.log(`Triggering GitHub Action workflow: ${workflowFile} for platform ${platform} (cron=${isCronAuthorized})...`)
+    const dispatchPayload: Record<string, unknown> = { ref: 'main' }
+    if (finalInputs && Object.keys(finalInputs).length > 0) {
+      dispatchPayload.inputs = finalInputs
+    }
+
     const githubRes = await fetch(`https://api.github.com/repos/stockachile/stocka-wms/actions/workflows/${workflowFile}/dispatches`, {
       method: 'POST',
       headers: {
@@ -190,9 +212,7 @@ serve(async (req) => {
         'X-GitHub-Api-Version': '2022-11-28',
         'User-Agent': 'Supabase-Edge-Function'
       },
-      body: JSON.stringify({
-        ref: 'main'
-      })
+      body: JSON.stringify(dispatchPayload)
     })
 
     if (!githubRes.ok) {

@@ -1,10 +1,8 @@
 name: Tiendanube Sync
 
 on:
-  schedule:
-    # Se ejecuta automáticamente cada 30 minutos
-    - cron: '15,45 * * * *'
-  workflow_dispatch: # Permite ejecutarlo manualmente desde GitHub Actions
+  # Programación automática migrada a Supabase pg_cron -> sync_marketplaces.yml (workflow_dispatch)
+  workflow_dispatch: # Permite ejecutarlo manualmente desde GitHub Actions o WMS Admin
 
 jobs:
   sync:

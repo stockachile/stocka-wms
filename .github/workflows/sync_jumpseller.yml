@@ -1,9 +1,7 @@
 name: Jumpseller Sync
 
 on:
-  schedule:
-    # Se ejecuta automáticamente cada 15 minutos
-    - cron: '6,21,36,51 * * * *'
+  # Programación automática migrada a Supabase pg_cron -> sync_marketplaces.yml (workflow_dispatch)
   workflow_dispatch: # Permite ejecutarlo manualmente desde GitHub Actions o Edge Function
 
 jobs:
