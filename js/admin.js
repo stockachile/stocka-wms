@@ -46926,7 +46926,7 @@ async function renderConsolidatedShipments() {
       'Todos': null,
       'Creado': ['Creado', 'REVIEWING'],
       'Listo para despacho': ['Listo para despacho', 'Listo para despacho - Impreso'],
-      'Entregado': ['Entregado', 'DELIVERED', 'Entregado con exito'],
+      'Entregado': ['Entregado', 'ENTREGADOS', 'DELIVERED', 'Entregado con exito'],
       'No retirado': ['No Retirado', 'SKIPPED'],
       'Devolución': ['Devolucion entregada']
     };
@@ -46964,11 +46964,11 @@ async function renderConsolidatedShipments() {
       'Reglas de Visibilidad': 0
     };
 
-    // 2. Fetch Unique Couriers, Statuses, Commerces, Visibility Rules, and Profiles in parallel
+    // 2. Fetch Unique Couriers, Statuses, Commerces, Visibility Rules, and Profiles in parallel (solo envíos vigentes)
     const [couriersRes, statusesRes, comerciosRes, rulesRes, profilesRes] = await Promise.all([
-      supabase.from('envios_unificados').select('courier'),
-      supabase.from('envios_unificados').select('status'),
-      supabase.from('envios_unificados').select('empresa_comercio_proveedor'),
+      supabase.from('envios_unificados').select('courier').eq('is_superseded', false),
+      supabase.from('envios_unificados').select('status').eq('is_superseded', false),
+      supabase.from('envios_unificados').select('empresa_comercio_proveedor').eq('is_superseded', false),
       supabase.from('reglas_visibilidad').select('*').order('created_at', { ascending: false }),
       supabase.from('profiles').select('id, email, full_name, company_name').neq('role', 'admin').order('email')
     ]);
@@ -47490,7 +47490,7 @@ async function renderConsolidatedShipments() {
           creadoCount++;
         } else if (statusLower === 'listo para despacho' || statusLower === 'listo para despacho - impreso') {
           listoCount++;
-        } else if (statusLower === 'entregado' || statusLower === 'delivered' || statusLower === 'entregado con exito') {
+        } else if (statusLower === 'entregado' || statusLower === 'entregados' || statusLower === 'delivered' || statusLower === 'entregado con exito') {
           entregadoCount++;
         } else if (statusLower === 'no retirado' || statusLower === 'skipped') {
           noRetiradoCount++;
@@ -47554,7 +47554,7 @@ async function renderConsolidatedShipments() {
           creadoCount++;
         } else if (statusLower === 'listo para despacho' || statusLower === 'listo para despacho - impreso') {
           listoCount++;
-        } else if (statusLower === 'entregado' || statusLower === 'delivered' || statusLower === 'entregado con exito') {
+        } else if (statusLower === 'entregado' || statusLower === 'entregados' || statusLower === 'delivered' || statusLower === 'entregado con exito') {
           entregadoCount++;
         } else if (statusLower === 'no retirado' || statusLower === 'skipped') {
           noRetiradoCount++;
@@ -47809,11 +47809,12 @@ async function renderConsolidatedShipments() {
         renderTableRows(displayData);
         renderPagination();
       } else {
-        // Query Database Directly (For Fast Current Month Initial Query)
+        // Query Database Directly (For Fast Current Month Initial Query - solo envíos vigentes)
         try {
           let query = supabase
             .from('envios_unificados')
-            .select('*', { count: 'exact' });
+            .select('*', { count: 'exact' })
+            .eq('is_superseded', false);
 
           query = applyVisibilityRulesToQuery(query, visibilityRules);
 
@@ -47841,7 +47842,7 @@ async function renderConsolidatedShipments() {
           query = query.range((currentPage - 1) * pageSize, currentPage * pageSize - 1);
 
           // Get counts for tabs
-          let countQuery = supabase.from('envios_unificados').select('status');
+          let countQuery = supabase.from('envios_unificados').select('status').eq('is_superseded', false);
           countQuery = applyVisibilityRulesToQuery(countQuery, visibilityRules);
           if (filters.commerce) countQuery = countQuery.eq('empresa_comercio_proveedor', filters.commerce);
           if (filters.courier) countQuery = countQuery.eq('courier', filters.courier);
@@ -47975,6 +47976,7 @@ async function renderConsolidatedShipments() {
           const { data, error } = await supabase
             .from('envios_unificados')
             .select('*')
+            .eq('is_superseded', false)
             .order('created_at', { ascending: false })
             .range(pageIndex * chunkSize, (pageIndex + 1) * chunkSize - 1);
 
@@ -48170,8 +48172,8 @@ async function renderConsolidatedShipments() {
           }
           dataToExport = filtered;
         } else {
-          // Direct Database Query
-          let query = supabase.from('envios_unificados').select('*');
+          // Direct Database Query (solo envíos vigentes)
+          let query = supabase.from('envios_unificados').select('*').eq('is_superseded', false);
           query = applyVisibilityRulesToQuery(query, visibilityRules);
           if (filters.commerce) query = query.eq('empresa_comercio_proveedor', filters.commerce);
           if (filters.courier) query = query.eq('courier', filters.courier);

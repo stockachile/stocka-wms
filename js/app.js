@@ -20792,6 +20792,7 @@ function classifyShipmentStatus(shipment) {
   // 1. Entregado
   if (
     stLower === 'entregado' ||
+    stLower === 'entregados' ||
     stLower === 'delivered' ||
     stLower.includes('entregado con exito') ||
     stLower.includes('entregado con éxito') ||
@@ -21410,9 +21411,9 @@ async function renderShipments() {
       : [];
     const showCommerceFilter = userCommerces.length > 1;
     
-    // Obtener la lista de couriers y estados únicos para este comercio en paralelo
-    let courierQuery = supabase.from('envios_unificados').select('courier');
-    let statusQuery = supabase.from('envios_unificados').select('status');
+    // Obtener la lista de couriers y estados únicos para este comercio en paralelo (solo envíos vigentes)
+    let courierQuery = supabase.from('envios_unificados').select('courier').eq('is_superseded', false);
+    let statusQuery = supabase.from('envios_unificados').select('status').eq('is_superseded', false);
     if (companyList.length > 0) {
       courierQuery = courierQuery.in('empresa_comercio_proveedor', companyList);
       statusQuery = statusQuery.in('empresa_comercio_proveedor', companyList);
@@ -21441,7 +21442,7 @@ async function renderShipments() {
       'Creado': ['Creado', 'REVIEWING'],
       'Listo para despacho': ['Listo para despacho', 'Listo para despacho - Impreso', 'A retirar'],
       'En tránsito': ['En tránsito', 'En Reparto', 'En planta de origen', 'En planta destino', 'Retirado por courier', 'En camino reprogramado', 'DESTINO'],
-      'Entregado': ['Entregado', 'DELIVERED', 'Entregado con exito'],
+      'Entregado': ['Entregado', 'ENTREGADOS', 'DELIVERED', 'Entregado con exito'],
       'No retirado': ['No Retirado', 'SKIPPED', 'Nadie', 'Rechazado por Courier'],
       'Devolución': ['Devolucion entregada', 'Cancelado']
     };
@@ -21901,10 +21902,11 @@ async function renderShipments() {
           .from('reglas_visibilidad')
           .select('*');
 
-        // 1. Query para obtener los estados de todos los despachos bajo los filtros actuales (para KPIs y pestañas)
+        // 1. Query para obtener los estados de todos los despachos vigentes bajo los filtros actuales (para KPIs y pestañas)
         let countQuery = supabase
           .from('envios_unificados')
-          .select('status, global_status, source_table');
+          .select('status, global_status, source_table')
+          .eq('is_superseded', false);
 
         countQuery = applyVisibilityRulesToQuery(countQuery, rules);
 
@@ -21925,10 +21927,11 @@ async function renderShipments() {
           countQuery = countQuery.or(`pedido_referencia.ilike.${term},nombre_destinatario.ilike.${term},tracking.ilike.${term},courier.ilike.${term},comuna_destino.ilike.${term},direccion_destino.ilike.${term}`);
         }
 
-        // 2. Query paginada y filtrada para la tabla
+        // 2. Query paginada y filtrada para la tabla (solo envíos vigentes, excluyendo etiquetas duplicadas/reemplazadas)
         let query = supabase
           .from('envios_unificados')
-          .select('*', { count: 'exact' });
+          .select('*', { count: 'exact' })
+          .eq('is_superseded', false);
 
         query = applyVisibilityRulesToQuery(query, rules);
 
@@ -22312,7 +22315,8 @@ async function renderShipments() {
 
         let query = supabase
           .from('envios_unificados')
-          .select('*');
+          .select('*')
+          .eq('is_superseded', false);
 
         query = applyVisibilityRulesToQuery(query, rules);
 
