@@ -138,3 +138,45 @@ CREATE TRIGGER trg_propagate_consolidated_primary_to_children
   AFTER UPDATE ON public.orders
   FOR EACH ROW
   EXECUTE FUNCTION public.fn_propagate_consolidated_primary_to_children();
+
+-- =====================================================================================
+-- Trigger BEFORE UPDATE en public.orders: Preserva las claves _is_consolidated y
+-- _consolidation_* dentro de raw_shopify_data cuando un webhook externo (Shopify)
+-- actualiza raw_shopify_data en una orden que sigue consolidada (NEW.is_consolidated = true).
+-- =====================================================================================
+CREATE OR REPLACE FUNCTION public.fn_preserve_consolidation_raw_metadata()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF OLD.is_consolidated IS TRUE
+     AND NEW.is_consolidated IS TRUE
+     AND OLD.raw_shopify_data IS NOT NULL
+     AND jsonb_typeof(OLD.raw_shopify_data) = 'object'
+     AND NEW.raw_shopify_data IS NOT NULL
+     AND jsonb_typeof(NEW.raw_shopify_data) = 'object'
+  THEN
+    IF (OLD.raw_shopify_data ? '_is_consolidated') AND NOT (NEW.raw_shopify_data ? '_is_consolidated') THEN
+      NEW.raw_shopify_data := NEW.raw_shopify_data || jsonb_strip_nulls(jsonb_build_object(
+        '_is_consolidated', OLD.raw_shopify_data->'_is_consolidated',
+        '_consolidation_role', OLD.raw_shopify_data->'_consolidation_role',
+        '_consolidated_into_order_id', OLD.raw_shopify_data->'_consolidated_into_order_id',
+        '_consolidated_into_folio', OLD.raw_shopify_data->'_consolidated_into_folio',
+        '_consolidated_children_ids', OLD.raw_shopify_data->'_consolidated_children_ids',
+        '_consolidated_children_folios', OLD.raw_shopify_data->'_consolidated_children_folios',
+        '_consolidated_at', OLD.raw_shopify_data->'_consolidated_at',
+        '_consolidated_by', OLD.raw_shopify_data->'_consolidated_by'
+      ));
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_preserve_consolidation_raw_metadata ON public.orders;
+CREATE TRIGGER trg_preserve_consolidation_raw_metadata
+  BEFORE UPDATE ON public.orders
+  FOR EACH ROW
+  EXECUTE FUNCTION public.fn_preserve_consolidation_raw_metadata();

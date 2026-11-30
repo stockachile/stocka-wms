@@ -194,9 +194,20 @@ function getOrderNoteText(order) {
   return '';
 }
 
+function stripPickingTagFromObservation(obsStr) {
+  return String(obsStr || '')
+    .replace(/(?:🚨|✅|⚠️)?\s*\[SOLICITUD PICKING:[\s\S]*?\](?=\s*(?:\||$))\s*(?:\|\s*)?/gi, '')
+    .replace(/(?:🚨|✅|⚠️)?\s*\[SOLICITUD PICKING:[^\]]*\]\s*(?:\|\s*)?/gi, '')
+    .replace(/(?:\|\s*)?en UN SOLO PAQUETE F[IÍ]SICO[^\]]*\]\s*(?:\|\s*)?/gi, '')
+    .replace(/(?:\|\s*)?NO despachar en paquete separado[^\]]*\]\s*(?:\|\s*)?/gi, '')
+    .replace(/(?:\|\s*)?separados visualmente por pedido en pantalla[^\]]*\]\s*(?:\|\s*)?/gi, '')
+    .replace(/^\s*\|\s*|\s*\|\s*$/g, '')
+    .trim();
+}
+
 function buildPickerObservation(order, defaultObs, pickingReq) {
   const note = getOrderNoteText(order);
-  const def = (defaultObs || '').trim();
+  const def = stripPickingTagFromObservation(defaultObs || '');
   let pickingTag = '';
   const pr = pickingReq || order?._pickingReq;
   if (pr && Array.isArray(pr.items) && pr.items.length > 0) {
@@ -225,9 +236,7 @@ function buildPickerObservation(order, defaultObs, pickingReq) {
   }
 
   if (pickingTag && res) {
-    if (!res.includes('[SOLICITUD PICKING')) {
-      res = `${pickingTag} | ${res}`;
-    }
+    res = `${pickingTag} | ${res}`;
   } else if (pickingTag) {
     res = pickingTag;
   }
@@ -438,6 +447,8 @@ async function run() {
         operador,
         has_picking_request,
         picking_request_status,
+        is_consolidated,
+        consolidated_into_order_id,
         raw_shopify_data,
         raw_woocommerce_data,
         raw_meli_data,
@@ -463,8 +474,113 @@ async function run() {
 
     console.log(`📋 Se encontraron ${wmsOrders.length} pedidos 'En preparación' en WMS.`);
 
-    // Cargar solicitudes especiales de picking para los pedidos en preparación
-    const orderIds = wmsOrders.map(o => o.id).filter(Boolean);
+    // 1.1 Cargar pedidos hermanos consolidados que aún no estén en wmsOrders (por ejemplo, secundarios o principales vinculados)
+    const allOrdersById = new Map();
+    wmsOrders.forEach(o => { if (o && o.id) allOrdersById.set(String(o.id), o); });
+
+    const extraConsolidatedIdsToFetch = new Set();
+    const consolidatedPrimaryIds = new Set();
+    wmsOrders.forEach(o => {
+      const rawShop = (o.raw_shopify_data && typeof o.raw_shopify_data === 'object') ? o.raw_shopify_data : {};
+      const intoId = o.consolidated_into_order_id || rawShop._consolidated_into_order_id || null;
+      const childIds = Array.isArray(rawShop._consolidated_children_ids) ? rawShop._consolidated_children_ids : [];
+      const isCons = Boolean(o.is_consolidated === true || rawShop._is_consolidated === true || intoId || childIds.length > 0);
+      if (!isCons) return;
+      if (intoId && String(intoId) !== String(o.id)) {
+        consolidatedPrimaryIds.add(String(intoId));
+        if (!allOrdersById.has(String(intoId))) extraConsolidatedIdsToFetch.add(String(intoId));
+      } else {
+        consolidatedPrimaryIds.add(String(o.id));
+        childIds.forEach(cid => {
+          if (cid && !allOrdersById.has(String(cid))) extraConsolidatedIdsToFetch.add(String(cid));
+        });
+      }
+    });
+
+    if (consolidatedPrimaryIds.size > 0 || extraConsolidatedIdsToFetch.size > 0) {
+      try {
+        const pIdList = Array.from(consolidatedPrimaryIds);
+        const extraIdList = Array.from(extraConsolidatedIdsToFetch);
+        const orFilters = [];
+        if (pIdList.length > 0) orFilters.push(`consolidated_into_order_id.in.(${pIdList.join(',')})`);
+        if (extraIdList.length > 0) orFilters.push(`id.in.(${extraIdList.join(',')})`);
+        if (orFilters.length > 0) {
+          const { data: extraConsOrders } = await wmsClient
+            .from('orders')
+            .select(`
+              id, created_at, external_order_number, external_platform, origen, status, payment_status, total_value,
+              comercio, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement,
+              shipping_method, courier, tracking_number, categoria_entrega, estado_wms, agenda, sucursal_pickeo, operador,
+              has_picking_request, picking_request_status, is_consolidated, consolidated_into_order_id,
+              raw_shopify_data, raw_woocommerce_data, raw_meli_data, raw_jumpseller_data, raw_tiendanube_data,
+              raw_falabella_data, raw_paris_data, raw_ripley_data, raw_walmart_data, raw_lightdata_data,
+              order_items (quantity, product_id, tag, is_gift, campaign_id, is_picking_request, products(id, comercio, sku, name, price, image_url, options, is_virtual, barcode, barcode_wms, send_barcode_to_picker, send_barcode_wms_to_picker, picking_match_strict, alias, send_alias_to_picker, color, talla, variable_1, variable_2, woocommerce_product_id, woocommerce_variation_id, tiendanube_product_id, tiendanube_variant_id, jumpseller_product_id, jumpseller_variant_id, raw_paris_data, raw_falabella_data, raw_jumpseller_data, raw_tiendanube_data, raw_woocommerce_data, raw_meli_data, raw_ripley_data))
+            `)
+            .or(orFilters.join(','));
+          (extraConsOrders || []).forEach(eo => {
+            if (eo && eo.id && !allOrdersById.has(String(eo.id))) {
+              allOrdersById.set(String(eo.id), eo);
+            }
+          });
+        }
+      } catch (consFetchErr) {
+        console.warn('⚠️ Aviso cargando órdenes consolidadas complementarias en sync_to_picker:', consFetchErr.message);
+      }
+    }
+
+    function resolveSyncConsolidatedGroup(order) {
+      if (!order || !order.id) {
+        return { isConsolidated: false, role: 'none', primaryOrder: order, secondaryOrders: [], allOrders: order ? [order] : [] };
+      }
+      const raw = (order.raw_shopify_data && typeof order.raw_shopify_data === 'object') ? order.raw_shopify_data : {};
+      const intoId = order.consolidated_into_order_id || raw._consolidated_into_order_id || null;
+      const isSecondary = Boolean((intoId && String(intoId) !== String(order.id)) || raw._consolidation_role === 'secondary');
+
+      let primaryOrder = isSecondary ? (allOrdersById.get(String(intoId)) || null) : order;
+      if (!primaryOrder) {
+        return {
+          isConsolidated: Boolean(isSecondary || order.is_consolidated || raw._is_consolidated),
+          role: isSecondary ? 'secondary' : 'none',
+          primaryOrder: isSecondary ? null : order,
+          secondaryOrders: [],
+          allOrders: [order]
+        };
+      }
+
+      const pRaw = (primaryOrder.raw_shopify_data && typeof primaryOrder.raw_shopify_data === 'object') ? primaryOrder.raw_shopify_data : {};
+      const childIdSet = new Set((Array.isArray(pRaw._consolidated_children_ids) ? pRaw._consolidated_children_ids : []).map(id => String(id)));
+
+      for (const candidate of allOrdersById.values()) {
+        if (!candidate || !candidate.id || String(candidate.id) === String(primaryOrder.id)) continue;
+        const cRaw = (candidate.raw_shopify_data && typeof candidate.raw_shopify_data === 'object') ? candidate.raw_shopify_data : {};
+        const cInto = candidate.consolidated_into_order_id || cRaw._consolidated_into_order_id || null;
+        if (cInto && String(cInto) === String(primaryOrder.id)) {
+          childIdSet.add(String(candidate.id));
+        }
+      }
+
+      const secondaryOrders = Array.from(childIdSet)
+        .map(cid => allOrdersById.get(String(cid)))
+        .filter(Boolean)
+        .sort((a, b) => String(a.external_order_number || a.id || '').localeCompare(String(b.external_order_number || b.id || ''), undefined, { numeric: true }));
+
+      const isCons = Boolean(isSecondary || secondaryOrders.length > 0 || primaryOrder.is_consolidated === true || pRaw._is_consolidated === true);
+      const allGroupOrders = [primaryOrder, ...secondaryOrders];
+      if (isCons && allGroupOrders.length > 1) {
+        primaryOrder._consolidated_folios = allGroupOrders.map(o => '#' + String(o.external_order_number || o.id || '').replace(/^#/, '').trim());
+      }
+
+      return {
+        isConsolidated: isCons,
+        role: isSecondary ? 'secondary' : (isCons ? 'primary' : 'none'),
+        primaryOrder,
+        secondaryOrders,
+        allOrders: allGroupOrders
+      };
+    }
+
+    // Cargar solicitudes especiales de picking para los pedidos en preparación (y sus hermanos consolidados)
+    const orderIds = Array.from(allOrdersById.keys()).filter(Boolean);
     const pickingReqsMap = new Map();
     if (orderIds.length > 0) {
       try {
@@ -488,7 +604,7 @@ async function run() {
 
     // 2. Obtener todas las órdenes activas en el Picker para cruzar y comparar (normalizando # y sin #)
     const orderNumbersSet = new Set();
-    wmsOrders.forEach(o => {
+    Array.from(allOrdersById.values()).forEach(o => {
       const raw = String(o.external_order_number || o.id).trim();
       if (!raw) return;
       orderNumbersSet.add(raw);
@@ -533,10 +649,10 @@ async function run() {
       });
     }
 
-    // 2.1 Cargar ubicaciones físicas e imágenes de respaldo (synced_products) de los productos de estos pedidos
+    // 2.1 Cargar ubicaciones físicas e imágenes de respaldo (synced_products) de los productos de estos pedidos (incluyendo consolidados)
     const skusInOrders = new Set();
     const rawSkusInOrders = new Set();
-    wmsOrders.forEach(o => {
+    Array.from(allOrdersById.values()).forEach(o => {
       (o.order_items || []).forEach(oi => {
         if (oi.products?.sku) {
           skusInOrders.add(String(oi.products.sku).trim().toUpperCase());
@@ -658,6 +774,42 @@ async function run() {
       return nonPicking.length > 0 ? nonPicking : allPhysical;
     }
 
+    function getConsolidatedPickableEntries(order, consGroup) {
+      if (consGroup && consGroup.isConsolidated && consGroup.role === 'primary' && consGroup.secondaryOrders && consGroup.secondaryOrders.length > 0) {
+        const groupOrders = consGroup.allOrders;
+        const totalOrders = groupOrders.length;
+        const entries = [];
+        groupOrders.forEach((subOrd, idx) => {
+          const cleanSubFolio = String(subOrd.external_order_number || subOrd.id || '').replace(/^#/, '').trim();
+          const roleTag = idx === 0 ? 'PRINCIPAL' : 'CONSOLIDADO';
+          const iconPrefix = idx === 0 ? '📦' : '🔗';
+          const headerPrefix = `${iconPrefix} [PEDIDO ${idx + 1}/${totalOrders} · #${cleanSubFolio} ${roleTag}] `;
+          getPickableOrderItems(subOrd.order_items).forEach(oi => {
+            entries.push({ oi, subOrder: subOrd, subIdx: idx, totalOrders, headerPrefix });
+          });
+        });
+        return entries;
+      }
+      return getPickableOrderItems(order.order_items).map(oi => ({
+        oi,
+        subOrder: order,
+        subIdx: 0,
+        totalOrders: 1,
+        headerPrefix: ''
+      }));
+    }
+
+    function getConsolidatedAllOrderItems(order, consGroup) {
+      if (consGroup && consGroup.isConsolidated && consGroup.role === 'primary' && consGroup.secondaryOrders && consGroup.secondaryOrders.length > 0) {
+        const all = [];
+        consGroup.allOrders.forEach(subOrd => {
+          (subOrd.order_items || []).forEach(oi => all.push(oi));
+        });
+        return all;
+      }
+      return order.order_items || [];
+    }
+
     function mergeCampaignPickingRequests(orderItems, baseItems) {
       const pickingReqItems = (orderItems || []).filter(oi => oi.is_picking_request);
       const merged = Array.isArray(baseItems) ? [...baseItems] : [];
@@ -694,11 +846,10 @@ async function run() {
     for (const wmsOrder of wmsOrders) {
       const orderNo = String(wmsOrder.external_order_number || wmsOrder.id);
       const cleanOrderNo = orderNo.replace(/^#/, '').trim().toUpperCase();
-      
-      // Registrar en Punto de Retiro (WMS y Picker) si la agenda es retiro
-      if (wmsOrder.agenda && wmsOrder.agenda.trim().toUpperCase() === 'RETIRO') {
-        await registerPickupIfNeeded(wmsOrder);
-      }
+      const consGroup = resolveSyncConsolidatedGroup(wmsOrder);
+      const targetGroupOrderIds = (consGroup.isConsolidated && consGroup.allOrders && consGroup.allOrders.length > 1)
+        ? consGroup.allOrders.map(o => o.id).filter(Boolean)
+        : [wmsOrder.id];
 
       const pickerItemsForOrder = (pickerActiveOrders || []).filter(item => {
         if (!arePickerCommercesCompatible(wmsOrder.comercio, item.comercio)) return false;
@@ -709,6 +860,42 @@ async function run() {
         const wmsCleanDigits = cleanOrderNo.replace(/\D/g, '');
         return Boolean(wmsCleanDigits && pCleanDigits && wmsCleanDigits.length >= 8 && pCleanDigits === wmsCleanDigits);
       });
+
+      // Si es un Pedido Secundario Consolidado, sus productos van unificados dentro del Pedido Principal:
+      // eliminar cualquier fila suelta del secundario en active_orders y no reinsertarlo por separado.
+      if (consGroup.isConsolidated && consGroup.role === 'secondary') {
+        if (pickerItemsForOrder.length > 0) {
+          const secRowIds = pickerItemsForOrder.map(it => it.id).filter(Boolean);
+          if (secRowIds.length > 0) {
+            console.log(`🧹 [SYNC PICKER] Retirando ${secRowIds.length} fila(s) suelta(s) del pedido secundario consolidado ${orderNo} en active_orders...`);
+            await pickerClient.from('active_orders').delete().in('id', secRowIds);
+          }
+        }
+        continue;
+      }
+
+      // Si es un Pedido Principal Consolidado, limpiar cualquier fila suelta de sus secundarios en active_orders
+      if (consGroup.isConsolidated && consGroup.role === 'primary' && consGroup.secondaryOrders.length > 0) {
+        for (const secOrd of consGroup.secondaryOrders) {
+          const secCleanNo = String(secOrd.external_order_number || secOrd.id || '').replace(/^#/, '').trim().toUpperCase();
+          if (!secCleanNo) continue;
+          const staleSecRows = (pickerActiveOrders || []).filter(item => {
+            if (!arePickerCommercesCompatible(secOrd.comercio || wmsOrder.comercio, item.comercio)) return false;
+            const pNo = String(item.order_number || '').replace(/^#/, '').trim().toUpperCase();
+            return pNo === secCleanNo;
+          });
+          const staleSecIds = staleSecRows.map(r => r.id).filter(Boolean);
+          if (staleSecIds.length > 0) {
+            console.log(`🧹 [SYNC PICKER] Limpiando ${staleSecIds.length} fila(s) suelta(s) del secundario #${secCleanNo} (consolidado en #${cleanOrderNo})...`);
+            await pickerClient.from('active_orders').delete().in('id', staleSecIds);
+          }
+        }
+      }
+
+      // Registrar en Punto de Retiro (WMS y Picker) si la agenda es retiro
+      if (wmsOrder.agenda && wmsOrder.agenda.trim().toUpperCase() === 'RETIRO') {
+        await registerPickupIfNeeded(wmsOrder);
+      }
 
       const opUpper = String(wmsOrder.operador || '').toUpperCase().trim();
       const curUpper = String(wmsOrder.courier || '').toUpperCase().trim();
@@ -806,7 +993,7 @@ async function run() {
             history_logs: orderHistoryLogs,
             synced_at: nowIso
           };
-          console.log(`🎉 [SYNC PICKER] Pedido ${orderNo} completado en Picker (${finalStatus}). Sincronizando WMS a '${targetWmsState}'...`);
+          console.log(`🎉 [SYNC PICKER] Pedido ${orderNo} completado en Picker (${finalStatus}). Sincronizando WMS (${targetGroupOrderIds.length} pedido(s)) a '${targetWmsState}'...`);
 
           try {
             const completedPayload = {
@@ -815,7 +1002,8 @@ async function run() {
               picker_status: finalStatus,
               picker_operator: finalOp,
               picker_last_synced_at: nowIso,
-              picker_history_snapshot: pickerHistorySnapshot
+              picker_history_snapshot: pickerHistorySnapshot,
+              picking_request_status: 'completada'
             };
             if (isRetirado) {
               completedPayload.stock_descontado = true;
@@ -828,12 +1016,12 @@ async function run() {
             }
             if (scLabel) completedPayload.picker_scanned_label = scLabel;
 
-            const res = await wmsClient.from('orders').update(completedPayload).eq('id', wmsOrder.id);
+            const res = await wmsClient.from('orders').update(completedPayload).in('id', targetGroupOrderIds);
             if (res.error) throw res.error;
           } catch (_) {
             const fbPayload = { estado_wms: targetWmsState, status: targetInternalStatus };
             if (isRetirado || isRetiro) fbPayload.stock_descontado = true;
-            await wmsClient.from('orders').update(fbPayload).eq('id', wmsOrder.id);
+            await wmsClient.from('orders').update(fbPayload).in('id', targetGroupOrderIds);
           }
           const pickupKeys = [orderNo, '#' + orderNo.replace(/^#/, ''), orderNo.replace(/^#/, '')];
           if (isRetirado) {
@@ -903,24 +1091,28 @@ async function run() {
           const { error: syncErr } = await wmsClient
             .from('orders')
             .update(syncPayload)
-            .eq('id', wmsOrder.id);
+            .in('id', targetGroupOrderIds);
 
           if (syncErr && syncPayload.picker_scanned_label) {
             delete syncPayload.picker_scanned_label;
-            await wmsClient.from('orders').update(syncPayload).eq('id', wmsOrder.id);
+            await wmsClient.from('orders').update(syncPayload).in('id', targetGroupOrderIds);
           }
         } catch (_) {}
 
         // === CASO A: El pedido ya existe en el Picker, verificar si fue modificado en el WMS ===
         console.log(`🔍 Pedido ${orderNo} activo en Picker. Comparando ítems...`);
 
-        // Estructurar ítems de WMS para comparar (excluyendo ítems de campaña en modo Solicitud de Picking)
+        // Estructurar ítems de WMS para comparar (incluyendo todos los pedidos del grupo consolidado si es Principal)
         const wmsItemsMap = {};
         const commerceName = String(wmsOrder.comercio || '').trim().toUpperCase();
         const commerceStrict = strictComerciosSet.has(commerceName);
-        getPickableOrderItems(wmsOrder.order_items).forEach(oi => {
+        const pickableEntries = getConsolidatedPickableEntries(wmsOrder, consGroup);
+        const allGroupOrderItems = getConsolidatedAllOrderItems(wmsOrder, consGroup);
+
+        pickableEntries.forEach(entry => {
+          const oi = entry.oi;
           if (oi.products?.is_virtual) return;
-          const sku = resolvePickerSku(oi.products, wmsOrder, commerceStrict).trim().toUpperCase();
+          const sku = resolvePickerSku(oi.products, entry.subOrder || wmsOrder, commerceStrict).trim().toUpperCase();
           if (sku) {
             wmsItemsMap[sku] = (wmsItemsMap[sku] || 0) + (parseInt(oi.quantity, 10) || 0);
           }
@@ -937,6 +1129,7 @@ async function run() {
 
         // Comparar cantidad y SKUs
         let hasChanges = false;
+        let isConsolidationUnificationUpgrade = false;
         const wmsSkus = Object.keys(wmsItemsMap);
         const pickerSkus = Object.keys(pickerItemsMap);
 
@@ -951,14 +1144,22 @@ async function run() {
           }
         }
 
+        if (consGroup.isConsolidated && consGroup.role === 'primary' && consGroup.secondaryOrders.length > 0) {
+          const hasSecondOrderHeaderInPicker = pickerItemsForOrder.some(pi => String(pi.name || '').includes('[PEDIDO 2/'));
+          if (!hasSecondOrderHeaderInPicker) {
+            hasChanges = true;
+            isConsolidationUnificationUpgrade = true;
+          }
+        }
+
         if (hasChanges) {
-          console.log(`⚠️ DETECTADAS MODIFICACIONES en el pedido ${orderNo}. Actualizando Picker y alertando al operario...`);
+          console.log(`⚠️ DETECTADAS MODIFICACIONES en el pedido ${orderNo}${isConsolidationUnificationUpgrade ? ' (unificación de consolidado)' : ''}. Actualizando Picker...`);
 
           const existingPickingReq = pickerItemsForOrder.find(pi => pi.has_picking_requests) || null;
           const cleanNo = String(orderNo).replace(/^#/, '').trim().toUpperCase();
           const wmsPr = pickingReqsMap.get(wmsOrder.id) || pickingReqsMap.get(cleanNo) || null;
           const basePrItems = existingPickingReq ? existingPickingReq.picking_requests_json : (wmsPr ? wmsPr.items : null);
-          const mergedPrItems = mergeCampaignPickingRequests(wmsOrder.order_items, basePrItems);
+          const mergedPrItems = mergeCampaignPickingRequests(allGroupOrderItems, basePrItems);
           const hasPr = Boolean(existingPickingReq?.has_picking_requests || mergedPrItems.length > 0);
           const prJson = mergedPrItems.length > 0 ? mergedPrItems : null;
           const prConfirmed = Boolean(mergedPrItems.length > 0 && mergedPrItems.every(i => i.checked || i.discarded));
@@ -973,12 +1174,18 @@ async function run() {
               .in('id', matchedPickerIds);
           }
 
-          // 2. Insertar los actualizados con advertencia
+          // 2. Insertar los actualizados
           const payloads = [];
           const nowStr = new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
-          const physicalItems = getPickableOrderItems(wmsOrder.order_items);
-          const totu = physicalItems.reduce((sum, oi) => sum + (parseInt(oi.quantity, 10) || 0), 0) || 1;
-          physicalItems.forEach(oi => {
+          const totu = pickableEntries.reduce((sum, entry) => sum + (parseInt(entry.oi.quantity, 10) || 0), 0) || 1;
+          const orderMeta = buildPickerOrderMeta(wmsOrder);
+          const modWarningText = isConsolidationUnificationUpgrade
+            ? ''
+            : `⚠️ [MODIFICADO] Este pedido sufrió cambios en el WMS el [${nowStr}]. Por favor verificar ítems.`;
+
+          pickableEntries.forEach(entry => {
+            const oi = entry.oi;
+            const subOrd = entry.subOrder || wmsOrder;
             const prod = oi.products || {};
             const opt = prod.options || {};
             const colorVal = prod.color || opt.color || null;
@@ -1001,16 +1208,16 @@ async function run() {
               cuelloVal = tmp;
             }
 
-            const commerceName = String(wmsOrder.comercio || '').trim().toUpperCase();
-            const commerceStrict = strictComerciosSet.has(commerceName);
-            const targetSku = resolvePickerSku(prod, wmsOrder, commerceStrict);
+            const targetSku = resolvePickerSku(prod, subOrd, commerceStrict);
             const locData = resolvePickerItemLocation(prod?.sku || targetSku, wmsOrder.sucursal_pickeo || 'Sucursal Virtual (Hub)');
-            const orderMeta = buildPickerOrderMeta(wmsOrder);
-            const resolvedImg = resolveProductImageForPicker(prod, wmsOrder, syncedImagesMap);
+            const resolvedImg = resolveProductImageForPicker(prod, subOrd, syncedImagesMap);
             if (resolvedImg && prod?.id && !prod.image_url) {
               wmsClient.from('products').update({ image_url: resolvedImg }).eq('id', prod.id).then(() => {}).catch(() => {});
               prod.image_url = resolvedImg;
             }
+            const baseProdName = (prod.send_alias_to_picker && prod.alias && prod.alias.trim())
+              ? prod.alias.trim()
+              : (prod.name || 'Producto WMS');
 
             payloads.push({
               sucursal: wmsOrder.sucursal_pickeo || 'Sucursal Ñuñoa',
@@ -1018,7 +1225,7 @@ async function run() {
               agenda: wmsOrder.agenda || 'STK',
               quantity: parseInt(oi.quantity, 10) || 1,
               sku: targetSku,
-              name: (prod.send_alias_to_picker && prod.alias && prod.alias.trim()) ? prod.alias.trim() : (prod.name || 'Producto WMS'),
+              name: `${entry.headerPrefix || ''}${baseProdName}`,
               color: colorVal ? String(colorVal).trim() : null,
               color_bg: opt.color_bg || null,
               color_text: opt.color_text || null,
@@ -1029,8 +1236,8 @@ async function run() {
               tracking: cleanTracking,
               operator: wmsOrder.operador || (isRetiro ? 'SUCURSAL ÑUÑOA' : (isPorPagar ? 'POR PAGAR' : '')),
               totu: totu,
-              sheet_status: 'Pendiente (Obs)', // Resalta en color de alerta en Picker
-              observation: buildPickerObservation(wmsOrder, `⚠️ [MODIFICADO] Este pedido sufrió cambios en el WMS el [${nowStr}]. Por favor verificar ítems.`, wmsPr || existingPickingReq),
+              sheet_status: (hasPr && !prConfirmed) || !isConsolidationUnificationUpgrade ? 'Pendiente (Obs)' : 'EN PREPARACIÓN',
+              observation: buildPickerObservation(wmsOrder, modWarningText, wmsPr || existingPickingReq),
               contact_data_q: wmsOrder.customer_email || '',
               contact_data_r: wmsOrder.customer_phone || '',
               contact_data_s: wmsOrder.shipping_address || '',
@@ -1112,15 +1319,17 @@ async function run() {
           let locsUpdated = false;
           const orderMeta = buildPickerOrderMeta(wmsOrder);
           for (const pi of pickerItemsForOrder) {
-            const prod = (wmsOrder.order_items || []).find(oi => {
-              const sku = resolvePickerSku(oi.products, wmsOrder, commerceStrict).trim().toUpperCase();
+            const matchedEntry = pickableEntries.find(entry => {
+              const sku = resolvePickerSku(entry.oi.products, entry.subOrder || wmsOrder, commerceStrict).trim().toUpperCase();
               return sku === String(pi.sku || '').trim().toUpperCase();
-            })?.products;
+            });
+            const prod = matchedEntry?.oi?.products;
+            const entryOrd = matchedEntry?.subOrder || wmsOrder;
 
             const cleanMasterSku = prod?.sku || String(pi.sku || '').split('|')[0].trim();
             const locData = resolvePickerItemLocation(cleanMasterSku, wmsOrder.sucursal_pickeo || pi.sucursal || 'Sucursal Virtual (Hub)');
             const newLocInfo = locData.location_info || '';
-            const resolvedImg = prod ? resolveProductImageForPicker(prod, wmsOrder, syncedImagesMap) : '';
+            const resolvedImg = prod ? resolveProductImageForPicker(prod, entryOrd, syncedImagesMap) : '';
             if (resolvedImg && prod?.id && !prod.image_url) {
               wmsClient.from('products').update({ image_url: resolvedImg }).eq('id', prod.id).then(() => {}).catch(() => {});
               prod.image_url = resolvedImg;
@@ -1182,7 +1391,7 @@ async function run() {
             if (st === 'CANCELADO') {
               if (wmsOrder.estado_wms !== 'Listo para retiro' && !wmsOrder.stock_descontado) {
                 console.log(`🚫 Pedido ${orderNo} fue cancelado en Punto de Retiro (aún sin rebaja de stock). Sincronizando WMS a 'Cancelado'...`);
-                await wmsClient.from('orders').update({ estado_wms: 'Cancelado', status: 'cancelado' }).eq('id', wmsOrder.id);
+                await wmsClient.from('orders').update({ estado_wms: 'Cancelado', status: 'cancelado' }).in('id', targetGroupOrderIds);
               } else {
                 console.warn(`⚠️ Pedido ${orderNo} marcado CANCELADO en Punto de Retiro, pero ya rebajó stock en WMS (${wmsOrder.estado_wms}). Requiere Orden Formal de Logística Inversa en WMS.`);
               }
@@ -1209,9 +1418,9 @@ async function run() {
                 closed_at: nowIso,
                 closed_by_automation: 'auto-pickup-retirado-to-entregado',
                 picker_history_snapshot: retSnap
-              }).eq('id', wmsOrder.id);
+              }).in('id', targetGroupOrderIds);
               if (upEntErr) {
-                await wmsClient.from('orders').update({ estado_wms: 'Entregado', status: 'retirado', stock_descontado: true }).eq('id', wmsOrder.id);
+                await wmsClient.from('orders').update({ estado_wms: 'Entregado', status: 'retirado', stock_descontado: true }).in('id', targetGroupOrderIds);
               }
               await wmsClient.from('store_pickups').update({ estado_pedido: 'ENTREGADO' }).in('pedido', [orderNo, '#' + orderNo.replace(/^#/, ''), orderNo.replace(/^#/, '')]);
               isPickupHandled = true;
@@ -1263,7 +1472,7 @@ async function run() {
             synced_at: nowIso
           };
           // El pedido fue completado o retirado en el Picker, actualizamos el WMS
-          console.log(`🎉 ¡Pedido ${orderNo} completado en Picker con estado: "${logs[0].estado}"! Sincronizando WMS a '${targetWmsState}'...`);
+          console.log(`🎉 ¡Pedido ${orderNo} completado en Picker con estado: "${logs[0].estado}"! Sincronizando WMS (${targetGroupOrderIds.length} pedido(s)) a '${targetWmsState}'...`);
           
           let wmsUpdateErr = null;
           try {
@@ -1273,7 +1482,8 @@ async function run() {
               picker_status: logs[0].estado,
               picker_operator: logs[0].picker || null,
               picker_last_synced_at: nowIso,
-              picker_history_snapshot: pickerHistorySnapshot
+              picker_history_snapshot: pickerHistorySnapshot,
+              picking_request_status: 'completada'
             };
             if (isRetirado) {
               completedPayload.stock_descontado = true;
@@ -1290,7 +1500,7 @@ async function run() {
             const res = await wmsClient
               .from('orders')
               .update(completedPayload)
-              .eq('id', wmsOrder.id);
+              .in('id', targetGroupOrderIds);
             if (res.error) throw res.error;
           } catch (_) {
             const fbPayload = { estado_wms: targetWmsState, status: targetInternalStatus };
@@ -1298,7 +1508,7 @@ async function run() {
             const fallbackRes = await wmsClient
               .from('orders')
               .update(fbPayload)
-              .eq('id', wmsOrder.id);
+              .in('id', targetGroupOrderIds);
             wmsUpdateErr = fallbackRes.error;
           }
 
@@ -1328,20 +1538,24 @@ async function run() {
 
           const cleanNo = String(orderNo).replace(/^#/, '').trim().toUpperCase();
           const wmsPr = pickingReqsMap.get(wmsOrder.id) || pickingReqsMap.get(cleanNo) || null;
-          const mergedPrItems = mergeCampaignPickingRequests(wmsOrder.order_items, wmsPr ? wmsPr.items : null);
+          const allGroupOrderItems = getConsolidatedAllOrderItems(wmsOrder, consGroup);
+          const mergedPrItems = mergeCampaignPickingRequests(allGroupOrderItems, wmsPr ? wmsPr.items : null);
           const hasPr = mergedPrItems.length > 0;
           const prJson = hasPr ? mergedPrItems : null;
           const prConfirmed = Boolean(hasPr && mergedPrItems.every(i => i.checked || i.discarded));
           const prOp = wmsPr ? wmsPr.completed_by_operator : null;
           const prAt = wmsPr ? wmsPr.completed_at : null;
 
-          const physicalItems = getPickableOrderItems(wmsOrder.order_items);
-          const totu = physicalItems.reduce((sum, oi) => sum + (parseInt(oi.quantity, 10) || 0), 0) || 1;
+          const pickableEntries = getConsolidatedPickableEntries(wmsOrder, consGroup);
+          const totu = pickableEntries.reduce((sum, entry) => sum + (parseInt(entry.oi.quantity, 10) || 0), 0) || 1;
           const commerceStrict = strictComerciosSet.has(String(wmsOrder.comercio || '').trim().toUpperCase());
           const defaultSucursal = wmsOrder.sucursal_pickeo || 'Sucursal Ñuñoa';
+          const orderMeta = buildPickerOrderMeta(wmsOrder);
 
           const payloads = [];
-          physicalItems.forEach(oi => {
+          pickableEntries.forEach(entry => {
+            const oi = entry.oi;
+            const subOrd = entry.subOrder || wmsOrder;
             const prod = oi.products || {};
             const opt = prod.options || {};
             const colorVal = prod.color || opt.color || null;
@@ -1364,14 +1578,16 @@ async function run() {
               cuelloVal = tmp;
             }
 
-            const targetSku = resolvePickerSku(prod, wmsOrder, commerceStrict);
+            const targetSku = resolvePickerSku(prod, subOrd, commerceStrict);
             const locData = resolvePickerItemLocation(prod?.sku || targetSku, wmsOrder.sucursal_pickeo || defaultSucursal);
-            const orderMeta = buildPickerOrderMeta(wmsOrder);
-            const resolvedImg = resolveProductImageForPicker(prod, wmsOrder, syncedImagesMap);
+            const resolvedImg = resolveProductImageForPicker(prod, subOrd, syncedImagesMap);
             if (resolvedImg && prod?.id && !prod.image_url) {
               wmsClient.from('products').update({ image_url: resolvedImg }).eq('id', prod.id).then(() => {}).catch(() => {});
               prod.image_url = resolvedImg;
             }
+            const baseProdName = (prod.send_alias_to_picker && prod.alias && prod.alias.trim())
+              ? prod.alias.trim()
+              : (prod.name || 'Producto WMS');
 
             payloads.push({
               sucursal: wmsOrder.sucursal_pickeo || defaultSucursal,
@@ -1379,9 +1595,7 @@ async function run() {
               agenda: wmsOrder.agenda || (isRetiro ? 'RETIRO' : 'STK'),
               quantity: parseInt(oi.quantity, 10) || 1,
               sku: targetSku,
-              name: (prod.send_alias_to_picker && prod.alias && prod.alias.trim())
-                ? prod.alias.trim()
-                : (prod.name || 'Producto WMS'),
+              name: `${entry.headerPrefix || ''}${baseProdName}`,
               color: colorVal ? String(colorVal).trim() : null,
               color_bg: opt.color_bg || null,
               color_text: opt.color_text || null,
@@ -1392,7 +1606,7 @@ async function run() {
               tracking: cleanTracking,
               operator: wmsOrder.operador || (isRetiro ? 'SUCURSAL ÑUÑOA' : (isPorPagar ? 'POR PAGAR' : '')),
               totu: totu,
-              sheet_status: 'EN PREPARACIÓN',
+              sheet_status: (hasPr && !prConfirmed) ? 'Pendiente (Obs)' : 'EN PREPARACIÓN',
               observation: buildPickerObservation(wmsOrder, '', wmsPr),
               fecha: new Date().toISOString().split('T')[0],
               contact_data_q: wmsOrder.customer_email || '',

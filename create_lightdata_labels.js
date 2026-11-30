@@ -259,6 +259,71 @@ function arePickerCommercesCompatible(comA, comB) {
 async function sendSingleOrderToPicker(order) {
   if (!pickerSupabase) return;
 
+  // 0. Resolver grupo consolidado (<24h) si aplica
+  const rawShopOrder = (order.raw_shopify_data && typeof order.raw_shopify_data === 'object') ? order.raw_shopify_data : {};
+  const intoOrderId = order.consolidated_into_order_id || rawShopOrder._consolidated_into_order_id || null;
+  const isSecondaryConsolidated = Boolean((intoOrderId && String(intoOrderId) !== String(order.id)) || rawShopOrder._consolidation_role === 'secondary');
+
+  if (isSecondaryConsolidated) {
+    const secNum = String(order.external_order_number || order.id || '').trim();
+    const secClean = secNum.replace(/^#/, '');
+    const secVariants = Array.from(new Set([secNum, '#' + secClean, secClean].filter(Boolean)));
+    if (secVariants.length > 0) {
+      let delQ = pickerSupabase.from('active_orders').delete().in('order_number', secVariants);
+      if (order.comercio) delQ = delQ.eq('comercio', order.comercio);
+      await delQ;
+    }
+    if (intoOrderId) {
+      const { data: primaryOrd } = await supabase
+        .from('orders')
+        .select('*, order_items(quantity, product_id, tag, is_gift, campaign_id, is_picking_request, products(*))')
+        .eq('id', intoOrderId)
+        .maybeSingle();
+      if (primaryOrd) {
+        return await sendSingleOrderToPicker(primaryOrd);
+      }
+    }
+    return;
+  }
+
+  let secondaryConsolidatedOrders = [];
+  if (order.id) {
+    try {
+      const childIdsFromRaw = Array.isArray(rawShopOrder._consolidated_children_ids) ? rawShopOrder._consolidated_children_ids.filter(Boolean) : [];
+      const orParts = [`consolidated_into_order_id.eq.${order.id}`];
+      if (childIdsFromRaw.length > 0) {
+        orParts.push(`id.in.(${childIdsFromRaw.join(',')})`);
+      }
+      const { data: secRows } = await supabase
+        .from('orders')
+        .select('*, order_items(quantity, product_id, tag, is_gift, campaign_id, is_picking_request, products(*))')
+        .or(orParts.join(','));
+      if (Array.isArray(secRows) && secRows.length > 0) {
+        secondaryConsolidatedOrders = secRows
+          .filter(s => s && s.id && String(s.id) !== String(order.id))
+          .sort((a, b) => String(a.external_order_number || a.id || '').localeCompare(String(b.external_order_number || b.id || ''), undefined, { numeric: true }));
+      }
+    } catch (secErr) {
+      console.warn(`Aviso consultando pedidos secundarios consolidados para ${order.external_order_number || order.id}:`, secErr.message);
+    }
+  }
+
+  const isConsolidatedGroupPrimary = secondaryConsolidatedOrders.length > 0;
+  const groupOrders = isConsolidatedGroupPrimary ? [order, ...secondaryConsolidatedOrders] : [order];
+  if (isConsolidatedGroupPrimary) {
+    order._consolidated_folios = groupOrders.map(o => '#' + String(o.external_order_number || o.id || '').replace(/^#/, '').trim());
+    for (const secOrd of secondaryConsolidatedOrders) {
+      const secNum = String(secOrd.external_order_number || secOrd.id || '').trim();
+      const secClean = secNum.replace(/^#/, '');
+      const secVariants = Array.from(new Set([secNum, '#' + secClean, secClean].filter(Boolean)));
+      if (secVariants.length > 0) {
+        let delQ = pickerSupabase.from('active_orders').delete().in('order_number', secVariants);
+        if (secOrd.comercio || order.comercio) delQ = delQ.eq('comercio', secOrd.comercio || order.comercio);
+        await delQ;
+      }
+    }
+  }
+
   const orderNumber = String(order.external_order_number || order.id);
   const isStk = Boolean(order.agenda && order.agenda.trim().toUpperCase() === 'STK');
   const isRetiro = Boolean(order.agenda && order.agenda.trim().toUpperCase() === 'RETIRO');
@@ -267,7 +332,7 @@ async function sendSingleOrderToPicker(order) {
     console.warn(`⏳ [PICKER GUARD] Pedido ${orderNumber} sin tracking válido. No se envía al Picker.`);
     return;
   }
-  console.log(`📡 Enviando pedido ${orderNumber} al Picker (tracking: ${order.tracking_number})...`);
+  console.log(`📡 Enviando pedido ${orderNumber} al Picker (tracking: ${order.tracking_number}${isConsolidatedGroupPrimary ? `, consolidado con ${secondaryConsolidatedOrders.length} secundario(s)` : ''})...`);
 
   const commerceStrict = await getCommerceStrictPicking(order.comercio);
 
@@ -290,18 +355,37 @@ async function sendSingleOrderToPicker(order) {
     console.warn(`Error consultando order_picking_requests para ${orderNumber}:`, prErr.message);
   }
 
-  // Filtrar ítems consistentes con WMS admin.js (excluyendo virtuales, eliminados/qty<=0 e ítems de campaña en modo Solicitud de Picking)
-  const items = (order.order_items || []).filter(item => {
-    const qty = parseInt(item.quantity, 10);
-    if (!isNaN(qty) && qty <= 0) return false;
-    if (item.is_eliminated === true || item.eliminated === true) return false;
-    return true;
+  // Construir entradas físicas (unificando todos los pedidos del grupo consolidado si es Principal)
+  const pickableEntries = [];
+  const pickingRequestItems = [];
+  const totalOrdersInGroup = groupOrders.length;
+
+  groupOrders.forEach((subOrd, idx) => {
+    const subItems = (subOrd.order_items || []).filter(item => {
+      const qty = parseInt(item.quantity, 10);
+      if (!isNaN(qty) && qty <= 0) return false;
+      if (item.is_eliminated === true || item.eliminated === true) return false;
+      return true;
+    });
+    const subAllPhysical = subItems.filter(item => !item.products?.is_virtual);
+    const subPickingReq = subItems.filter(item => item.is_picking_request);
+    subPickingReq.forEach(pri => pickingRequestItems.push(pri));
+    const subNonPicking = subAllPhysical.filter(item => !item.is_picking_request);
+    const subPhysical = subNonPicking.length > 0 ? subNonPicking : subAllPhysical;
+
+    const cleanSubFolio = String(subOrd.external_order_number || subOrd.id || '').replace(/^#/, '').trim();
+    const roleTag = idx === 0 ? 'PRINCIPAL' : 'CONSOLIDADO';
+    const iconPrefix = idx === 0 ? '📦' : '🔗';
+    const headerPrefix = totalOrdersInGroup > 1
+      ? `${iconPrefix} [PEDIDO ${idx + 1}/${totalOrdersInGroup} · #${cleanSubFolio} ${roleTag}] `
+      : '';
+
+    subPhysical.forEach(item => {
+      pickableEntries.push({ item, subOrder: subOrd, headerPrefix });
+    });
   });
-  const allPhysicalItems = items.filter(item => !item.products?.is_virtual);
-  const pickingRequestItems = items.filter(item => item.is_picking_request);
-  const nonPickingPhysical = allPhysicalItems.filter(item => !item.is_picking_request);
-  const physicalItems = nonPickingPhysical.length > 0 ? nonPickingPhysical : allPhysicalItems;
-  const totu = physicalItems.reduce((sum, item) => sum + (parseInt(item.quantity, 10) || 0), 0) || parseInt(order.cantidad, 10) || 1;
+
+  const totu = pickableEntries.reduce((sum, entry) => sum + (parseInt(entry.item.quantity, 10) || 0), 0) || parseInt(order.cantidad, 10) || 1;
 
   let mergedPickingReqItems = (pickingReq && Array.isArray(pickingReq.items)) ? [...pickingReq.items] : [];
   if (pickingRequestItems.length > 0) {
@@ -357,15 +441,17 @@ async function sendSingleOrderToPicker(order) {
     }
   }
 
-  // Si ya existe en active_orders (filtrado por comercio compatible), actualizar el tracking y operador directamente para no perder datos ni duplicar
+  // Si ya existe en active_orders (filtrado por comercio compatible), actualizar el tracking y operador directamente
+  // (salvo que sea un consolidado al que aún le falten los ítems de los pedidos secundarios, en cuyo caso se reconstruye completo)
   const { data: existingActiveRaw } = await pickerSupabase
     .from('active_orders')
-    .select('id, comercio, tracking, observation, sheet_status')
+    .select('id, comercio, name, totu, tracking, observation, sheet_status')
     .in('order_number', searchNumbers);
 
   const existingActive = (existingActiveRaw || []).filter(r => arePickerCommercesCompatible(order.comercio, r.comercio));
+  const needsConsolidatedRebuild = isConsolidatedGroupPrimary && existingActive.length > 0 && !existingActive.some(r => String(r.name || '').includes('[PEDIDO 2/'));
 
-  if (existingActive.length > 0) {
+  if (existingActive.length > 0 && !needsConsolidatedRebuild) {
     const orderMeta = buildPickerOrderMeta({ ...order, operador: 'ALPHA' });
     const updPayload = {
       tracking: cleanDid,
@@ -386,8 +472,14 @@ async function sendSingleOrderToPicker(order) {
       updPayload.picking_requests_operator = pickingReqOperator;
       updPayload.picking_requests_confirmed_at = pickingReqConfirmedAt;
 
-      let currentObs = (existingActive[0].observation || '').trim();
-      currentObs = currentObs.replace(/(🚨|✅|⚠️)?\s*\[SOLICITUD PICKING:[^\]]*\]\s*(\|)?\s*/gi, '').trim();
+      let currentObs = String(existingActive[0].observation || '')
+        .replace(/(?:🚨|✅|⚠️)?\s*\[SOLICITUD PICKING:[\s\S]*?\](?=\s*(?:\||$))\s*(?:\|\s*)?/gi, '')
+        .replace(/(?:🚨|✅|⚠️)?\s*\[SOLICITUD PICKING:[^\]]*\]\s*(?:\|\s*)?/gi, '')
+        .replace(/(?:\|\s*)?en UN SOLO PAQUETE F[IÍ]SICO[^\]]*\]\s*(?:\|\s*)?/gi, '')
+        .replace(/(?:\|\s*)?NO despachar en paquete separado[^\]]*\]\s*(?:\|\s*)?/gi, '')
+        .replace(/(?:\|\s*)?separados visualmente por pedido en pantalla[^\]]*\]\s*(?:\|\s*)?/gi, '')
+        .replace(/^\s*\|\s*|\s*\|\s*$/g, '')
+        .trim();
       updPayload.observation = (currentObs ? `${pickingTag} | ${currentObs}` : pickingTag).slice(0, 1000);
       if (!pickingReqConfirmed && existingActive[0].sheet_status === 'EN PREPARACIÓN') {
         updPayload.sheet_status = 'Pendiente (Obs)';
@@ -408,11 +500,20 @@ async function sendSingleOrderToPicker(order) {
     return;
   }
 
+  if (needsConsolidatedRebuild && existingActive.length > 0) {
+    const stalePartialIds = existingActive.map(r => r.id).filter(Boolean);
+    if (stalePartialIds.length > 0) {
+      await pickerSupabase.from('active_orders').delete().in('id', stalePartialIds);
+    }
+  }
+
   const payloads = [];
 
   const orderMeta = buildPickerOrderMeta({ ...order, operador: 'ALPHA' });
 
-  for (const item of physicalItems) {
+  for (const entry of pickableEntries) {
+    const item = entry.item;
+    const subOrd = entry.subOrder || order;
     const prod = item.products || {};
     const opt = prod.options || {};
     const colorVal = prod.color || opt.color || null;
@@ -439,15 +540,18 @@ async function sendSingleOrderToPicker(order) {
     if (pickingTag) {
       finalObs = finalObs ? `${pickingTag} | ${finalObs}` : pickingTag;
     }
-    const resolvedImg = resolveProductImageForPicker(prod, order);
+    const resolvedImg = resolveProductImageForPicker(prod, subOrd);
+    const baseProdName = (prod.send_alias_to_picker && prod.alias && prod.alias.trim())
+      ? prod.alias.trim()
+      : (prod.name || subOrd.item || order.item || 'Producto WMS');
 
     payloads.push({
       sucursal: order.sucursal_pickeo || 'Sucursal Virtual (Hub)',
       order_number: orderNumber,
       agenda: order.agenda || 'STK',
       quantity: parseInt(item.quantity, 10) || 1,
-      sku: resolvePickerSku(prod, order, commerceStrict),
-      name: (prod.send_alias_to_picker && prod.alias && prod.alias.trim()) ? prod.alias.trim() : (prod.name || order.item || 'Producto WMS'),
+      sku: resolvePickerSku(prod, subOrd, commerceStrict),
+      name: `${entry.headerPrefix || ''}${baseProdName}`,
       color: colorVal ? String(colorVal).trim() : null,
       color_bg: opt.color_bg || null,
       color_text: opt.color_text || null,

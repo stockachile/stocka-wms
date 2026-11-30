@@ -467,6 +467,24 @@ function buildOrderTagsForPicker(order) {
     if (t && !tags.includes(t)) tags.push(t);
   };
 
+  // 0. Etiqueta de Consolidado (<24h)
+  const rawShopCons = (order.raw_shopify_data && typeof order.raw_shopify_data === 'object') ? order.raw_shopify_data : {};
+  const isCons = Boolean(order.is_consolidated === true || rawShopCons._is_consolidated === true || (Array.isArray(order._consolidated_folios) && order._consolidated_folios.length > 1));
+  if (isCons) {
+    const primaryNum = String(order.external_order_number || order.id || '').replace(/^#/, '').trim();
+    const pFolio = primaryNum ? `#${primaryNum}` : '#PEDIDO';
+    if (Array.isArray(order._consolidated_folios) && order._consolidated_folios.length > 1) {
+      addTag(`🔗 CONSOLIDADO (${order._consolidated_folios.map(f => '#' + String(f).replace(/^#/, '')).join(' + ')})`);
+    } else if (Array.isArray(rawShopCons._consolidated_children_folios) && rawShopCons._consolidated_children_folios.length > 0) {
+      const childFolios = rawShopCons._consolidated_children_folios.map(f => '#' + String(f).replace(/^#/, ''));
+      addTag(`🔗 CONSOLIDADO (${[pFolio, ...childFolios].join(' + ')})`);
+    } else if (rawShopCons._consolidated_into_folio) {
+      addTag(`🔗 EN #${String(rawShopCons._consolidated_into_folio).replace(/^#/, '')}`);
+    } else {
+      addTag('🔗 CONSOLIDADO');
+    }
+  }
+
   const { platform } = resolveOrderPlatform(order);
   const shipMethod = resolveCustomerShippingMethod(order);
   const shipUpper = shipMethod.toUpperCase();

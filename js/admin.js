@@ -5941,7 +5941,14 @@ window.resolvePickerSku = function(prod, order, commerceStrict) {
 // Helper para construir la observación que se envía al Picker en active_orders (campo observation / Nota)
 window.buildPickerObservation = function(order, prodDescription) {
   const note = window.getOrderNoteText ? window.getOrderNoteText(order) : '';
-  const existingObs = (order?.observation || prodDescription || '').trim();
+  const existingObs = String(order?.observation || prodDescription || '')
+    .replace(/(?:🚨|✅|⚠️)?\s*\[SOLICITUD PICKING:[\s\S]*?\](?=\s*(?:\||$))\s*(?:\|\s*)?/gi, '')
+    .replace(/(?:🚨|✅|⚠️)?\s*\[SOLICITUD PICKING:[^\]]*\]\s*(?:\|\s*)?/gi, '')
+    .replace(/(?:\|\s*)?en UN SOLO PAQUETE F[IÍ]SICO[^\]]*\]\s*(?:\|\s*)?/gi, '')
+    .replace(/(?:\|\s*)?NO despachar en paquete separado[^\]]*\]\s*(?:\|\s*)?/gi, '')
+    .replace(/(?:\|\s*)?separados visualmente por pedido en pantalla[^\]]*\]\s*(?:\|\s*)?/gi, '')
+    .replace(/^\s*\|\s*|\s*\|\s*$/g, '')
+    .trim();
 
   // Integración con Solicitudes Especiales de Picking (Picking Requests)
   let pickingReqText = '';
@@ -107860,7 +107867,7 @@ window.propagateOrderUpdateToPicker = async function(order, options = {}) {
   // 1. Consultar ítems existentes en Picker (filtrando por comercio compatible)
   const { data: existingItemsRaw, error: getErr } = await pickerSupabase
     .from('active_orders')
-    .select('id, comercio, tracking, operator, sheet_status, observation, sku, quantity, has_picking_requests, picking_requests_json, picking_requests_confirmed, picking_requests_operator, picking_requests_confirmed_at')
+    .select('id, comercio, name, totu, tracking, operator, sheet_status, observation, sku, quantity, has_picking_requests, picking_requests_json, picking_requests_confirmed, picking_requests_operator, picking_requests_confirmed_at')
     .in('order_number', orderNumberVariants);
 
   if (getErr) {
@@ -107876,6 +107883,22 @@ window.propagateOrderUpdateToPicker = async function(order, options = {}) {
       await window.sendSingleOrderToPicker(order, { _skipLock: true });
     }
     return;
+  }
+
+  // Si es un Pedido Principal consolidado pero en Picker solo figuran los ítems de 1 pedido (sin '[PEDIDO 2/'), reconstruir con todos los pedidos del grupo
+  if (typeof window.resolveConsolidatedGroupForPicker === 'function') {
+    const cgCheck = await window.resolveConsolidatedGroupForPicker(order, supabase);
+    if (cgCheck && cgCheck.isConsolidated && cgCheck.role === 'primary' && cgCheck.secondaryOrders && cgCheck.secondaryOrders.length > 0) {
+      const hasSecondOrderItemsInPicker = existingItems.some(it => String(it.name || '').includes('[PEDIDO 2/'));
+      if (!hasSecondOrderItemsInPicker) {
+        return await window.sendSingleOrderToPicker(order, {
+          ...options,
+          _skipLock: true,
+          ignoreMissingTracking: true,
+          forceTemporaryLabel: true
+        });
+      }
+    }
   }
 
   const cleanStkTrack = String(orderNumber).replace(/[^a-zA-Z0-9]/g, '') || orderNumber;

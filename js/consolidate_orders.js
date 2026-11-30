@@ -568,13 +568,14 @@ function autoHealConsolidatedOrdersPickingRequests(orders) {
       let noteText = '';
 
       if (info.role === 'primary') {
-        const siblings = (info.childrenFolios && info.childrenFolios.length > 0) ? info.childrenFolios.join(', ') : 'pedido hermano';
-        checklistText = `📦 CONSOLIDAR ENVÍO: Empacar junto con pedido(s) hermano(s) ${siblings} [${custLabel}] en UN SOLO PAQUETE FÍSICO usando la etiqueta de este pedido (${folio}).`;
-        noteText = `CONSOLIDADO PRINCIPAL: Unificar paquete físico con ${siblings}`;
+        const siblings = (info.childrenFolios && info.childrenFolios.length > 0) ? info.childrenFolios.join(' + ') : 'pedido hermano';
+        const totalCnt = (info.childrenFolios ? info.childrenFolios.length : 1) + 1;
+        checklistText = `📦 CONSOLIDADO UNIFICADO (${totalCnt} PEDIDOS EN 1 PAQUETE: ${folio} + ${siblings}): Este pedido principal concentra los artículos de todos los pedidos consolidados (${custLabel}), separados visualmente por pedido en pantalla. Escanear el 100% de las unidades y empacar todo en UN SOLO PAQUETE FÍSICO con la etiqueta de ${folio}.`;
+        noteText = `CONSOLIDADO PRINCIPAL (${totalCnt} pedidos: ${folio} + ${siblings}): Unificar todos los productos en 1 paquete físico`;
       } else {
         const targetFolio = info.primaryFolio || 'Pedido Principal';
-        checklistText = `📦 CONSOLIDAR ENVÍO: Incluir todos los productos de este pedido (${folio}) dentro de la bolsa/caja del Pedido Principal ${targetFolio} [${custLabel}]. NO despachar en paquete separado; usar etiqueta de ${targetFolio}.`;
-        noteText = `CONSOLIDADO SECUNDARIO: Empacar dentro del Pedido Principal ${targetFolio}`;
+        checklistText = `🔗 CONSOLIDADO EN ${targetFolio}: Los artículos de este pedido (${folio}) se envían y escanean dentro del Pedido Principal ${targetFolio} en el Picker (${custLabel}).`;
+        noteText = `CONSOLIDADO SECUNDARIO: Unificado en Picker dentro del Pedido Principal ${targetFolio}`;
       }
 
       upsertConsolidationPickingRequest(order, checklistText, noteText).catch(() => {});
@@ -1488,7 +1489,14 @@ async function syncConsolidationDirectlyToPicker(order, request) {
   const tag = pendingItems.length > 0 ? `🚨 [SOLICITUD PICKING: ${pendingItems.join('; ')}]` : '';
 
   for (const row of activeRows) {
-    let currentObs = String(row.observation || '').replace(/(🚨|✅|⚠️)?\s*\[SOLICITUD PICKING:[^\]]*\]\s*(\|)?\s*/gi, '').trim();
+    let currentObs = String(row.observation || '')
+      .replace(/(?:🚨|✅|⚠️)?\s*\[SOLICITUD PICKING:[\s\S]*?\](?=\s*(?:\||$))\s*(?:\|\s*)?/gi, '')
+      .replace(/(?:🚨|✅|⚠️)?\s*\[SOLICITUD PICKING:[^\]]*\]\s*(?:\|\s*)?/gi, '')
+      .replace(/(?:\|\s*)?en UN SOLO PAQUETE F[IÍ]SICO[^\]]*\]\s*(?:\|\s*)?/gi, '')
+      .replace(/(?:\|\s*)?NO despachar en paquete separado[^\]]*\]\s*(?:\|\s*)?/gi, '')
+      .replace(/(?:\|\s*)?separados visualmente por pedido en pantalla[^\]]*\]\s*(?:\|\s*)?/gi, '')
+      .replace(/^\s*\|\s*|\s*\|\s*$/g, '')
+      .trim();
     const newObs = tag ? (currentObs ? `${tag} | ${currentObs}` : tag) : currentObs;
     const upd = {
       observation: (newObs || '').slice(0, 1000),
@@ -1643,14 +1651,14 @@ async function executeOrderConsolidation(group, selectedPrimaryId) {
     // 3. Crear Solicitud Especial de Picking y retirar los pedidos secundarios sueltos de active_orders en Picker
     const customerLabel = `${group.customerName} (${group.displayAddress})`;
     const allFoliosList = [primaryFolio, ...secondaryFolios];
-    const primaryChecklistText = `📦 CONSOLIDADO UNIFICADO (${orders.length} PEDIDOS EN 1 PAQUETE: ${allFoliosList.join(' + ')}): Este pedido principal concentra los artículos de todos los pedidos consolidados [${customerLabel}], separados visualmente por pedido en pantalla. Escanear el 100% de las unidades y empacar todo en UN SOLO PAQUETE FÍSICO con la etiqueta de ${primaryFolio}.`;
+    const primaryChecklistText = `📦 CONSOLIDADO UNIFICADO (${orders.length} PEDIDOS EN 1 PAQUETE: ${allFoliosList.join(' + ')}): Este pedido principal concentra los artículos de todos los pedidos consolidados (${customerLabel}), separados visualmente por pedido en pantalla. Escanear el 100% de las unidades y empacar todo en UN SOLO PAQUETE FÍSICO con la etiqueta de ${primaryFolio}.`;
     const primaryNoteText = `CONSOLIDADO PRINCIPAL (${orders.length} pedidos: ${allFoliosList.join(' + ')}): Unificar todos los productos en 1 paquete físico`;
 
     await withConsolidationTimeout(upsertConsolidationPickingRequest(primaryOrder, primaryChecklistText, primaryNoteText), 4500, null);
 
     for (const secOrder of secondaryOrders) {
       const secFolio = getOrderDisplayFolio(secOrder);
-      const secChecklistText = `🔗 CONSOLIDADO EN ${primaryFolio}: Los artículos de este pedido (${secFolio}) se envían y escanean dentro del Pedido Principal ${primaryFolio} en el Picker [${customerLabel}].`;
+      const secChecklistText = `🔗 CONSOLIDADO EN ${primaryFolio}: Los artículos de este pedido (${secFolio}) se envían y escanean dentro del Pedido Principal ${primaryFolio} en el Picker (${customerLabel}).`;
       const secNoteText = `CONSOLIDADO SECUNDARIO: Unificado en Picker dentro del Pedido Principal ${primaryFolio}`;
       await withConsolidationTimeout(upsertConsolidationPickingRequest(secOrder, secChecklistText, secNoteText), 4500, null);
       Promise.resolve(removeStandaloneSecondaryFromPicker(secOrder)).catch(() => {});
@@ -2182,15 +2190,20 @@ export async function resolveConsolidatedGroupForPicker(order, supaClient = null
     }
   }
 
-  if (missingIds.length > 0 && db) {
+  if (db && (missingIds.length > 0 || secondaryOrders.length === 0)) {
     try {
-      const { data: fetchedChildren } = await db
+      let q = db
         .from('orders')
-        .select('id, external_order_number, external_platform, origen, status, estado_wms, payment_status, categoria_entrega, comercio, tracking_number, operador, courier, agenda, sucursal_pickeo, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement, raw_lightdata_data, raw_shopify_data, raw_meli_data, raw_woocommerce_data, raw_jumpseller_data, raw_tiendanube_data, raw_falabella_data, raw_paris_data, raw_ripley_data, raw_walmart_data, cantidad, item, sku, shipping_method, is_consolidated, consolidated_into_order_id')
-        .in('id', missingIds);
+        .select('id, external_order_number, external_platform, origen, status, estado_wms, payment_status, categoria_entrega, comercio, tracking_number, operador, courier, agenda, sucursal_pickeo, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement, raw_lightdata_data, raw_shopify_data, raw_meli_data, raw_woocommerce_data, raw_jumpseller_data, raw_tiendanube_data, raw_falabella_data, raw_paris_data, raw_ripley_data, raw_walmart_data, cantidad, item, sku, shipping_method, is_consolidated, consolidated_into_order_id');
+      if (missingIds.length > 0) {
+        q = q.or(`id.in.(${missingIds.join(',')}),consolidated_into_order_id.eq.${primaryOrder.id}`);
+      } else {
+        q = q.eq('consolidated_into_order_id', primaryOrder.id);
+      }
+      const { data: fetchedChildren } = await q;
       if (Array.isArray(fetchedChildren)) {
         fetchedChildren.forEach(fc => {
-          if (fc && fc.id && !secondaryOrders.some(s => String(s.id) === String(fc.id))) {
+          if (fc && fc.id && String(fc.id) !== String(primaryOrder.id) && !secondaryOrders.some(s => String(s.id) === String(fc.id))) {
             secondaryOrders.push(fc);
           }
         });

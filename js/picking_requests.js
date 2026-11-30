@@ -2360,10 +2360,19 @@ window.syncPickingRequestToPicker = async function(orderId, request) {
       }
     }
 
+    const stripPickingTagFromObservation = (obsStr) => {
+      return String(obsStr || '')
+        .replace(/(?:🚨|✅|⚠️)?\s*\[SOLICITUD PICKING:[\s\S]*?\](?=\s*(?:\||$))\s*(?:\|\s*)?/gi, '')
+        .replace(/(?:🚨|✅|⚠️)?\s*\[SOLICITUD PICKING:[^\]]*\]\s*(?:\|\s*)?/gi, '')
+        .replace(/(?:\|\s*)?en UN SOLO PAQUETE F[IÍ]SICO[^\]]*\]\s*(?:\|\s*)?/gi, '')
+        .replace(/(?:\|\s*)?NO despachar en paquete separado[^\]]*\]\s*(?:\|\s*)?/gi, '')
+        .replace(/(?:\|\s*)?separados visualmente por pedido en pantalla[^\]]*\]\s*(?:\|\s*)?/gi, '')
+        .replace(/^\s*\|\s*|\s*\|\s*$/g, '')
+        .trim();
+    };
+
     for (const row of activeRows) {
-      let currentObs = row.observation || '';
-      // Limpiar tags previos
-      currentObs = currentObs.replace(/(🚨|✅|⚠️)?\s*\[SOLICITUD PICKING:[^\]]*\]\s*(\|)?\s*/gi, '').trim();
+      let currentObs = stripPickingTagFromObservation(row.observation || '');
 
       let newObs = currentObs;
       if (tag) {
