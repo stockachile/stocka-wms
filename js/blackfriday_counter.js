@@ -21,10 +21,13 @@ const DAY_NAMES_ES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 
 const STORAGE_KEY_POS = 'wms_bf_counter_pos_v1';
 const STORAGE_KEY_MIN = 'wms_bf_counter_min_v1';
+const STORAGE_KEY_CLOSED = 'wms_bf_counter_closed_v1';
 
 const PAGE_SIZE = 1000;
 const MAX_PAGES = 50;
-const FULL_SYNC_INTERVAL_MS = 60000;
+const FULL_SYNC_INTERVAL_MS = 300000; // 5 min (evita recargas pesadas cada 60s)
+const INITIAL_FETCH_DELAY_MS = 3500; // Diferir carga inicial para priorizar Torre de Control
+const REALTIME_RENDER_DEBOUNCE_MS = 1500; // Agrupar ráfagas de actualizaciones masivas
 
 const PROCESSED_WMS_STATES = new Set([
   'Pickeado',
@@ -50,6 +53,8 @@ const CANONICAL_CONGLOMERATES = [
 
 const state = {
   initialized: false,
+  isRunning: false,
+  isClosed: false,
   mode: null, // 'admin' | 'client'
   assignedComercios: [], // Clean display names for client mode
   companyQueryVariants: [], // Case variants for Supabase .in('comercio', ...)
@@ -59,11 +64,13 @@ const state = {
   activePanelTab: 'summary', // 'summary' | 'analytics'
   chartMode: 'all', // 'all' | '24h' | 'tod'
   lastComputedStats: null,
+  statsDirty: true,
+  hasLoadedOrders: false,
   isExpanded: false,
   isMinimized: false,
   isSyncing: false,
   hasError: false,
-  realtimeStatus: 'connecting',
+  realtimeStatus: 'idle',
   ordersMap: new Map(), // id -> minimal order record
   lastFullSyncAt: 0,
   lastTotal: null,
@@ -72,6 +79,8 @@ const state = {
   syncTimerId: null,
   tickerTimerId: null,
   renderDebounceId: null,
+  deferredInitTimerId: null,
+  listenersAbortController: null,
   customPos: null,
   rootEl: null
 };
@@ -629,6 +638,8 @@ async function fetchAllBlackFridayOrders({ silent = false } = {}) {
     }
 
     state.ordersMap = nextMap;
+    state.hasLoadedOrders = true;
+    state.statsDirty = true;
     state.lastFullSyncAt = Date.now();
     state.hasError = false;
   } catch (err) {
@@ -636,13 +647,15 @@ async function fetchAllBlackFridayOrders({ silent = false } = {}) {
     state.hasError = true;
   } finally {
     state.isSyncing = false;
-    renderStats();
-    updateSyncIndicators();
+    if (state.isRunning) {
+      renderStats();
+      updateSyncIndicators();
+    }
   }
 }
 
 function subscribeRealtime() {
-  if (state.realtimeChannel) return;
+  if (state.realtimeChannel || !state.isRunning) return;
   try {
     const channelName = state.mode === 'admin'
       ? 'bf-counter-orders-realtime-admin'
@@ -654,6 +667,7 @@ function subscribeRealtime() {
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'orders' },
         (payload) => {
+          if (!state.isRunning) return;
           const row = payload?.new;
           if (!row || !row.id) return;
           if (!isOrderWithinWindow(row) || !isOrderAllowedForUser(row)) return;
@@ -668,6 +682,7 @@ function subscribeRealtime() {
             categoria_entrega: row.categoria_entrega,
             total_value: row.total_value
           });
+          state.statsDirty = true;
           scheduleRender();
         }
       )
@@ -675,6 +690,7 @@ function subscribeRealtime() {
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'orders' },
         (payload) => {
+          if (!state.isRunning) return;
           const row = payload?.new;
           if (!row || !row.id) return;
           const idKey = String(row.id);
@@ -683,22 +699,41 @@ function subscribeRealtime() {
           if (!alreadyTracked && !allowedNow) return;
 
           if (allowedNow) {
-            const existing = state.ordersMap.get(idKey) || {};
+            const existing = state.ordersMap.get(idKey);
+            const nextEstado = row.estado_wms !== undefined ? row.estado_wms : existing?.estado_wms;
+            const nextStatus = row.status !== undefined ? row.status : existing?.status;
+            const nextComercio = row.comercio !== undefined ? row.comercio : existing?.comercio;
+            const nextCreated = row.created_at || existing?.created_at;
+            const nextValue = row.total_value !== undefined ? row.total_value : existing?.total_value;
+
+            // Ignorar UPDATEs de tracking, etiquetas o notas que no alteran ninguna métrica del contador
+            if (
+              existing &&
+              existing.estado_wms === nextEstado &&
+              existing.status === nextStatus &&
+              existing.comercio === nextComercio &&
+              existing.created_at === nextCreated &&
+              existing.total_value === nextValue
+            ) {
+              return;
+            }
+
             state.ordersMap.set(idKey, {
-              ...existing,
+              ...(existing || {}),
               id: row.id,
-              estado_wms: row.estado_wms !== undefined ? row.estado_wms : existing.estado_wms,
-              status: row.status !== undefined ? row.status : existing.status,
-              created_at: row.created_at || existing.created_at,
-              comercio: row.comercio !== undefined ? row.comercio : existing.comercio,
-              origen: row.origen !== undefined ? row.origen : existing.origen,
-              external_platform: row.external_platform !== undefined ? row.external_platform : existing.external_platform,
-              categoria_entrega: row.categoria_entrega !== undefined ? row.categoria_entrega : existing.categoria_entrega,
-              total_value: row.total_value !== undefined ? row.total_value : existing.total_value
+              estado_wms: nextEstado,
+              status: nextStatus,
+              created_at: nextCreated,
+              comercio: nextComercio,
+              origen: row.origen !== undefined ? row.origen : existing?.origen,
+              external_platform: row.external_platform !== undefined ? row.external_platform : existing?.external_platform,
+              categoria_entrega: row.categoria_entrega !== undefined ? row.categoria_entrega : existing?.categoria_entrega,
+              total_value: nextValue
             });
           } else {
             state.ordersMap.delete(idKey);
           }
+          state.statsDirty = true;
           scheduleRender();
         }
       )
@@ -706,14 +741,17 @@ function subscribeRealtime() {
         'postgres_changes',
         { event: 'DELETE', schema: 'public', table: 'orders' },
         (payload) => {
+          if (!state.isRunning) return;
           const oldId = payload?.old?.id;
           if (oldId && state.ordersMap.has(String(oldId))) {
             state.ordersMap.delete(String(oldId));
+            state.statsDirty = true;
             scheduleRender();
           }
         }
       )
       .subscribe((status) => {
+        if (!state.isRunning) return;
         state.realtimeStatus = status === 'SUBSCRIBED' ? 'live' : String(status || '').toLowerCase();
         updateSyncIndicators();
       });
@@ -726,11 +764,12 @@ function subscribeRealtime() {
 }
 
 function scheduleRender() {
+  if (!state.isRunning) return;
   if (state.renderDebounceId) clearTimeout(state.renderDebounceId);
   state.renderDebounceId = setTimeout(() => {
     state.renderDebounceId = null;
-    renderStats();
-  }, 150);
+    if (state.isRunning) renderStats();
+  }, REALTIME_RENDER_DEBOUNCE_MS);
 }
 
 function triggerBump(el) {
@@ -810,12 +849,90 @@ function setClientScope(nextScope) {
   state.selectedScope = nextScope || 'ALL';
   state.lastTotal = null;
   state.lastProcessed = null;
+  state.statsDirty = true;
   renderStats();
 }
 
+/**
+ * Cálculo ultra-ligero (<0.3ms) exclusivo para la barra compacta o chip minimizado.
+ * Evita generar buckets horarios, rankings y SVG cuando el panel está cerrado.
+ */
+function computePillStats() {
+  let totalActive = 0;
+  let processed = 0;
+
+  for (const row of state.ordersMap.values()) {
+    if (!isOrderWithinWindow(row)) continue;
+    if (!isOrderAllowedForUser(row)) continue;
+    if (!isOrderInSelectedScope(row)) continue;
+    if (isOrderExcluded(row)) continue;
+
+    totalActive++;
+    const wms = String(row.estado_wms || 'En procesamiento').trim();
+    if (PROCESSED_WMS_STATES.has(wms)) processed++;
+  }
+
+  const pctRaw = totalActive > 0 ? (processed / totalActive) * 100 : 0;
+  const pctRounded = Math.round(pctRaw);
+  const pctDisplay = (pctRaw > 0 && pctRaw < 100)
+    ? `${pctRaw.toFixed(1).replace(/\.0$/, '')}%`
+    : `${pctRounded}%`;
+
+  return { totalActive, processed, pctRaw, pctRounded, pctDisplay };
+}
+
 function renderStats() {
-  if (!state.rootEl) return;
-  const s = computeStats();
+  if (!state.rootEl || !state.isRunning) return;
+
+  // Ruta ultra-rápida cuando el panel está cerrado o minimizado: 0 DOM pesado, 0 SVG, 0 buckets horarios
+  if (!state.isExpanded) {
+    const p = computePillStats();
+
+    const brandFullEl = state.rootEl.querySelector('#bf-brand-text-full');
+    if (brandFullEl) brandFullEl.textContent = getPillBrandFullText();
+
+    const pillTotal = state.rootEl.querySelector('#bf-pill-total');
+    const pillProc = state.rootEl.querySelector('#bf-pill-processed');
+    const pillPct = state.rootEl.querySelector('#bf-pill-pct');
+    const pillBar = state.rootEl.querySelector('#bf-pill-bar');
+
+    if (pillTotal) {
+      pillTotal.textContent = state.hasLoadedOrders ? fmtNum(p.totalActive) : '—';
+      if (state.lastTotal !== null && p.totalActive > state.lastTotal) {
+        triggerBump(pillTotal);
+      }
+    }
+    if (pillProc) {
+      pillProc.textContent = state.hasLoadedOrders ? fmtNum(p.processed) : '—';
+      if (state.lastProcessed !== null && p.processed > state.lastProcessed) {
+        triggerBump(pillProc);
+      }
+    }
+    if (pillPct) pillPct.textContent = state.hasLoadedOrders ? p.pctDisplay : '—';
+    if (pillBar) pillBar.style.width = `${state.hasLoadedOrders ? Math.min(100, Math.max(0, p.pctRaw)) : 0}%`;
+
+    const minText = state.rootEl.querySelector('#bf-min-summary');
+    if (minText) {
+      const scopePrefix = (state.mode === 'client' && state.selectedScope !== 'ALL')
+        ? `BF (${state.selectedScope})`
+        : 'BF';
+      minText.textContent = state.hasLoadedOrders
+        ? `${scopePrefix}: ${fmtNum(p.totalActive)} · ${fmtNum(p.processed)} proc (${p.pctRounded}%)`
+        : `${scopePrefix}: —`;
+    }
+
+    if (state.hasLoadedOrders) {
+      state.lastTotal = p.totalActive;
+      state.lastProcessed = p.processed;
+    }
+    return;
+  }
+
+  const s = (state.statsDirty || !state.lastComputedStats)
+    ? computeStats()
+    : state.lastComputedStats;
+  state.statsDirty = false;
+  state.lastComputedStats = s;
 
   // 0. Dynamic header / pill badge label when conglomerate switches scope
   const titleEl = state.rootEl.querySelector('#bf-panel-title-text');
@@ -1026,8 +1143,10 @@ function renderStats() {
     resetPosBtn.style.display = state.customPos ? 'inline-flex' : 'none';
   }
 
-  state.lastComputedStats = s;
-  renderAnalyticsTab(s);
+  // Solo renderizar la pestaña de gráfico SVG si actualmente está visible
+  if (state.activePanelTab === 'analytics') {
+    renderAnalyticsTab(s);
+  }
 
   state.lastTotal = s.totalActive;
   state.lastProcessed = s.processed;
@@ -1049,7 +1168,11 @@ function setActivePanelTab(tabName) {
   if (summaryPane) summaryPane.hidden = nextTab !== 'summary';
   if (analyticsPane) analyticsPane.hidden = nextTab !== 'analytics';
 
-  if (nextTab === 'analytics' && state.lastComputedStats) {
+  if (nextTab === 'analytics') {
+    if (state.statsDirty || !state.lastComputedStats) {
+      state.lastComputedStats = computeStats();
+      state.statsDirty = false;
+    }
     renderAnalyticsTab(state.lastComputedStats);
   }
   clampPositionToViewport();
@@ -1473,6 +1596,17 @@ function setExpanded(expanded) {
   if (!state.rootEl) return;
   state.rootEl.classList.toggle('is-expanded', state.isExpanded);
   if (state.isExpanded) {
+    // Si aún estaba pendiente la carga diferida, dispararla de inmediato al expandir
+    if (!state.hasLoadedOrders && !state.isSyncing) {
+      if (state.deferredInitTimerId) {
+        clearTimeout(state.deferredInitTimerId);
+        state.deferredInitTimerId = null;
+      }
+      fetchAllBlackFridayOrders().then(() => {
+        if (state.isRunning) subscribeRealtime();
+      });
+    }
+    renderStats();
     updateLastSyncText();
     clampPositionToViewport();
   }
@@ -1520,7 +1654,7 @@ function clampPositionToViewport() {
   state.rootEl.style.bottom = `${clampedBottom}px`;
 }
 
-function setupDragBehavior(pillEl) {
+function setupDragBehavior(pillEl, signal) {
   let pointerDown = false;
   let dragged = false;
   let startX = 0;
@@ -1541,7 +1675,7 @@ function setupDragBehavior(pillEl) {
   };
 
   const onPointerMove = (e) => {
-    if (!pointerDown) return;
+    if (!pointerDown || !state.rootEl) return;
     const dx = e.clientX - startX;
     const dy = e.clientY - startY;
     if (!dragged && Math.hypot(dx, dy) < 6) return;
@@ -1576,10 +1710,11 @@ function setupDragBehavior(pillEl) {
     }
   };
 
-  pillEl.addEventListener('pointerdown', onPointerDown);
-  window.addEventListener('pointermove', onPointerMove);
-  window.addEventListener('pointerup', onPointerUp);
-  window.addEventListener('resize', clampPositionToViewport);
+  const opts = signal ? { signal } : undefined;
+  pillEl.addEventListener('pointerdown', onPointerDown, opts);
+  window.addEventListener('pointermove', onPointerMove, opts);
+  window.addEventListener('pointerup', onPointerUp, opts);
+  window.addEventListener('resize', clampPositionToViewport, opts);
 }
 
 function getFooterBadgeHtml() {
@@ -1825,6 +1960,9 @@ function mountScoreboardDom() {
           <button type="button" class="bf-ghost-btn" id="bf-btn-reset-pos" style="display: none;" title="Restaurar posición centrada">
             Centrar
           </button>
+          <button type="button" class="bf-ghost-btn" id="bf-btn-shutdown-footer" title="Cerrar marcador y detener consumo de recursos">
+            Apagar
+          </button>
           <button type="button" class="bf-link-btn" id="bf-btn-open-tower">
             <i class="ri-external-link-line"></i> ${ctaLabel}
           </button>
@@ -1854,7 +1992,7 @@ function mountScoreboardDom() {
         <span class="bf-metric-lbl">proc.</span>
       </div>
 
-      <span class="bf-pct-pill" id="bf-pill-pct">0%</span>
+      <span class="bf-pct-pill" id="bf-pill-pct">—</span>
 
       <div class="bf-mini-bar-wrap" aria-hidden="true">
         <div class="bf-mini-bar-fill" id="bf-pill-bar" style="width: 0%;"></div>
@@ -1867,19 +2005,31 @@ function mountScoreboardDom() {
         <button type="button" class="bf-icon-btn" id="bf-btn-minimize" title="Minimizar marcador">
           <i class="ri-subtract-line"></i>
         </button>
+        <button type="button" class="bf-icon-btn bf-close-btn" id="bf-btn-shutdown-pill" title="Cerrar y apagar contador (libera memoria, red y realtime)">
+          <i class="ri-close-line"></i>
+        </button>
       </div>
     </div>
 
     <!-- Chip Minimizado -->
-    <button type="button" class="bf-chip-minimized" id="bf-chip-minimized" title="Expandir marcador Black Friday">
+    <div class="bf-chip-minimized" id="bf-chip-minimized" role="button" tabindex="0" title="Expandir marcador Black Friday">
       <span class="bf-live-dot"></span>
       <i class="ri-fire-fill" style="color: #f59e0b;"></i>
       <span id="bf-min-summary">BF: —</span>
-    </button>
+      <button type="button" class="bf-chip-close-x" id="bf-btn-shutdown-min" title="Cerrar y apagar contador (0 recursos)">
+        <i class="ri-close-line"></i>
+      </button>
+    </div>
   `;
 
   document.body.appendChild(root);
   state.rootEl = root;
+
+  if (state.listenersAbortController) {
+    state.listenersAbortController.abort();
+  }
+  state.listenersAbortController = new AbortController();
+  const { signal } = state.listenersAbortController;
 
   // Bind interactions
   const pillEl = root.querySelector('#bf-counter-pill');
@@ -1890,10 +2040,13 @@ function mountScoreboardDom() {
   const refreshBtn = root.querySelector('#bf-btn-refresh');
   const openTowerBtn = root.querySelector('#bf-btn-open-tower');
   const resetPosBtn = root.querySelector('#bf-btn-reset-pos');
+  const shutdownPillBtn = root.querySelector('#bf-btn-shutdown-pill');
+  const shutdownMinBtn = root.querySelector('#bf-btn-shutdown-min');
+  const shutdownFooterBtn = root.querySelector('#bf-btn-shutdown-footer');
 
   pillEl.addEventListener('click', (e) => {
     if (pillEl.dataset.justDragged === '1') return;
-    if (e.target.closest('#bf-btn-minimize')) return;
+    if (e.target.closest('#bf-btn-minimize') || e.target.closest('#bf-btn-shutdown-pill')) return;
     setExpanded(!state.isExpanded);
   });
 
@@ -1912,10 +2065,19 @@ function mountScoreboardDom() {
   }
 
   if (minChip) {
-    minChip.addEventListener('click', () => {
+    minChip.addEventListener('click', (e) => {
+      if (e.target.closest('#bf-btn-shutdown-min')) return;
       setMinimized(false);
     });
   }
+
+  const handleShutdownClick = (e) => {
+    e.stopPropagation();
+    shutdownBlackFridayCounter();
+  };
+  if (shutdownPillBtn) shutdownPillBtn.addEventListener('click', handleShutdownClick);
+  if (shutdownMinBtn) shutdownMinBtn.addEventListener('click', handleShutdownClick);
+  if (shutdownFooterBtn) shutdownFooterBtn.addEventListener('click', handleShutdownClick);
 
   if (closePanelBtn) {
     closePanelBtn.addEventListener('click', () => setExpanded(false));
@@ -1957,20 +2119,20 @@ function mountScoreboardDom() {
     velRowBtn.addEventListener('click', () => setActivePanelTab('analytics'));
   }
 
-  // Close panel on outside click or Escape
+  // Close panel on outside click or Escape (cleaned up via AbortController on shutdown)
   document.addEventListener('click', (e) => {
     if (state.isExpanded && state.rootEl && !state.rootEl.contains(e.target)) {
       setExpanded(false);
     }
-  });
+  }, { signal });
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && state.isExpanded) {
       setExpanded(false);
     }
-  });
+  }, { signal });
 
-  setupDragBehavior(pillEl);
+  setupDragBehavior(pillEl, signal);
 
   // Restore saved preferences
   try {
@@ -1987,59 +2149,226 @@ function mountScoreboardDom() {
   } catch (_) {}
 }
 
-async function initBlackFridayCounter() {
-  if (state.initialized) return;
-  state.initialized = true;
+function removeReopenHeaderButton() {
+  const existing = document.getElementById('bf-reopen-header-btn');
+  if (existing) existing.remove();
+}
 
+function mountReopenHeaderButton() {
+  if (document.getElementById('bf-reopen-header-btn')) return;
+  const themeBtn = document.querySelector('.theme-toggle-btn.admin-dock-theme-btn') ||
+                   document.querySelector('.header-actions.admin-header-right');
+  if (!themeBtn || !themeBtn.parentNode) return;
+
+  const btn = document.createElement('button');
+  btn.id = 'bf-reopen-header-btn';
+  btn.type = 'button';
+  btn.className = 'bf-reopen-header-btn';
+  btn.title = 'Activar marcador Black Friday (actualmente apagado para ahorrar recursos)';
+  btn.setAttribute('aria-label', 'Activar marcador Black Friday');
+  btn.innerHTML = `<i class="ri-fire-line"></i><span>BF</span>`;
+  btn.addEventListener('click', () => openBlackFridayCounter());
+
+  if (themeBtn.classList.contains('theme-toggle-btn')) {
+    themeBtn.parentNode.insertBefore(btn, themeBtn);
+  } else {
+    themeBtn.appendChild(btn);
+  }
+}
+
+/**
+ * Apaga por completo el marcador: elimina DOM, cancela Realtime, timers, listeners y libera memoria.
+ * Consume 0 recursos hasta que el usuario decida volver a activarlo.
+ */
+function shutdownBlackFridayCounter() {
+  state.isRunning = false;
+  state.isClosed = true;
+  state.isExpanded = false;
+  state.isSyncing = false;
+
+  try {
+    localStorage.setItem(STORAGE_KEY_CLOSED, '1');
+  } catch (_) {}
+
+  if (state.deferredInitTimerId) {
+    clearTimeout(state.deferredInitTimerId);
+    state.deferredInitTimerId = null;
+  }
+  if (state.syncTimerId) {
+    clearInterval(state.syncTimerId);
+    state.syncTimerId = null;
+  }
+  if (state.tickerTimerId) {
+    clearInterval(state.tickerTimerId);
+    state.tickerTimerId = null;
+  }
+  if (state.renderDebounceId) {
+    clearTimeout(state.renderDebounceId);
+    state.renderDebounceId = null;
+  }
+  if (state.listenersAbortController) {
+    state.listenersAbortController.abort();
+    state.listenersAbortController = null;
+  }
+  if (state.realtimeChannel) {
+    try {
+      supabase.removeChannel(state.realtimeChannel);
+    } catch (_) {
+      try { state.realtimeChannel.unsubscribe(); } catch (__) {}
+    }
+    state.realtimeChannel = null;
+  }
+
+  state.ordersMap.clear();
+  state.lastComputedStats = null;
+  state.hasLoadedOrders = false;
+  state.statsDirty = true;
+  state.lastTotal = null;
+  state.lastProcessed = null;
+  state.realtimeStatus = 'idle';
+
+  if (state.rootEl) {
+    state.rootEl.remove();
+    state.rootEl = null;
+  }
+
+  mountReopenHeaderButton();
+}
+
+async function startActiveCounter({ immediateFetch = false } = {}) {
+  if (state.isRunning) return;
+  removeReopenHeaderButton();
+
+  state.isClosed = false;
+  state.isRunning = true;
+  state.statsDirty = true;
+
+  mountScoreboardDom();
+
+  const { signal } = state.listenersAbortController;
+
+  const triggerInitialLoad = async () => {
+    if (!state.isRunning) return;
+    await fetchAllBlackFridayOrders();
+    if (state.isRunning) {
+      subscribeRealtime();
+    }
+  };
+
+  if (immediateFetch) {
+    triggerInitialLoad();
+  } else {
+    // Diferir la carga inicial 3.5s para que Torre de Control / Dashboard carguen primero sin contención
+    state.deferredInitTimerId = setTimeout(() => {
+      state.deferredInitTimerId = null;
+      if (!state.isRunning) return;
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(() => triggerInitialLoad(), { timeout: 2000 });
+      } else {
+        triggerInitialLoad();
+      }
+    }, INITIAL_FETCH_DELAY_MS);
+  }
+
+  // Reconciliación espaciada cada 5 minutos (y solo si el tab está visible; se omite si está colapsado con Realtime activo)
+  state.syncTimerId = setInterval(() => {
+    if (!state.isRunning || document.hidden) return;
+    if (!state.isExpanded && state.realtimeStatus === 'live') return;
+    fetchAllBlackFridayOrders({ silent: true });
+  }, FULL_SYNC_INTERVAL_MS);
+
+  // Actualizar etiqueta "hace Xs" únicamente cuando el panel está abierto
+  state.tickerTimerId = setInterval(() => {
+    if (state.isRunning && state.isExpanded) {
+      updateLastSyncText();
+    }
+  }, 15000);
+
+  // Refrescar al volver al tab solo si pasaron > 2 minutos y ya había cargado
+  document.addEventListener('visibilitychange', () => {
+    if (!state.isRunning || document.hidden) return;
+    if (state.hasLoadedOrders && Date.now() - state.lastFullSyncAt > 120000) {
+      fetchAllBlackFridayOrders({ silent: true });
+    }
+  }, { signal });
+}
+
+async function openBlackFridayCounter() {
+  try {
+    localStorage.removeItem(STORAGE_KEY_CLOSED);
+  } catch (_) {}
+  state.isClosed = false;
+
+  // Si arrancó cerrado desde el inicio, resolver contexto y comercios ahora por primera vez
+  if (!state.mode) {
+    const ok = await prepareUserContext();
+    if (!ok) return;
+  }
+
+  await startActiveCounter({ immediateFetch: true });
+}
+
+async function prepareUserContext() {
   const ctx = await resolveSessionContext();
-  if (!ctx || !ctx.role) return;
+  if (!ctx || !ctx.role) return false;
 
   if (ctx.role === 'admin') {
     state.mode = 'admin';
-  } else if (ctx.role === 'client') {
+    return true;
+  }
+  if (ctx.role === 'client') {
     const resolved = await resolveClientCommerces(ctx.profile);
-    if (resolved.assignedComercios.length === 0) {
-      // Cuenta cliente sin comercio asignado: no mostrar contador
-      return;
-    }
+    if (resolved.assignedComercios.length === 0) return false;
     state.mode = 'client';
     state.assignedComercios = resolved.assignedComercios;
     state.companyQueryVariants = resolved.companyQueryVariants;
     state.companyLowerSet = resolved.companyLowerSet;
     state.conglomerateName = resolved.conglomerateName;
-  } else {
-    // Cuentas observer / solo lectura: no mostrar contador
+    return true;
+  }
+  return false;
+}
+
+async function initBlackFridayCounter() {
+  if (state.initialized) return;
+  state.initialized = true;
+
+  window.refreshBlackFridayCounter = () => {
+    if (state.isRunning) return fetchAllBlackFridayOrders();
+  };
+  window.closeBlackFridayCounter = () => shutdownBlackFridayCounter();
+  window.openBlackFridayCounter = () => openBlackFridayCounter();
+
+  // Si el usuario apagó el contador, NO hacer consultas a BD, NO abrir Realtime, NO montar DOM flotante
+  let wasClosed = false;
+  try {
+    wasClosed = localStorage.getItem(STORAGE_KEY_CLOSED) === '1';
+  } catch (_) {}
+
+  if (wasClosed) {
+    state.isClosed = true;
+    // Esperar pasivamente (0 queries) a que admin.js / app.js terminen de cargar el perfil para mostrar el botón estático de reactivación
+    const isClientSidebar = Boolean(document.querySelector('[data-sidebar-role="client"]'));
+    let attempts = 0;
+    const waitPassive = setInterval(() => {
+      attempts++;
+      const prof = isClientSidebar ? window.currentUserProfile : window.currentAdminProfile;
+      if (prof && (prof.role === 'admin' || (prof.role === 'client' && prof.comercio))) {
+        clearInterval(waitPassive);
+        if (state.isClosed) mountReopenHeaderButton();
+      } else if (prof && prof.role === 'observer') {
+        clearInterval(waitPassive);
+      } else if (attempts >= 30) {
+        clearInterval(waitPassive);
+      }
+    }, 300);
     return;
   }
 
-  mountScoreboardDom();
+  const ok = await prepareUserContext();
+  if (!ok) return;
 
-  await fetchAllBlackFridayOrders();
-  subscribeRealtime();
-
-  // Periodic background reconciliation (only when tab is visible)
-  state.syncTimerId = setInterval(() => {
-    if (!document.hidden) {
-      fetchAllBlackFridayOrders({ silent: true });
-    }
-  }, FULL_SYNC_INTERVAL_MS);
-
-  // Update "hace Xs" label when expanded
-  state.tickerTimerId = setInterval(() => {
-    if (state.isExpanded) {
-      updateLastSyncText();
-    }
-  }, 10000);
-
-  // Immediate refresh when returning to tab after >= 15s
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && Date.now() - state.lastFullSyncAt > 15000) {
-      fetchAllBlackFridayOrders({ silent: true });
-    }
-  });
-
-  // Expose helper for debugging / manual refresh
-  window.refreshBlackFridayCounter = () => fetchAllBlackFridayOrders();
+  await startActiveCounter({ immediateFetch: false });
 }
 
 if (document.readyState === 'loading') {
