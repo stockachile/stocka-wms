@@ -46,7 +46,7 @@ $function$;
 REVOKE ALL ON FUNCTION public.trigger_github_sync_workflow(TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.trigger_github_sync_workflow(TEXT) TO service_role, postgres;
 
-DO $$
+DO $cron$
 BEGIN
   -- 1. Marketplaces sin webhook (París, Falabella, Walmart, Ripley) cada 20 minutos exactos
   IF EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'sync-marketplaces-20m') THEN
@@ -77,4 +77,4 @@ BEGIN
     '0 4,10,16,22 * * *',
     $$SELECT public.trigger_github_sync_workflow('HealthCheck')$$
   );
-END $$;
+END $cron$;
