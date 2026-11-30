@@ -498,7 +498,8 @@ async function runIntegrationsGuardian() {
     Jumpseller: 'sync_jumpseller.js',
     Shopify: 'sync_shopify.js',
     Tiendanube: 'sync_tiendanube.js',
-    Falabella: 'sync_falabella.js'
+    Falabella: 'sync_falabella.js',
+    Paris: 'sync_paris.js'
   };
 
   for (const item of merchantsToResync) {

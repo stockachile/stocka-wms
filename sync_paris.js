@@ -39,11 +39,17 @@ async function syncParisData() {
 
   try {
     // 1. Obtener todas las integraciones activas de París en Supabase
-    const { data: integrations, error: intError } = await supabase
+    let query = supabase
       .from('merchant_integrations')
       .select('*')
       .eq('platform', 'Paris')
       .eq('is_active', true);
+
+    if (process.env.TARGET_COMERCIO) {
+      query = query.ilike('comercio', process.env.TARGET_COMERCIO.trim());
+    }
+
+    const { data: integrations, error: intError } = await query;
 
     if (intError) {
       console.error('❌ Error al obtener integraciones desde Supabase:', intError.message);
