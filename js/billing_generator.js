@@ -1418,6 +1418,204 @@ export function resolveFullLabelingState(billableOrders = [], existingTotals = {
   };
 }
 
+// Cálculo de peso tarifable del pedido: mayor entre peso físico (kg) y peso volumétrico (L×A×H cm / 4000)
+export function computeOrderWeightInfo(ord, productsById = {}, productsBySku = {}, productsByStoreSku = {}) {
+  if (!ord) {
+    return {
+      physicalWeightKg: 0,
+      volumetricWeightKg: 0,
+      chargeableWeightKg: 0,
+      weightSource: 'none',
+      weightMissingItems: 0
+    };
+  }
+
+  const ordStoreUpper = String(ord.comercio || '').trim().toUpperCase();
+  const lookupProductBySku = (rawSku) => {
+    const skuKey = String(rawSku || '').trim().toUpperCase();
+    if (!skuKey) return null;
+    if (ordStoreUpper && productsByStoreSku[`${ordStoreUpper}::${skuKey}`]) {
+      return productsByStoreSku[`${ordStoreUpper}::${skuKey}`];
+    }
+    return productsBySku[skuKey] || null;
+  };
+
+  // Mapa auxiliar de gramos por SKU desde Shopify (fallback si el producto no tiene peso en catálogo)
+  const shopifyGramsBySku = {};
+  const shopItems = ord.raw_shopify_data?.line_items;
+  if (Array.isArray(shopItems)) {
+    shopItems.forEach(li => {
+      const k = String(li?.sku || '').trim().toUpperCase();
+      const g = parseFloat(li?.grams) || 0;
+      if (k && g > 0 && !shopifyGramsBySku[k]) {
+        shopifyGramsBySku[k] = g;
+      }
+    });
+  }
+
+  // Normalizar lista de ítems físicos del pedido en pares { prod, qty, fallbackGrams }
+  const resolvedItems = [];
+  const wooItems = ord.raw_woocommerce_data?.line_items;
+  const meliItems = ord.raw_meli_data?.order_items || (Array.isArray(ord.raw_meli_data) && ord.raw_meli_data[0]?.order_items);
+
+  if (Array.isArray(ord.order_items) && ord.order_items.length > 0) {
+    const nonVirtual = ord.order_items.filter(item => !item?.products?.is_virtual && (parseInt(item?.quantity, 10) || 0) > 0);
+    const list = nonVirtual.length > 0 ? nonVirtual : ord.order_items;
+    list.forEach(item => {
+      const qty = Math.max(1, parseInt(item?.quantity, 10) || 1);
+      const skuKey = String(item?.products?.sku || item?.sku || '').trim().toUpperCase();
+      const prod = item?.products || (item?.product_id ? productsById[item.product_id] : null) || lookupProductBySku(skuKey);
+      if (prod?.is_virtual) return;
+      resolvedItems.push({ prod, qty, fallbackGrams: skuKey ? (shopifyGramsBySku[skuKey] || 0) : 0 });
+    });
+  } else if (Array.isArray(shopItems) && shopItems.length > 0) {
+    shopItems.forEach(li => {
+      const qty = Math.max(1, parseInt(li?.quantity, 10) || 1);
+      const skuKey = String(li?.sku || '').trim().toUpperCase();
+      const prod = lookupProductBySku(skuKey);
+      if (prod?.is_virtual) return;
+      resolvedItems.push({ prod, qty, fallbackGrams: parseFloat(li?.grams) || 0 });
+    });
+  } else if (Array.isArray(wooItems) && wooItems.length > 0) {
+    wooItems.forEach(li => {
+      const qty = Math.max(1, parseInt(li?.quantity, 10) || 1);
+      const skuKey = String(li?.sku || '').trim().toUpperCase();
+      const prod = lookupProductBySku(skuKey);
+      if (prod?.is_virtual) return;
+      resolvedItems.push({ prod, qty, fallbackGrams: 0 });
+    });
+  } else if (Array.isArray(meliItems) && meliItems.length > 0) {
+    meliItems.forEach(mi => {
+      const qty = Math.max(1, parseInt(mi?.quantity, 10) || 1);
+      const skuKey = String(mi?.item?.seller_sku || '').trim().toUpperCase();
+      const prod = lookupProductBySku(skuKey);
+      if (prod?.is_virtual) return;
+      resolvedItems.push({ prod, qty, fallbackGrams: 0 });
+    });
+  } else if (ord.sku) {
+    const rawSkus = String(ord.sku).split(',').map(s => s.trim()).filter(Boolean);
+    if (rawSkus.length === 1) {
+      const qty = Math.max(1, parseInt(ord.cantidad, 10) || 1);
+      const skuKey = rawSkus[0].toUpperCase();
+      const prod = lookupProductBySku(skuKey);
+      if (!prod?.is_virtual) {
+        resolvedItems.push({ prod, qty, fallbackGrams: shopifyGramsBySku[skuKey] || 0 });
+      }
+    } else {
+      rawSkus.forEach(rawSku => {
+        const skuKey = rawSku.toUpperCase();
+        const prod = lookupProductBySku(skuKey);
+        if (!prod?.is_virtual) {
+          resolvedItems.push({ prod, qty: 1, fallbackGrams: shopifyGramsBySku[skuKey] || 0 });
+        }
+      });
+    }
+  }
+
+  let totalPhysicalKg = 0;
+  let totalVolumetricKg = 0;
+  let missingItems = 0;
+
+  resolvedItems.forEach(({ prod, qty, fallbackGrams }) => {
+    let unitPhysKg = parseFloat(prod?.weight ?? prod?.peso ?? 0) || 0;
+    if (unitPhysKg <= 0 && fallbackGrams > 0) {
+      unitPhysKg = fallbackGrams / 1000;
+    }
+
+    const l = parseFloat(prod?.length ?? prod?.largo ?? 0) || 0;
+    const w = parseFloat(prod?.width ?? prod?.ancho ?? 0) || 0;
+    const h = parseFloat(prod?.height ?? prod?.alto ?? 0) || 0;
+    const volM3 = parseFloat(prod?.volumen ?? 0) || 0;
+
+    let unitVolKg = 0;
+    if (l > 0 && w > 0 && h > 0) {
+      // Fórmula volumétrica estándar en kg: (Largo × Ancho × Alto en cm) / 4000
+      unitVolKg = (l * w * h) / 4000;
+    } else if (volM3 > 0) {
+      // Equivalente exacto desde m³: (m³ × 1.000.000 cm³/m³) / 4000 = m³ × 250
+      unitVolKg = volM3 * 250;
+    }
+
+    if (unitPhysKg <= 0 && unitVolKg <= 0) {
+      missingItems += 1;
+    }
+
+    totalPhysicalKg += unitPhysKg * qty;
+    totalVolumetricKg += unitVolKg * qty;
+  });
+
+  // Fallback secundario: total_weight en gramos reportado por Shopify si ningún producto tenía peso físico
+  const shopifyTotalGrams = parseFloat(ord.shopify_total_weight ?? ord.raw_shopify_data?.total_weight ?? 0) || 0;
+  if (totalPhysicalKg <= 0 && shopifyTotalGrams > 0) {
+    totalPhysicalKg = shopifyTotalGrams / 1000;
+    if (resolvedItems.length > 0 && missingItems === resolvedItems.length) {
+      missingItems = 0;
+    }
+  }
+
+  const physicalWeightKg = totalPhysicalKg > 0 ? Number(totalPhysicalKg.toFixed(3)) : 0;
+  const volumetricWeightKg = totalVolumetricKg > 0 ? Number(totalVolumetricKg.toFixed(3)) : 0;
+  const chargeableWeightKg = Math.max(physicalWeightKg, volumetricWeightKg);
+
+  let weightSource = 'none';
+  if (chargeableWeightKg > 0) {
+    weightSource = volumetricWeightKg > physicalWeightKg ? 'vol' : 'phys';
+  }
+
+  return {
+    physicalWeightKg,
+    volumetricWeightKg,
+    chargeableWeightKg,
+    weightSource,
+    weightMissingItems: missingItems
+  };
+}
+window.computeOrderWeightInfo = computeOrderWeightInfo;
+
+function formatWeightKg(kg) {
+  const num = Number(kg) || 0;
+  if (num <= 0) return '—';
+  const decimals = num < 0.01 ? 3 : 2;
+  return num.toLocaleString('es-CL', { minimumFractionDigits: 2, maximumFractionDigits: decimals });
+}
+
+function getOrderWeightBadgeHTML(o) {
+  const chargeable = Number(o?.chargeableWeightKg) || 0;
+  const phys = Number(o?.physicalWeightKg) || 0;
+  const vol = Number(o?.volumetricWeightKg) || 0;
+  const source = o?.weightSource || (chargeable > 0 ? (vol > phys ? 'vol' : 'phys') : 'none');
+  const missing = Number(o?.weightMissingItems) || 0;
+
+  if (chargeable <= 0) {
+    return `<span style="color: #94a3b8; font-size: 0.78rem; font-weight: 600;" title="Sin peso ni medidas configuradas en el catálogo de productos para este pedido">—</span>`;
+  }
+
+  const isVol = source === 'vol';
+  const sourceLabel = isVol ? 'Volumétrico' : 'Físico';
+  const pillText = isVol ? 'Vol.' : 'Fís.';
+  const pillStyle = isVol
+    ? 'background: #ede9fe; color: #6d28d9; border: 1px solid #c4b5fd;'
+    : 'background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd;';
+
+  const tooltipLines = [
+    `Peso tarifable: ${formatWeightKg(chargeable)} kg (${sourceLabel})`,
+    `• Peso físico: ${phys > 0 ? `${formatWeightKg(phys)} kg` : 'Sin dato'}`,
+    `• Peso volumétrico (L×A×H cm / 4000): ${vol > 0 ? `${formatWeightKg(vol)} kg` : 'Sin dato'}`
+  ];
+  if (missing > 0) {
+    tooltipLines.push(`⚠ ${missing} SKU(s) del pedido sin peso/medidas en catálogo`);
+  }
+
+  return `
+    <div style="display: inline-flex; flex-direction: column; align-items: center; gap: 2px; line-height: 1.15;" title="${escapeHtml(tooltipLines.join('\n'))}">
+      <span style="font-weight: 800; font-size: 0.82rem; color: var(--color-text-main); white-space: nowrap;">${formatWeightKg(chargeable)} kg</span>
+      <span style="font-size: 0.62rem; font-weight: 800; padding: 0px 5px; border-radius: 999px; ${pillStyle} display: inline-flex; align-items: center; gap: 2px;">
+        ${pillText}${missing > 0 ? ' <i class="ri-error-warning-line" style="color: #d97706;"></i>' : ''}
+      </span>
+    </div>
+  `;
+}
+
 // Detección de pedidos generados en Punto de Venta físico (POS)
 export function isPosSaleOrder(order) {
   if (!order) return false;
@@ -2858,6 +3056,9 @@ export async function calculateCommerceBilling(commerceName, periodName, customO
   // 6. Consultar pedidos asignados al periodo en el Gestor de Pedidos con paginación keyset determinista
   //    (optimizado con proyección JSONB ligera y carga selectiva de order_items para evitar statement_timeout 57014 en holdings grandes como BIG BANG)
   let ordersList = [];
+  const productsById = {};
+  const productsBySku = {};
+  const productsByStoreSku = {};
   try {
     const queryCommerceGroup = Array.from(new Set(
       commerceGroup
@@ -2866,21 +3067,41 @@ export async function calculateCommerceBilling(commerceName, periodName, customO
     ));
     const effectiveCommerceGroup = queryCommerceGroup.length > 0 ? queryCommerceGroup : commerceGroup;
 
-    // 6.1 Pre-cargar catálogo de productos del grupo para resolver SKUs y productos virtuales en memoria sin LATERAL JOIN por fila
-    const productsById = {};
+    // 6.1 Pre-cargar catálogo de productos del grupo para resolver SKUs, virtuales y peso físico/volumétrico en memoria sin LATERAL JOIN por fila
     const virtualSkus = new Set();
     try {
-      const { data: prodsData } = await supabase
+      let prodsData = null;
+      const { data: prodsPrimary, error: prodsPrimaryErr } = await supabase
         .from('products')
-        .select('id,sku,name,is_virtual')
+        .select('id,sku,name,comercio,is_virtual,weight,length,width,height,volumen')
         .in('comercio', effectiveCommerceGroup)
         .limit(5000);
+      if (!prodsPrimaryErr && Array.isArray(prodsPrimary)) {
+        prodsData = prodsPrimary;
+      } else {
+        const { data: prodsFallback } = await supabase
+          .from('products')
+          .select('id,sku,name,comercio,is_virtual')
+          .in('comercio', effectiveCommerceGroup)
+          .limit(5000);
+        prodsData = prodsFallback;
+      }
       if (Array.isArray(prodsData)) {
         prodsData.forEach(p => {
           if (!p || !p.id) return;
           productsById[p.id] = p;
-          if (p.is_virtual && p.sku) {
-            virtualSkus.add(String(p.sku).trim().toUpperCase());
+          if (p.sku) {
+            const skuUpper = String(p.sku).trim().toUpperCase();
+            if (skuUpper) {
+              if (!productsBySku[skuUpper]) productsBySku[skuUpper] = p;
+              const storeUpper = String(p.comercio || '').trim().toUpperCase();
+              if (storeUpper) {
+                productsByStoreSku[`${storeUpper}::${skuUpper}`] = p;
+              }
+              if (p.is_virtual) {
+                virtualSkus.add(skuUpper);
+              }
+            }
           }
         });
       }
@@ -2889,7 +3110,7 @@ export async function calculateCommerceBilling(commerceName, periodName, customO
     }
 
     // 6.2 Proyección ligera de pedidos (extrae sólo subcampos JSONB requeridos en vez de blobs completos ni LATERAL order_items)
-    const fastOrderSelectFields = 'id,created_at,external_order_number,external_platform,status,estado_wms,comercio,categoria_entrega,agenda,operador,customer_name,customer_email,shipping_city,shipping_address,shipping_method,total_value,sku,cantidad,item,periodo_facturacion,consolidation_role:raw_shopify_data->>_consolidation_role,consolidated_into_folio:raw_shopify_data->>_consolidated_into_folio,consolidated_into_id:raw_shopify_data->>_consolidated_into_order_id,consolidated_children_folios:raw_shopify_data->_consolidated_children_folios,shopify_items:raw_shopify_data->line_items,shopify_name:raw_shopify_data->>name,shopify_total:raw_shopify_data->>total_price,woo_items:raw_woocommerce_data->line_items,woo_total:raw_woocommerce_data->>total,meli_items:raw_meli_data->order_items,meli_total:raw_meli_data->>total_amount';
+    const fastOrderSelectFields = 'id,created_at,external_order_number,external_platform,status,estado_wms,comercio,categoria_entrega,agenda,operador,customer_name,customer_email,shipping_city,shipping_address,shipping_method,total_value,sku,cantidad,item,periodo_facturacion,consolidation_role:raw_shopify_data->>_consolidation_role,consolidated_into_folio:raw_shopify_data->>_consolidated_into_folio,consolidated_into_id:raw_shopify_data->>_consolidated_into_order_id,consolidated_children_folios:raw_shopify_data->_consolidated_children_folios,shopify_items:raw_shopify_data->line_items,shopify_name:raw_shopify_data->>name,shopify_total:raw_shopify_data->>total_price,shopify_total_weight:raw_shopify_data->>total_weight,woo_items:raw_woocommerce_data->line_items,woo_total:raw_woocommerce_data->>total,meli_items:raw_meli_data->order_items,meli_total:raw_meli_data->>total_amount';
 
     let step = 500;
     let lastCreatedAt = null;
@@ -2948,11 +3169,12 @@ export async function calculateCommerceBilling(commerceName, periodName, customO
 
       newOrders.forEach(o => {
         existingIds.add(o.id);
-        if (!o.raw_shopify_data && (o.shopify_items || o.shopify_name || o.shopify_total)) {
+        if (!o.raw_shopify_data && (o.shopify_items || o.shopify_name || o.shopify_total || o.shopify_total_weight)) {
           o.raw_shopify_data = {
             line_items: Array.isArray(o.shopify_items) ? o.shopify_items : [],
             name: o.shopify_name || null,
-            total_price: o.shopify_total || null
+            total_price: o.shopify_total || null,
+            total_weight: o.shopify_total_weight || null
           };
         }
         if (!o.raw_woocommerce_data && (o.woo_items || o.woo_total)) {
@@ -3393,6 +3615,15 @@ export async function calculateCommerceBilling(commerceName, periodName, customO
       ? 'Punto de Venta (POS)'
       : (ord.external_platform || (ord.raw_shopify_data ? 'Shopify' : (ord.raw_woocommerce_data ? 'WooCommerce' : (ord.raw_meli_data ? 'Mercado Libre' : 'Manual'))));
 
+    // Peso del pedido: mayor entre peso físico (kg) y peso volumétrico (L×A×H cm / 4000)
+    const computedWeight = computeOrderWeightInfo(ord, productsById, productsBySku, productsByStoreSku);
+    const useSavedWeightFallback = computedWeight.chargeableWeightKg <= 0 && (Number(manualOrderOverride?.chargeableWeightKg) || 0) > 0;
+    const finalPhysicalWeightKg = useSavedWeightFallback ? (Number(manualOrderOverride.physicalWeightKg) || 0) : computedWeight.physicalWeightKg;
+    const finalVolumetricWeightKg = useSavedWeightFallback ? (Number(manualOrderOverride.volumetricWeightKg) || 0) : computedWeight.volumetricWeightKg;
+    const finalChargeableWeightKg = useSavedWeightFallback ? (Number(manualOrderOverride.chargeableWeightKg) || 0) : computedWeight.chargeableWeightKg;
+    const finalWeightSource = useSavedWeightFallback ? (manualOrderOverride.weightSource || (finalVolumetricWeightKg > finalPhysicalWeightKg ? 'vol' : 'phys')) : computedWeight.weightSource;
+    const finalWeightMissingItems = useSavedWeightFallback ? (Number(manualOrderOverride.weightMissingItems) || 0) : computedWeight.weightMissingItems;
+
     return {
       id: ord.id,
       rowNumber: idx + 1,
@@ -3407,6 +3638,11 @@ export async function calculateCommerceBilling(commerceName, periodName, customO
       isFlex,
       skuCount: finalSkuCount,
       unitsCount: finalUnitsCount,
+      physicalWeightKg: finalPhysicalWeightKg,
+      volumetricWeightKg: finalVolumetricWeightKg,
+      chargeableWeightKg: finalChargeableWeightKg,
+      weightSource: finalWeightSource,
+      weightMissingItems: finalWeightMissingItems,
       isMarketplace,
       categoriaEntrega: resolveOrderBillingCategoria({
         ...ord,
@@ -5005,40 +5241,52 @@ export function exportBillingToExcel(customState = null) {
 
   const ordersHeaders = [
     "N°", "REF. ORIGEN", "PLATAFORMA", "CATEGORÍA PEDIDO", "TIENDA / COMERCIO", "ID PEDIDO", "FECHA", "AGENDA", "DESTINO / COMUNA", "OPERADOR", "MÉTODO ENVÍO",
-    "TICKET VENTA ($)", "TIPO ENTREGA", "SKUS", "UNIDADES", "MKT?",
+    "TICKET VENTA ($)", "TIPO ENTREGA", "SKUS", "UNIDADES", "PESO TARIFABLE (KG)", "TIPO PESO", "PESO FÍSICO (KG)", "PESO VOLUMÉTRICO (KG)", "MKT?",
     "TARIFA BASE ($)", "REC. SKU ($)", "REC. UNID ($)", "REC. MKT ($)",
     ...customColHeaders,
     "PREPARACIÓN TOTAL ($)", "FLETE ENVÍO ($)", "TOTAL COBRADO ($)", "ESTADO WMS", "INCLUIDO?"
   ];
 
-  const ordersRows = (b.orders || []).map((o, idx) => [
-    idx + 1,
-    o.orderNumber || o.externalOrderNumber || o.id,
-    o.platform || o.externalPlatform || 'Manual',
-    resolveOrderBillingCategoria(o),
-    o.comercio || b.currentCommerce || '—',
-    o.id,
-    o.date,
-    o.agenda || 'Sin agenda',
-    o.destination,
-    o.operador || 'S/Op',
-    o.shippingMethod || '—',
-    o.ticketVenta || 0,
-    deliveryTypesMap[o.deliveryType] || o.deliveryType || '—',
-    o.skuCount,
-    o.unitsCount,
-    o.isMarketplace ? 'SI' : 'NO',
-    o.baseRate,
-    o.surchargeSku,
-    o.surchargeUnits,
-    o.surchargeMarketplace,
-    ...customColsList.map(col => Math.max(0, Number(o.customSurcharges?.[col.id]) || 0)),
-    o.pickPackTotal,
-    o.shippingFreight,
-    o.orderTotal,
-    o.estadoWms,
-    o.isExcluded ? 'NO' : 'SI'
-  ]);
+  const ordersRows = (b.orders || []).map((o, idx) => {
+    const chargeableW = Number(o.chargeableWeightKg) || 0;
+    const physW = Number(o.physicalWeightKg) || 0;
+    const volW = Number(o.volumetricWeightKg) || 0;
+    const wTypeLabel = chargeableW > 0
+      ? ((o.weightSource === 'vol' || volW > physW) ? 'Volumétrico' : 'Físico')
+      : 'Sin datos';
+    return [
+      idx + 1,
+      o.orderNumber || o.externalOrderNumber || o.id,
+      o.platform || o.externalPlatform || 'Manual',
+      resolveOrderBillingCategoria(o),
+      o.comercio || b.currentCommerce || '—',
+      o.id,
+      o.date,
+      o.agenda || 'Sin agenda',
+      o.destination,
+      o.operador || 'S/Op',
+      o.shippingMethod || '—',
+      o.ticketVenta || 0,
+      deliveryTypesMap[o.deliveryType] || o.deliveryType || '—',
+      o.skuCount,
+      o.unitsCount,
+      chargeableW > 0 ? chargeableW : '',
+      wTypeLabel,
+      physW > 0 ? physW : '',
+      volW > 0 ? volW : '',
+      o.isMarketplace ? 'SI' : 'NO',
+      o.baseRate,
+      o.surchargeSku,
+      o.surchargeUnits,
+      o.surchargeMarketplace,
+      ...customColsList.map(col => Math.max(0, Number(o.customSurcharges?.[col.id]) || 0)),
+      o.pickPackTotal,
+      o.shippingFreight,
+      o.orderTotal,
+      o.estadoWms,
+      o.isExcluded ? 'NO' : 'SI'
+    ];
+  });
 
   const wsOrders = XLSX.utils.aoa_to_sheet([ordersHeaders, ...ordersRows]);
   XLSX.utils.book_append_sheet(wb, wsOrders, "Auditoría Pedidos");
@@ -7663,6 +7911,7 @@ window.renderBillingGeneratorAdmin = async function(targetContainerId = 'tab-gen
                   </th>
                   <th style="width: 70px; min-width: 65px; text-align: center;">SKUs</th>
                   <th style="width: 70px; min-width: 65px; text-align: center;">Unid.</th>
+                  <th style="width: 92px; min-width: 86px; text-align: center;" title="Peso tarifable del pedido: mayor valor entre peso físico (kg) y peso volumétrico (Largo × Ancho × Alto cm / 4000)">Peso (kg)</th>
                   <th style="width: 55px; text-align: center;">Mkt?</th>
                   <th style="width: 85px; text-align: right;">Base ($)</th>
                   <th style="width: 80px; text-align: right;">Rec. SKU</th>
@@ -7732,6 +7981,9 @@ window.renderBillingGeneratorAdmin = async function(targetContainerId = 'tab-gen
                   </th>
                   <th style="padding: 3px 3px; text-align: center;">
                     <input type="number" id="bg-col-filter-units" class="bg-col-filter-input" placeholder="Min" style="width: 100%; text-align: center; padding: 2px 2px;" oninput="window.applyBgColumnFilters()">
+                  </th>
+                  <th style="padding: 3px 3px; text-align: center;">
+                    <input type="number" step="0.1" min="0" id="bg-col-filter-weight" class="bg-col-filter-input" placeholder="Min kg" style="width: 100%; text-align: center; padding: 2px 2px;" oninput="window.applyBgColumnFilters()" title="Filtrar por peso tarifable mínimo (kg)">
                   </th>
                   <th style="padding: 3px 2px; text-align: center;">
                     <select id="bg-col-filter-mkt" class="bg-col-filter-select" onchange="window.applyBgColumnFilters()" style="width: 100%;">
@@ -10135,7 +10387,7 @@ export function renderOrdersTableUI() {
   if (orders.length === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="${17 + customCols.length}" style="text-align: center; padding: 2.5rem; color: var(--color-text-muted);">
+        <td colspan="${18 + customCols.length}" style="text-align: center; padding: 2.5rem; color: var(--color-text-muted);">
           <i class="ri-inbox-line" style="font-size: 2rem; display: block; margin-bottom: 0.5rem; color: #5f06fa;"></i>
           No se encontraron pedidos asignados al periodo <strong>${escapeHtml(billingState.currentPeriodName || '')}</strong> para este comercio.<br>
           <span style="font-size: 0.8rem; margin-top: 0.25rem; display: inline-block;">Asigna el periodo en el <strong>Gestor de Pedidos</strong> para que aparezcan aquí automáticamente.</span>
@@ -10222,6 +10474,7 @@ export function renderOrdersTableUI() {
           data-delivery="${o.deliveryType}"
           data-skus="${o.skuCount}"
           data-units="${o.unitsCount}"
+          data-weight="${o.chargeableWeightKg || 0}"
           data-mkt="${o.isMarketplace ? '1' : '0'}"
           data-pos="${isOrderPos ? '1' : '0'}"
           data-inc="${isChecked ? '1' : '0'}">
@@ -10296,6 +10549,9 @@ export function renderOrdersTableUI() {
         <td style="text-align: center; padding: 3px 2px;">
           <input type="number" class="bg-excel-input" value="${o.unitsCount}" min="1" ${disAttr} style="text-align: center; font-weight: 700; width: 100%; font-size: 0.88rem; padding: 2px 0;" onchange="window.updateBgOrderCell('${o.id}', 'unitsCount', this.value)">
         </td>
+        <td style="text-align: center; padding: 3px 4px; white-space: nowrap;">
+          ${getOrderWeightBadgeHTML(o)}
+        </td>
         <td style="text-align: center;">
           <input type="checkbox" ${o.isMarketplace ? 'checked' : ''} ${disAttr} onchange="window.updateBgOrderCell('${o.id}', 'isMarketplace', this.checked)" style="accent-color: #5f06fa; cursor: pointer;">
         </td>
@@ -10359,6 +10615,7 @@ export function renderOrdersTableUI() {
     setVal('bg-col-filter-delivery', window.bgFilterState.delivery);
     setVal('bg-col-filter-skus', window.bgFilterState.skus);
     setVal('bg-col-filter-units', window.bgFilterState.units);
+    setVal('bg-col-filter-weight', window.bgFilterState.weight);
     setVal('bg-col-filter-mkt', window.bgFilterState.mkt);
   }
 
@@ -14749,6 +15006,7 @@ window.applyBgColumnFilters = function() {
   const deliverySelect = document.getElementById('bg-col-filter-delivery');
   const skusInput = document.getElementById('bg-col-filter-skus');
   const unitsInput = document.getElementById('bg-col-filter-units');
+  const weightInput = document.getElementById('bg-col-filter-weight');
   const mktSelect = document.getElementById('bg-col-filter-mkt');
 
   const globalQuery = (globalInput ? globalInput.value : (window.bgFilterState?.global || '')).toLowerCase().trim();
@@ -14777,12 +15035,14 @@ window.applyBgColumnFilters = function() {
   const deliveryFilter = deliverySelect ? deliverySelect.value : (window.bgFilterState?.delivery || '');
   const skusVal = skusInput ? skusInput.value : (window.bgFilterState?.skus || '');
   const unitsVal = unitsInput ? unitsInput.value : (window.bgFilterState?.units || '');
+  const weightVal = weightInput ? weightInput.value : (window.bgFilterState?.weight || '');
   const mktFilter = mktSelect ? mktSelect.value : (window.bgFilterState?.mkt || '');
 
   const ticketMin = ticketMinVal !== '' ? parseInt(ticketMinVal, 10) : NaN;
   const ticketMax = ticketMaxVal !== '' ? parseInt(ticketMaxVal, 10) : NaN;
   const skusMin = skusVal !== '' ? parseInt(skusVal, 10) : NaN;
   const unitsMin = unitsVal !== '' ? parseInt(unitsVal, 10) : NaN;
+  const weightMin = weightVal !== '' ? parseFloat(weightVal) : NaN;
 
   window.bgFilterState = {
     global: globalQuery,
@@ -14797,6 +15057,7 @@ window.applyBgColumnFilters = function() {
     delivery: deliveryFilter,
     skus: skusVal,
     units: unitsVal,
+    weight: weightVal,
     mkt: mktFilter,
     quickFilter: window.bgFilterState?.quickFilter || 'all'
   };
@@ -14886,6 +15147,12 @@ window.applyBgColumnFilters = function() {
       if (units < unitsMin) match = false;
     }
 
+    // 7b. Peso tarifable min (kg)
+    if (match && !isNaN(weightMin)) {
+      const weight = parseFloat(r.getAttribute('data-weight')) || 0;
+      if (weight < weightMin) match = false;
+    }
+
     // 8. Marketplace?
     if (match && mktFilter) {
       const isMkt = r.getAttribute('data-mkt') === '1';
@@ -14931,7 +15198,7 @@ window.applyBgColumnFilters = function() {
     }
   }
 
-  const isAnyFilterActive = !!(globalQuery || incFilter || orderQuery || storeFilter || agendaFilter || categoriaFilter || destQuery || !isNaN(ticketMin) || !isNaN(ticketMax) || deliveryFilter || !isNaN(skusMin) || !isNaN(unitsMin) || mktFilter);
+  const isAnyFilterActive = !!(globalQuery || incFilter || orderQuery || storeFilter || agendaFilter || categoriaFilter || destQuery || !isNaN(ticketMin) || !isNaN(ticketMax) || deliveryFilter || !isNaN(skusMin) || !isNaN(unitsMin) || !isNaN(weightMin) || mktFilter);
   const clearBtn = document.getElementById('bg-btn-clear-all-filters');
   if (clearBtn) {
     clearBtn.style.display = isAnyFilterActive ? 'inline-flex' : 'none';
@@ -14953,6 +15220,7 @@ window.clearBgTableFilters = function(resetQuickButtons = true) {
     'bg-col-filter-delivery',
     'bg-col-filter-skus',
     'bg-col-filter-units',
+    'bg-col-filter-weight',
     'bg-col-filter-mkt'
   ];
   ids.forEach(id => {
@@ -16945,6 +17213,7 @@ export async function openClientInteractiveBillingModal(recordId, initialTab = '
                     <th style="min-width: 130px;">Tipo Entrega</th>
                     <th style="width: 70px; min-width: 65px; text-align: center;">SKUs</th>
                     <th style="width: 70px; min-width: 65px; text-align: center;">Unid.</th>
+                    <th style="width: 90px; min-width: 82px; text-align: center;" title="Peso tarifable: mayor entre peso físico (kg) y volumétrico (L×A×H cm / 4000)">Peso (kg)</th>
                     ${customCols.map(cc => `<th style="width: 95px; text-align: right;">${escapeHtml(cc.name)}</th>`).join('')}
                     <th style="width: 95px; text-align: right;">Prep. Total</th>
                     <th style="width: 95px; text-align: right;">Flete Envío</th>
@@ -16995,6 +17264,7 @@ export async function openClientInteractiveBillingModal(recordId, initialTab = '
                       </td>
                       <td class="cm-cell-qty">${o.skuCount || 1}</td>
                       <td class="cm-cell-qty">${o.unitsCount || 1}</td>
+                      <td style="text-align: center; white-space: nowrap;">${getOrderWeightBadgeHTML(o)}</td>
                       ${customCols.map(cc => {
                         const val = (o.customSurcharges && o.customSurcharges[cc.id] !== undefined)
                           ? (Number(o.customSurcharges[cc.id]) || 0)
@@ -17006,7 +17276,7 @@ export async function openClientInteractiveBillingModal(recordId, initialTab = '
                       <td class="cm-cell-total">${formatCLP(o.orderTotal || 0)}</td>
                     </tr>
                     `;
-                  }).join('') || `<tr><td colspan="${14 + customCols.length}" style="text-align: center; padding: 2rem; color: #94a3b8;">No se registraron pedidos en el periodo.</td></tr>`}
+                  }).join('') || `<tr><td colspan="${15 + customCols.length}" style="text-align: center; padding: 2rem; color: #94a3b8;">No se registraron pedidos en el periodo.</td></tr>`}
                 </tbody>
               </table>
             </div>
