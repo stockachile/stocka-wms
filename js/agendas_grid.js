@@ -2015,23 +2015,24 @@
     const visibleOrders = window.agendasGridState.filteredOrders || [];
     const updates = [];
 
-    // 1. Actualización visual optimista INMEDIATA (no esperar a la respuesta del servidor)
+    // 1. Construir actualizaciones (para estado_wms diferimos la mutación optimista hasta confirmar validaciones/retrocesos)
     for (let r = startRowIndex + 1; r <= currentEndRowIndex; r++) {
       const order = visibleOrders[r];
       if (order) {
-        order[colKey] = sourceValue;
         updates.push({
           orderId: order.id,
           field: colKey,
           value: sourceValue
         });
 
-        // Actualizar la celda visualmente al instante
-        const colDef = COLUMN_DEFS.find(c => c.key === colKey);
-        const cell = document.querySelector(`.excel-cell[data-order-id="${order.id}"][data-col-key="${colKey}"]`)
-          || document.querySelector(`.excel-cell[data-row-index="${r}"][data-col-key="${colKey}"]`);
-        if (cell && colDef) {
-          cell.innerHTML = renderCellHtml(order, colDef, r);
+        if (colKey !== 'estado_wms') {
+          order[colKey] = sourceValue;
+          const colDef = COLUMN_DEFS.find(c => c.key === colKey);
+          const cell = document.querySelector(`.excel-cell[data-order-id="${order.id}"][data-col-key="${colKey}"]`)
+            || document.querySelector(`.excel-cell[data-row-index="${r}"][data-col-key="${colKey}"]`);
+          if (cell && colDef) {
+            cell.innerHTML = renderCellHtml(order, colDef, r);
+          }
         }
       }
     }
@@ -2710,6 +2711,28 @@
 
     const visibleOrders = window.agendasGridState.filteredOrders;
     const updates = [];
+    const invalidWmsValues = [];
+
+    function parsePastedWmsStatus(rawText) {
+      const cleaned = String(rawText || '')
+        .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!cleaned) return null;
+      if (cleaned.includes('entregad') || cleaned === 'retirado' || cleaned.includes('retirado')) return 'Entregado';
+      if (cleaned.includes('listo para retiro') || cleaned.includes('listo retiro')) return 'Listo para retiro';
+      if (cleaned.includes('despach')) return 'Despachado';
+      if (cleaned.includes('pick') || cleaned === 'preparado' || cleaned.includes('preparado')) return 'Pickeado';
+      if (cleaned.includes('en preparacion') || cleaned === 'preparacion' || cleaned.includes('preparando')) return 'En preparación';
+      if (cleaned.includes('procesamiento') || cleaned.includes('para procesar')) return 'En procesamiento';
+      if (cleaned.includes('incid')) return 'Incidencia';
+      if (cleaned.includes('cancel')) return 'Cancelado';
+      if (cleaned.includes('archiv')) return 'Archivado';
+      return null;
+    }
 
     lines.forEach((lineVal, offset) => {
       const targetRow = active.rowIndex + offset;
@@ -2731,13 +2754,12 @@
           else if (lVal === '-' || lVal === 'ninguno' || lVal === 'vacio' || lVal === 'sin asignar') cellVal = '';
           else cellVal = lVal;
         } else if (active.colKey === 'estado_wms') {
-          const lVal = cellVal.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-          if (lVal.includes('prepar')) cellVal = 'En preparación';
-          else if (lVal.includes('pick') || lVal.includes('listo')) cellVal = 'Pickeado';
-          else if (lVal.includes('despach')) cellVal = 'Despachado';
-          else if (lVal.includes('incid')) cellVal = 'Incidencia';
-          else if (lVal.includes('cancel')) cellVal = 'Cancelado';
-          else cellVal = 'En procesamiento';
+          const parsedWms = parsePastedWmsStatus(rawCellVal);
+          if (!parsedWms) {
+            invalidWmsValues.push(rawCellVal);
+            return;
+          }
+          cellVal = parsedWms;
         } else if (active.colKey === 'comuna') {
           const allComs = typeof window.getChileCommunesList === 'function' ? window.getChileCommunesList() : [];
           const normInput = resolveComunaNorm(rawCellVal);
@@ -2758,6 +2780,16 @@
       }
     });
 
+    if (invalidWmsValues.length > 0) {
+      const sampleInvalid = [...new Set(invalidWmsValues)].slice(0, 3).map(v => `"${v}"`).join(', ');
+      Swal.fire({
+        icon: 'warning',
+        title: 'Valor no reconocido en Estado WMS',
+        html: `Se omitieron <strong>${invalidWmsValues.length}</strong> celda(s) porque ${sampleInvalid} no corresponde a un estado WMS válido.<br><br><span style="font-size:0.82rem; color:var(--color-text-muted);">Estados permitidos: En procesamiento, En preparación, Pickeado, Listo para retiro, Despachado, Entregado, Incidencia, Cancelado, Archivado.</span>`,
+        confirmButtonColor: '#7117eb'
+      });
+    }
+
     if (updates.length > 0) {
       await window.batchUpdateAgendasOrders(updates);
     }
@@ -2768,6 +2800,18 @@
   // ==========================================================================
   window.batchUpdateAgendasOrders = async function(updates) {
     if (!updates || updates.length === 0) return;
+
+    // Capturar estado WMS previo antes de mutar cualquier registro (para validaciones y auditoría)
+    const prevWmsByOrderId = new Map();
+    updates.forEach(u => {
+      if (u.field === 'estado_wms') {
+        const ord = (window.loadedOrders || []).find(o => String(o.id) === String(u.orderId))
+          || (window.agendasGridState?.filteredOrders || []).find(o => String(o.id) === String(u.orderId));
+        if (ord) {
+          prevWmsByOrderId.set(String(u.orderId), String(ord.estado_wms || 'En procesamiento').trim());
+        }
+      }
+    });
 
     // Bloqueo de seguridad: impedir que pedidos establecidos EN ESPERA avancen de "En procesamiento" hacia preparación/despacho
     if (typeof window.isOrderBlockedByWmsHold === 'function') {
@@ -2795,6 +2839,63 @@
           await window.showWmsHoldBlockedAlert(Array.from(blockedOrdersMap.values()), attemptedTarget);
         }
         if (updates.length === 0) return;
+      }
+    }
+
+    // Protección contra retrocesos accidentales al pegar o arrastrar en la columna ESTADO WMS
+    const wmsRegressions = [];
+    const deliveredBlocked = [];
+    const advancedStates = new Set(['Pickeado', 'Listo para retiro', 'Despachado', 'Entregado']);
+    const earlyStates = new Set(['En procesamiento', 'En preparación']);
+    updates = updates.filter(u => {
+      if (u.field !== 'estado_wms') return true;
+      const prevWms = prevWmsByOrderId.get(String(u.orderId)) || 'En procesamiento';
+      const nextWms = String(u.value || '').trim();
+      if (prevWms === 'Entregado' && nextWms !== 'Entregado') {
+        const ord = (window.loadedOrders || []).find(o => String(o.id) === String(u.orderId))
+          || (window.agendasGridState?.filteredOrders || []).find(o => String(o.id) === String(u.orderId));
+        deliveredBlocked.push(ord?.external_order_number || u.orderId);
+        return false;
+      }
+      if (advancedStates.has(prevWms) && earlyStates.has(nextWms)) {
+        const ord = (window.loadedOrders || []).find(o => String(o.id) === String(u.orderId))
+          || (window.agendasGridState?.filteredOrders || []).find(o => String(o.id) === String(u.orderId));
+        wmsRegressions.push({
+          folio: ord?.external_order_number || u.orderId,
+          prevWms,
+          nextWms
+        });
+      }
+      return true;
+    });
+
+    if (deliveredBlocked.length > 0) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Pedidos cerrados en Entregado',
+        html: `Se omitieron <strong>${deliveredBlocked.length}</strong> pedido(s) cerrados en <strong>Entregado</strong> (${deliveredBlocked.slice(0, 5).join(', ')}). Para reabrirlos utiliza la acción oficial de <em>Reapertura Administrativa</em>.`,
+        confirmButtonColor: '#7117eb'
+      });
+      if (updates.length === 0) return;
+    }
+
+    if (wmsRegressions.length > 0) {
+      const sampleHtml = wmsRegressions.slice(0, 6)
+        .map(r => `<li><strong>${r.folio}</strong>: ${r.prevWms} → ${r.nextWms}</li>`)
+        .join('');
+      const extraText = wmsRegressions.length > 6 ? `<div style="margin-top:0.35rem; color:var(--color-text-muted); font-size:0.8rem;">...y ${wmsRegressions.length - 6} pedido(s) más.</div>` : '';
+      const confirmReg = await Swal.fire({
+        icon: 'warning',
+        title: '¿Confirmar retroceso de Estado WMS?',
+        html: `<div style="text-align:left; font-size:0.86rem;">Vas a retroceder <strong>${wmsRegressions.length} pedido(s)</strong> que ya estaban preparados/despachados hacia un estado anterior:<ul style="margin:0.5rem 0 0 1.2rem; padding:0;">${sampleHtml}</ul>${extraText}</div>`,
+        showCancelButton: true,
+        confirmButtonText: 'Sí, retroceder estado',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#dc2626',
+        cancelButtonColor: '#64748b'
+      });
+      if (!confirmReg.isConfirmed) {
+        return;
       }
     }
 
@@ -2885,19 +2986,29 @@
           }
           if (grp.field === 'estado_wms') {
             const normG = String(grp.value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+            const nowIsoBatch = new Date().toISOString();
             if (normG.includes('cancelado')) payload.status = 'cancelado';
             else if (normG.includes('procesamiento')) payload.status = 'para procesar';
             else if (normG.includes('preparacion')) payload.status = 'en preparación';
-            else if (normG.includes('pickeado') || normG.includes('preparado')) payload.status = 'preparado';
+            else if (normG.includes('listo para retiro')) {
+              payload.status = 'listo para retiro';
+              payload.ready_for_pickup_at = nowIsoBatch;
+            } else if (normG.includes('pickeado') || normG.includes('preparado')) payload.status = 'preparado';
+            else if (normG.includes('entregado')) {
+              payload.status = 'entregado';
+              payload.delivered_at = nowIsoBatch;
+              payload.closed_at = nowIsoBatch;
+            } else if (normG.includes('incidencia')) payload.status = 'incidencia';
+            else if (normG.includes('archivado')) payload.status = 'archivado';
             else if (normG.includes('despachado')) {
-              payload.stock_descontado = true;
-              const anyAlreadyDiscounted = (grp.ids || []).some(oid => {
+              const allAlreadyDiscounted = (grp.ids || []).length > 0 && (grp.ids || []).every(oid => {
                 const ord = (window.loadedOrders || []).find(o => String(o.id) === String(oid));
-                return ord && ord.stock_descontado && ord.status !== 'despachado';
+                return !!(ord && ord.stock_descontado);
               });
-              if (!anyAlreadyDiscounted) {
-                payload.status = 'despachado';
+              if (allAlreadyDiscounted) {
+                payload.stock_descontado = true;
               }
+              payload.status = 'despachado';
             }
           }
 
@@ -2979,6 +3090,39 @@
         }
       }
 
+      // 2.c Registrar auditoría en order_audit_logs cuando se modifique estado_wms desde Gestor de Agendas
+      const wmsStatusUpdates = updates.filter(u => {
+        if (u.field !== 'estado_wms') return false;
+        const prevWms = prevWmsByOrderId.get(String(u.orderId)) || 'En procesamiento';
+        return String(u.value || '').trim() !== prevWms;
+      });
+      if (wmsStatusUpdates.length > 0) {
+        try {
+          const { data: { session } } = await sb.auth.getSession();
+          const userEmail = session?.user?.email || 'admin@stocka.cl';
+          const userId = session?.user?.id || null;
+          const wmsAuditRows = wmsStatusUpdates.map(wu => {
+            const prevWms = prevWmsByOrderId.get(String(wu.orderId)) || 'En procesamiento';
+            const nextWms = String(wu.value || '').trim();
+            return {
+              order_id: wu.orderId,
+              user_id: userId,
+              user_email: userEmail,
+              action: 'Cambio Manual de Estado WMS',
+              details: {
+                source: 'agendas_grid',
+                previous_wms_status: prevWms,
+                new_wms_status: nextWms,
+                changes: [`Estado WMS cambiado de "${prevWms}" a "${nextWms}" desde Gestor de Agendas`]
+              }
+            };
+          });
+          sb.from('order_audit_logs').insert(wmsAuditRows).catch(e => console.warn('Error registrando auditoría de estado_wms:', e));
+        } catch (audWmsErr) {
+          console.warn('Error en bloque de auditoría de estado_wms:', audWmsErr);
+        }
+      }
+
       // 3. Sincronizar en memoria en `window.loadedOrders` y `window.agendasGridState.filteredOrders`
       const updatesMap = new Map();
       updates.forEach(u => {
@@ -2993,7 +3137,11 @@
           if (normU.includes('cancelado')) updatesMap.get(idKey)['status'] = 'cancelado';
           else if (normU.includes('procesamiento')) updatesMap.get(idKey)['status'] = 'para procesar';
           else if (normU.includes('preparacion')) updatesMap.get(idKey)['status'] = 'en preparación';
+          else if (normU.includes('listo para retiro')) updatesMap.get(idKey)['status'] = 'listo para retiro';
           else if (normU.includes('pickeado') || normU.includes('preparado')) updatesMap.get(idKey)['status'] = 'preparado';
+          else if (normU.includes('entregado')) updatesMap.get(idKey)['status'] = 'entregado';
+          else if (normU.includes('incidencia')) updatesMap.get(idKey)['status'] = 'incidencia';
+          else if (normU.includes('archivado')) updatesMap.get(idKey)['status'] = 'archivado';
           else if (normU.includes('despachado')) updatesMap.get(idKey)['status'] = 'despachado';
         }
 
@@ -3057,7 +3205,11 @@
               if (normVal.includes('cancelado')) order.status = 'cancelado';
               else if (normVal.includes('procesamiento')) order.status = 'para procesar';
               else if (normVal.includes('preparacion')) order.status = 'en preparación';
+              else if (normVal.includes('listo para retiro')) order.status = 'listo para retiro';
               else if (normVal.includes('pickeado') || normVal.includes('preparado')) order.status = 'preparado';
+              else if (normVal.includes('entregado')) order.status = 'entregado';
+              else if (normVal.includes('incidencia')) order.status = 'incidencia';
+              else if (normVal.includes('archivado')) order.status = 'archivado';
               else if (normVal.includes('despachado')) order.status = 'despachado';
             }
             const isActive = cell.classList.contains('excel-cell-active');
@@ -3227,7 +3379,11 @@
         if (normVal.includes('cancelado')) ord.status = 'cancelado';
         else if (normVal.includes('procesamiento') || normVal.includes('procesar')) ord.status = 'para procesar';
         else if (normVal.includes('preparacion')) ord.status = 'en preparación';
+        else if (normVal.includes('listo para retiro')) ord.status = 'listo para retiro';
         else if (normVal.includes('pickeado') || normVal.includes('preparado')) ord.status = 'preparado';
+        else if (normVal.includes('entregado')) ord.status = 'entregado';
+        else if (normVal.includes('incidencia')) ord.status = 'incidencia';
+        else if (normVal.includes('archivado')) ord.status = 'archivado';
         else if (normVal.includes('despachado')) ord.status = 'despachado';
       } else if (targetColKey === 'estado_ruta_optiroute') {
         ord.estado_ruta_optiroute = newValue;

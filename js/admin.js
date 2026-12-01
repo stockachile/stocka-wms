@@ -3609,11 +3609,12 @@ window.updateWmsOrderField = async function(orderId, field, value) {
     updatePayload[field] = value || null;
 
     const order = window.loadedOrders ? window.loadedOrders.find(o => o.id === orderId) : null;
-    if (order && order.estado_wms === 'Entregado' && field !== 'periodo_facturacion') {
+    const deliveredEditableFields = ['periodo_facturacion', 'agenda', 'operador'];
+    if (order && order.estado_wms === 'Entregado' && !deliveredEditableFields.includes(field)) {
       const reopenConfirm = await Swal.fire({
         icon: 'info',
         title: 'Pedido Cerrado (Entregado)',
-        html: `El pedido <strong>${window.escapeHtml(order.external_order_number || order.id)}</strong> se encuentra finalizado en estado <strong>ENTREGADO</strong> y sus campos operativos son inmutables.<br><br>Solo el <strong>Periodo de Facturación</strong> y las <strong>Notas Internas</strong> son editables sin reabrir el pedido.`,
+        html: `El pedido <strong>${window.escapeHtml(order.external_order_number || order.id)}</strong> se encuentra finalizado en estado <strong>ENTREGADO</strong> y sus campos operativos son inmutables.<br><br>Solo <strong>Agenda</strong>, <strong>Operador</strong>, <strong>Periodo de Facturación</strong> y <strong>Notas Internas</strong> son editables sin reabrir el pedido.`,
         showCancelButton: true,
         confirmButtonText: 'Reabrir Pedido (Admin)',
         cancelButtonText: 'Cancelar',
@@ -3686,12 +3687,23 @@ window.updateWmsOrderField = async function(orderId, field, value) {
       }
     }
 
-    const { error } = await supabase
+    const { data: updatedRow, error } = await supabase
       .from('orders')
       .update(updatePayload)
-      .eq('id', orderId);
+      .eq('id', orderId)
+      .select('agenda, operador')
+      .maybeSingle();
 
     if (error) throw error;
+
+    if (updatedRow) {
+      if (field === 'agenda' || Object.prototype.hasOwnProperty.call(updatePayload, 'agenda')) {
+        updatePayload.agenda = updatedRow.agenda ?? null;
+      }
+      if (field === 'operador' || Object.prototype.hasOwnProperty.call(updatePayload, 'operador')) {
+        updatePayload.operador = updatedRow.operador ?? null;
+      }
+    }
 
     if (order) {
       Object.assign(order, updatePayload);
@@ -20274,18 +20286,18 @@ window.applyWmsFiltersAndRender = function() {
     `;
 
     const agendaSelectHtml = `
-      <select ${isOrderFinalDelivered ? 'disabled' : ''} onchange="window.updateWmsOrderField('${order.id}', 'agenda', this.value)" 
-              style="padding: 0.18rem 0.25rem; font-size: 0.75rem; font-weight: 600; border-radius: 4px; border: 1px solid var(--color-border); width: 100%; min-width: 65px; max-width: 82px; cursor: ${isOrderFinalDelivered ? 'not-allowed' : 'pointer'}; opacity: ${isOrderFinalDelivered ? '0.78' : '1'}; background: var(--color-surface); color: var(--color-text-main); font-family: Outfit, sans-serif; text-align: center;"
-              title="${isOrderFinalDelivered ? 'Pedido cerrado en Entregado (inmutable)' : 'Cambiar agenda de este pedido'}">
+      <select onchange="window.updateWmsOrderField('${order.id}', 'agenda', this.value)" 
+              style="padding: 0.18rem 0.25rem; font-size: 0.75rem; font-weight: 600; border-radius: 4px; border: 1px solid var(--color-border); width: 100%; min-width: 65px; max-width: 82px; cursor: pointer; opacity: 1; background: var(--color-surface); color: var(--color-text-main); font-family: Outfit, sans-serif; text-align: center;"
+              title="${isOrderFinalDelivered ? 'Cambiar agenda de este pedido (editable incluso en Entregado)' : 'Cambiar agenda de este pedido'}">
         <option value="">-</option>
         ${tempAgendas.map(opt => `<option value="${opt}" ${currentAgenda === opt ? 'selected' : ''}>${opt}</option>`).join('')}
       </select>
     `;
 
     const operadorSelectHtml = `
-      <select ${isOrderFinalDelivered ? 'disabled' : ''} onchange="window.updateWmsOrderField('${order.id}', 'operador', this.value)" 
-              style="padding: 0.18rem 0.25rem; font-size: 0.75rem; font-weight: 600; border-radius: 4px; border: 1px solid var(--color-border); width: 100%; min-width: 70px; max-width: 88px; cursor: ${isOrderFinalDelivered ? 'not-allowed' : 'pointer'}; opacity: ${isOrderFinalDelivered ? '0.78' : '1'}; background: var(--color-surface); color: var(--color-text-main); font-family: Outfit, sans-serif; text-align: center;"
-              title="${isOrderFinalDelivered ? 'Pedido cerrado en Entregado (inmutable)' : 'Cambiar operador de este pedido'}">
+      <select onchange="window.updateWmsOrderField('${order.id}', 'operador', this.value)" 
+              style="padding: 0.18rem 0.25rem; font-size: 0.75rem; font-weight: 600; border-radius: 4px; border: 1px solid var(--color-border); width: 100%; min-width: 70px; max-width: 88px; cursor: pointer; opacity: 1; background: var(--color-surface); color: var(--color-text-main); font-family: Outfit, sans-serif; text-align: center;"
+              title="${isOrderFinalDelivered ? 'Cambiar operador de este pedido (editable incluso en Entregado)' : 'Cambiar operador de este pedido'}">
         <option value="">-</option>
         ${tempOperadores.map(opt => `<option value="${opt}" ${currentOperador === opt ? 'selected' : ''}>${opt}</option>`).join('')}
       </select>
@@ -23624,6 +23636,11 @@ window.applyBulkWmsStatus = async function() {
 
           if (wmsErr) throw wmsErr;
 
+          window.logManualWmsStatusAudit(
+            [{ orderId: order.id, prevStatus: order.estado_wms || 'En procesamiento', newStatus: 'En preparación' }],
+            'Torre de Control (Masivo)'
+          );
+
           order.estado_wms = 'En preparación';
           order.status = 'en preparación';
           delete order._wmsTags;
@@ -23713,6 +23730,13 @@ window.applyBulkWmsStatus = async function() {
           if (itemsErr) {
             console.error('Error al actualizar bodega de los ítems en applyBulkWmsStatus:', itemsErr);
           }
+        }
+
+        if (successOrders.length > 0) {
+          window.logManualWmsStatusAudit(
+            successOrders.map(o => ({ orderId: o.id, prevStatus: o.estado_wms || 'En procesamiento', newStatus: 'En preparación' })),
+            'Torre de Control (Masivo)'
+          );
         }
 
         for (const order of successOrders) {
@@ -24157,9 +24181,15 @@ window.applyBulkWmsStatus = async function() {
         } catch (e) {}
         
         if (window.loadedOrders) {
+          const bulkDispAuditEntries = [];
           idsToProcess.forEach(id => {
             const order = window.loadedOrders.find(o => o.id === id);
             if (order) {
+              bulkDispAuditEntries.push({
+                orderId: id,
+                prevStatus: order.estado_wms || 'En procesamiento',
+                newStatus: newStatus
+              });
               order.estado_wms = newStatus;
               if (isTargetEntregado) {
                 const cat = typeof window.getOrderEffectiveCategoriaEntrega === 'function'
@@ -24184,6 +24214,7 @@ window.applyBulkWmsStatus = async function() {
               }
             }
           });
+          window.logManualWmsStatusAudit(bulkDispAuditEntries, 'Torre de Control (Masivo)');
         }
         
         idsToProcess.forEach(id => window.wmsSelectedOrderIds.delete(id));
@@ -24301,9 +24332,15 @@ window.applyBulkWmsStatus = async function() {
       }
       
       if (window.loadedOrders) {
+        const bulkGenericAuditEntries = [];
         idsToProcess.forEach(id => {
           const order = window.loadedOrders.find(o => o.id === id);
           if (order) {
+            bulkGenericAuditEntries.push({
+              orderId: id,
+              prevStatus: order.estado_wms || 'En procesamiento',
+              newStatus: newStatus
+            });
             order.estado_wms = newStatus;
             if (updateData.status) {
               order.status = updateData.status;
@@ -24311,6 +24348,7 @@ window.applyBulkWmsStatus = async function() {
             delete order._wmsTags;
           }
         });
+        window.logManualWmsStatusAudit(bulkGenericAuditEntries, 'Torre de Control (Masivo)');
       }
       
       // Desmarcar únicamente los pedidos procesados con éxito
@@ -26598,9 +26636,42 @@ window.executeCancelOrdersWithOptionalReversal = async function(ordersList, opts
   return rpcResult;
 };
 
+window.logManualWmsStatusAudit = async function(transitions, sourceLabel = 'Torre de Control') {
+  try {
+    if (!Array.isArray(transitions) || transitions.length === 0) return;
+    const valid = transitions.filter(t => t && t.orderId && t.newStatus && String(t.prevStatus || 'En procesamiento').trim() !== String(t.newStatus).trim());
+    if (valid.length === 0) return;
+    const { data: { session } } = await supabase.auth.getSession();
+    const userEmail = session?.user?.email || 'admin@stocka.cl';
+    const userId = session?.user?.id || null;
+    const rows = valid.map(t => {
+      const prevWms = String(t.prevStatus || 'En procesamiento').trim();
+      const nextWms = String(t.newStatus).trim();
+      return {
+        order_id: t.orderId,
+        user_id: userId,
+        user_email: userEmail,
+        action: 'Cambio Manual de Estado WMS',
+        details: {
+          source: sourceLabel,
+          previous_wms_status: prevWms,
+          new_wms_status: nextWms,
+          changes: [`Estado WMS cambiado de "${prevWms}" a "${nextWms}" desde ${sourceLabel}`]
+        }
+      };
+    });
+    for (let i = 0; i < rows.length; i += 100) {
+      await supabase.from('order_audit_logs').insert(rows.slice(i, i + 100));
+    }
+  } catch (err) {
+    console.warn('[logManualWmsStatusAudit] Aviso registrando auditoría de estado_wms:', err);
+  }
+};
+
 window.updateWmsOrderStatus = async function(orderId, newWmsStatus) {
   const order = window.loadedOrders.find(o => o.id === orderId);
   if (!order) return;
+  const prevWmsStatusSnapshot = String(order.estado_wms || 'En procesamiento').trim();
 
   // Bloqueo estricto si el pedido está establecido EN ESPERA en Torre de Control y se intenta avanzar desde "En procesamiento"
   if (typeof window.isOrderBlockedByWmsHold === 'function' && window.isOrderBlockedByWmsHold(order, newWmsStatus)) {
@@ -26753,6 +26824,8 @@ window.updateWmsOrderStatus = async function(orderId, newWmsStatus) {
       if (error) throw error;
 
       await window.syncPickupTablesStatus([order], 'LISTO PARA RETIRO');
+
+      window.logManualWmsStatusAudit([{ orderId, prevStatus: prevWmsStatusSnapshot, newStatus: 'Listo para retiro' }], 'Torre de Control (Individual)');
 
       order.estado_wms = 'Listo para retiro';
       order.status = 'listo para retiro';
@@ -27141,6 +27214,8 @@ window.updateWmsOrderStatus = async function(orderId, newWmsStatus) {
 
         if (wmsErr) throw wmsErr;
 
+        window.logManualWmsStatusAudit([{ orderId, prevStatus: prevWmsStatusSnapshot, newStatus: 'En preparación' }], 'Torre de Control (Individual)');
+
         // 2. Actualizar bodega de items en base de datos después (garantiza que effWarehouseId persista)
         const { error: itemsErr } = await supabase
           .from('order_items')
@@ -27225,6 +27300,8 @@ window.updateWmsOrderStatus = async function(orderId, newWmsStatus) {
           .eq('id', orderId);
 
         if (wmsErr) throw wmsErr;
+
+        window.logManualWmsStatusAudit([{ orderId, prevStatus: prevWmsStatusSnapshot, newStatus: 'En preparación' }], 'Torre de Control (Individual)');
 
         // Si el pedido pertenece a un grupo consolidado, sincronizar estado y datos de preparación en todos los pedidos del grupo
         if ((order.is_consolidated_primary || order.consolidated_with_order_id) && typeof window.syncConsolidatedChildrenFromPrimary === 'function') {
@@ -27542,6 +27619,8 @@ window.updateWmsOrderStatus = async function(orderId, newWmsStatus) {
           
         if (error) throw error;
 
+        window.logManualWmsStatusAudit([{ orderId, prevStatus: prevWmsStatusSnapshot, newStatus: newWmsStatus }], 'Torre de Control (Individual)');
+
         if (isTargetEntregado && isRetiroOrder && typeof window.syncPickupTablesStatus === 'function') {
           await window.syncPickupTablesStatus([order], 'ENTREGADO');
         }
@@ -27659,6 +27738,8 @@ window.updateWmsOrderStatus = async function(orderId, newWmsStatus) {
         .eq('id', orderId);
         
       if (error) throw error;
+
+      window.logManualWmsStatusAudit([{ orderId, prevStatus: prevWmsStatusSnapshot, newStatus: newWmsStatus }], 'Torre de Control (Individual)');
 
       if (newWmsStatus === 'Entregado' && isRetiroOrder && typeof window.syncPickupTablesStatus === 'function') {
         await window.syncPickupTablesStatus([order], 'ENTREGADO');
@@ -107325,8 +107406,12 @@ window.openWmsOrderModal = async function(orderId) {
       sanitizedEstadoWms = 'En procesamiento';
     } else if (normStWms.includes('preparacion')) {
       sanitizedEstadoWms = 'En preparación';
+    } else if (normStWms.includes('listo para retiro')) {
+      sanitizedEstadoWms = 'Listo para retiro';
     } else if (normStWms.includes('preparado') || normStWms.includes('pickeado')) {
       sanitizedEstadoWms = 'Pickeado';
+    } else if (normStWms.includes('entregado')) {
+      sanitizedEstadoWms = 'Entregado';
     } else if (normStWms.includes('despachado')) {
       sanitizedEstadoWms = 'Despachado';
     } else if (normStWms.includes('incidencia')) {
@@ -107368,7 +107453,10 @@ window.openWmsOrderModal = async function(orderId) {
     if (normSt.includes('cancelado')) updatePayload.status = 'cancelado';
     else if (normSt.includes('procesamiento') || normSt.includes('procesar')) updatePayload.status = 'para procesar';
     else if (normSt.includes('preparacion')) updatePayload.status = 'en preparación';
+    else if (normSt.includes('listo para retiro')) updatePayload.status = 'listo para retiro';
     else if (normSt.includes('pickeado') || normSt.includes('preparado')) updatePayload.status = 'preparado';
+    else if (normSt.includes('entregado')) updatePayload.status = isModalRetiro ? 'retirado' : 'entregado';
+    else if (normSt.includes('incidencia')) updatePayload.status = 'incidencia';
     else if (normSt.includes('despachado')) {
       let hadPriorMovement = !!order.stock_descontado;
       if (!hadPriorMovement && typeof window.checkOrderExistingStockMovement === 'function') {
@@ -107434,6 +107522,13 @@ window.openWmsOrderModal = async function(orderId) {
       .eq('id', orderId);
 
     if (updateErr) throw updateErr;
+
+    if (String(order.estado_wms || 'En procesamiento').trim() !== sanitizedEstadoWms) {
+      window.logManualWmsStatusAudit(
+        [{ orderId, prevStatus: order.estado_wms || 'En procesamiento', newStatus: sanitizedEstadoWms }],
+        'Ficha de Pedido (Modal Edición)'
+      );
+    }
 
     // Actualizar bodega de ítems solo si realmente cambió respecto a la actual
     const targetWhId = (formValues.bodegaStock && formValues.bodegaStock !== 'same_as_prep')
@@ -111746,17 +111841,22 @@ window.bulkSetWmsOrderAgenda = async function() {
       didOpen: () => { Swal.showLoading(); }
     });
 
+    const persistedAgendaById = new Map();
     const BATCH_SIZE = 100;
     for (let i = 0; i < ids.length; i += BATCH_SIZE) {
       const chunk = ids.slice(i, i + BATCH_SIZE);
-      const { error } = await supabase
+      const { data: updatedRows, error } = await supabase
         .from('orders')
         .update({
           agenda: formValues.agenda || null
         })
-        .in('id', chunk);
+        .in('id', chunk)
+        .select('id, agenda');
 
       if (error) throw error;
+      if (Array.isArray(updatedRows)) {
+        updatedRows.forEach(r => persistedAgendaById.set(r.id, r.agenda ?? null));
+      }
 
       if (ids.length > BATCH_SIZE && Swal.isVisible()) {
         const processed = Math.min(i + BATCH_SIZE, ids.length);
@@ -111771,7 +111871,17 @@ window.bulkSetWmsOrderAgenda = async function() {
     for (const id of ids) {
       const order = window.loadedOrders.find(o => o.id === id);
       if (order) {
-        order.agenda = formValues.agenda || null;
+        const finalAgenda = persistedAgendaById.has(id) ? persistedAgendaById.get(id) : (formValues.agenda || null);
+        order.agenda = finalAgenda;
+        if (typeof window.clearSingleOrderWmsCache === 'function') {
+          window.clearSingleOrderWmsCache(order);
+        } else {
+          delete order._wmsTags;
+          delete order._wmsDeliveryTypeInfo;
+        }
+        if (typeof window.refreshAgendasOrderCell === 'function') {
+          window.refreshAgendasOrderCell(id, 'agenda', finalAgenda);
+        }
         if (order.estado_wms === 'En preparación' && typeof window.propagateOrderUpdateToPicker === 'function') {
           await window.propagateOrderUpdateToPicker(order);
         }
@@ -111847,17 +111957,22 @@ window.bulkSetWmsOrderOperador = async function() {
       didOpen: () => { Swal.showLoading(); }
     });
 
+    const persistedOperadorById = new Map();
     const BATCH_SIZE = 100;
     for (let i = 0; i < ids.length; i += BATCH_SIZE) {
       const chunk = ids.slice(i, i + BATCH_SIZE);
-      const { error } = await supabase
+      const { data: updatedRows, error } = await supabase
         .from('orders')
         .update({
           operador: formValues.operador || null
         })
-        .in('id', chunk);
+        .in('id', chunk)
+        .select('id, operador');
 
       if (error) throw error;
+      if (Array.isArray(updatedRows)) {
+        updatedRows.forEach(r => persistedOperadorById.set(r.id, r.operador ?? null));
+      }
 
       if (ids.length > BATCH_SIZE && Swal.isVisible()) {
         const processed = Math.min(i + BATCH_SIZE, ids.length);
@@ -111872,7 +111987,17 @@ window.bulkSetWmsOrderOperador = async function() {
     const idSet = new Set(ids);
     for (const order of (window.loadedOrders || [])) {
       if (idSet.has(order.id)) {
-        order.operador = formValues.operador || null;
+        const finalOperador = persistedOperadorById.has(order.id) ? persistedOperadorById.get(order.id) : (formValues.operador || null);
+        order.operador = finalOperador;
+        if (typeof window.clearSingleOrderWmsCache === 'function') {
+          window.clearSingleOrderWmsCache(order);
+        } else {
+          delete order._wmsTags;
+          delete order._wmsDeliveryTypeInfo;
+        }
+        if (typeof window.refreshAgendasOrderCell === 'function') {
+          window.refreshAgendasOrderCell(order.id, 'operador', finalOperador);
+        }
         if (order.estado_wms === 'En preparación' && typeof window.propagateOrderUpdateToPicker === 'function') {
           await window.propagateOrderUpdateToPicker(order);
         }
