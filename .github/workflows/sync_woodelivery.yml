@@ -1,9 +1,7 @@
 name: Sync WooDelivery (ALPHA) to Supabase
 
 on:
-  schedule:
-    # Se ejecuta cada 1 hora durante la ventana operativa de entregas Alpha (09:00 a 23:00 Chile -> UTC 12..23 y 00..02)
-    - cron: '15 0,1,2,12,13,14,15,16,17,18,19,20,21,22,23 * * *'
+  # Programación automática migrada a Supabase pg_cron (sync-woodelivery-hourly: 15 0,1,2,12..23 * * *) -> workflow_dispatch
   workflow_dispatch:
     inputs:
       days:
