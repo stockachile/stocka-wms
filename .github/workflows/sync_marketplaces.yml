@@ -38,6 +38,7 @@ jobs:
 
       - name: Sync Paris Marketplace
         continue-on-error: true
+        timeout-minutes: 3
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -45,6 +46,7 @@ jobs:
 
       - name: Sync Falabella Marketplace
         continue-on-error: true
+        timeout-minutes: 4
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -52,6 +54,7 @@ jobs:
 
       - name: Sync Walmart Marketplace
         continue-on-error: true
+        timeout-minutes: 3
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -60,6 +63,7 @@ jobs:
 
       - name: Sync Ripley Marketplace
         continue-on-error: true
+        timeout-minutes: 3
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -69,7 +73,7 @@ jobs:
     name: Sync Ecommerce Backup (Jumpseller, Tiendanube, Woo, MeLi, Shopify)
     if: ${{ inputs.scope == 'all' || inputs.scope == 'ecommerce' || inputs.scope == '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -85,6 +89,7 @@ jobs:
 
       - name: Sync Jumpseller
         continue-on-error: true
+        timeout-minutes: 4
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -92,6 +97,7 @@ jobs:
 
       - name: Sync Tiendanube
         continue-on-error: true
+        timeout-minutes: 4
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -99,6 +105,7 @@ jobs:
 
       - name: Sync WooCommerce
         continue-on-error: true
+        timeout-minutes: 6
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -106,6 +113,7 @@ jobs:
 
       - name: Sync MercadoLibre
         continue-on-error: true
+        timeout-minutes: 8
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -114,6 +122,7 @@ jobs:
 
       - name: Sync Shopify & Fulfillments
         continue-on-error: true
+        timeout-minutes: 8
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
