@@ -42,6 +42,31 @@ if (!WMS_KEY) {
 const wmsClient = createClient(WMS_URL, WMS_KEY);
 const pickerClient = createClient(PICKER_URL, PICKER_KEY);
 
+async function fetchAllRowsPaginated(buildQuery, pageSize = 1000) {
+  const allRows = [];
+  let from = 0;
+  while (true) {
+    const { data, error } = await buildQuery().range(from, from + pageSize - 1);
+    if (error) throw error;
+    if (!data || data.length === 0) break;
+    allRows.push(...data);
+    if (data.length < pageSize) break;
+    from += pageSize;
+  }
+  return allRows;
+}
+
+async function fetchAllByInChunks(values, buildChunkQuery, chunkSize = 150, pageSize = 1000) {
+  if (!Array.isArray(values) || values.length === 0) return [];
+  const allRows = [];
+  for (let i = 0; i < values.length; i += chunkSize) {
+    const chunk = values.slice(i, i + chunkSize);
+    const chunkRows = await fetchAllRowsPaginated(() => buildChunkQuery(chunk), pageSize);
+    allRows.push(...chunkRows);
+  }
+  return allRows;
+}
+
 const PICKER_DATE_TOLERANCE_MS = 18 * 60 * 60 * 1000;
 
 function arePickerCommercesCompatible(comA, comB) {
@@ -618,20 +643,38 @@ async function run() {
     });
     const orderNumbers = Array.from(orderNumbersSet);
 
-    const { data: pickerActiveOrders, error: pickerErr } = await pickerClient
-      .from('active_orders')
-      .select('*')
-      .in('order_number', orderNumbers);
+    const pickerActiveOrders = await fetchAllByInChunks(
+      orderNumbers,
+      (chunk) => pickerClient
+        .from('active_orders')
+        .select('*')
+        .in('order_number', chunk)
+        .order('id', { ascending: true }),
+      150,
+      1000
+    );
 
-    if (pickerErr) throw pickerErr;
-
-    // 2.0.1 Consultar logs de completado en Picker en masa para estos pedidos
+    // 2.0.1 Consultar logs de completado en Picker en masa para estos pedidos (paginado por chunks)
     const completedStatuses = ['Completado', 'COMPLETADO', 'Completado-Asistido', 'Listo para retiro', 'LISTO PARA RETIRO', 'Retirado', 'RETIRADO'];
-    const { data: pickerCompletedLogs, error: pLogsErr } = await pickerClient
-      .from('history_logs')
-      .select('pedido, estado, comentarios, picker, scanned_label, sucursal, items_summary, fecha, hora, created_at')
-      .in('pedido', orderNumbers)
-      .order('created_at', { ascending: false });
+    let pickerCompletedLogs = [];
+    let pLogsErr = null;
+    try {
+      pickerCompletedLogs = await fetchAllByInChunks(
+        orderNumbers,
+        (chunk) => pickerClient
+          .from('history_logs')
+          .select('pedido, estado, comentarios, picker, scanned_label, sucursal, items_summary, fecha, hora, created_at')
+          .in('pedido', chunk)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false }),
+        150,
+        1000
+      );
+      pickerCompletedLogs.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+    } catch (errLogs) {
+      pLogsErr = errLogs;
+      console.warn('⚠️ Aviso consultando history_logs en sync_to_picker:', errLogs.message);
+    }
 
     const completedLogsByOrderMap = new Map();
     const allLogsByOrderMap = new Map();
@@ -1794,12 +1837,14 @@ async function syncPickedRetiroOrdersToEntregado() {
 
 async function cleanupClosedOrdersFromPickerActive() {
   try {
-    const { data: activeRows, error: actErr } = await pickerClient
-      .from('active_orders')
-      .select('id, order_number, comercio')
-      .limit(1000);
+    const activeRows = await fetchAllRowsPaginated(() =>
+      pickerClient
+        .from('active_orders')
+        .select('id, order_number, comercio')
+        .order('id', { ascending: true })
+    );
 
-    if (actErr || !activeRows || activeRows.length === 0) return;
+    if (!activeRows || activeRows.length === 0) return;
 
     const candidateKeys = new Set();
     activeRows.forEach(r => {
