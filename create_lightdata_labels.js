@@ -1387,10 +1387,12 @@ async function handleBulkMode(limiteCarga) {
     const confirmButton = page.locator('button:has-text("Si, subir"), button.swal2-confirm, button.swal-button--confirm, button.swal-button').first();
     await confirmButton.click({ timeout: 5000 });
 
-    // Esperar respuesta de inserción de forma reactiva
-    console.log('⏳ Esperando respuesta de la creación masiva...');
+    // Esperar respuesta de inserción de forma reactiva (timeout dinámico según cantidad de filas: mín 90s, máx 4 min)
+    const maxWaitMs = Math.min(240000, Math.max(90000, loadedRows * 3500));
+    const maxRetries = Math.ceil(maxWaitMs / 500);
+    console.log(`⏳ Esperando respuesta de la creación masiva (máx ${Math.round(maxWaitMs / 1000)}s para ${loadedRows} filas)...`);
     let retries = 0;
-    while (createdDidsList.length === 0 && retries < 60) {
+    while (createdDidsList.length === 0 && retries < maxRetries) {
       await page.waitForTimeout(500);
 
       // Fallback: verificar si la variable global didaimprimir fue poblada en el contexto de la página

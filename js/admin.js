@@ -7494,6 +7494,17 @@ window.fetchWmsEdgeFunction = async function(functionName, options = {}) {
     }
   }
 
+  // 3B. Si la Edge Function devuelve error transitorio de upstream (502/503/504, ej. GitHub API 500 en workflow_dispatch), reintentar hasta 2 veces con backoff
+  if (response.status === 502 || response.status === 503 || response.status === 504) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const delayMs = attempt * 1500;
+      console.warn(`[fetchWmsEdgeFunction] ${response.status} transitorio en ${functionName}. Reintentando (${attempt}/2) en ${delayMs}ms...`);
+      await new Promise(r => setTimeout(r, delayMs));
+      response = await doFetch(session.access_token);
+      if (response.status !== 502 && response.status !== 503 && response.status !== 504) break;
+    }
+  }
+
   const result = await response.json().catch(() => ({}));
 
   if (!response.ok) {
@@ -7846,7 +7857,7 @@ window.generarEtiquetaLightData = async function(orderId, btn) {
       body: JSON.stringify({ mode: 'individual', orderId: orderId })
     });
     if (typeof window.updateWmsMonitorUI === 'function') {
-      setTimeout(() => window.updateWmsMonitorUI(), 2500);
+      setTimeout(() => window.updateWmsMonitorUI({ force: true }), 2500);
     }
     
     // Iniciar sondeo activo para auto-refrescar cuando se asigne el tracking
@@ -8234,7 +8245,7 @@ window.bulkCreateLightDataLabels = async function(btn) {
         body: JSON.stringify({ mode: labelTargetOrderIds.length === 1 ? 'individual' : 'bulk', orderId: labelTargetOrderIds[0], orderIds: labelTargetOrderIds.join(',') })
       });
       if (typeof window.updateWmsMonitorUI === 'function') {
-        setTimeout(() => window.updateWmsMonitorUI(), 2500);
+        setTimeout(() => window.updateWmsMonitorUI({ force: true }), 2500);
       }
       
       // Iniciar sondeo activo para auto-refrescar pedidos masivos conforme se asignen etiquetas
@@ -10102,8 +10113,22 @@ function updateCategoryHeadersVisibility() {
   // Diferir conteos de badges laterales para priorizar la carga de la vista principal
   if (!window._adminBadgesTimerInit) {
     window._adminBadgesTimerInit = true;
-    setTimeout(() => window.updateAdminBadges(), 2500);
-    setInterval(window.updateAdminBadges, 60000);
+    window._lastAdminBadgesAt = 0;
+    const runAdminBadgesGuarded = () => {
+      if (document.hidden || window._updatingAdminBadges) return;
+      window._updatingAdminBadges = true;
+      window._lastAdminBadgesAt = Date.now();
+      Promise.resolve(window.updateAdminBadges()).finally(() => {
+        window._updatingAdminBadges = false;
+      });
+    };
+    setTimeout(runAdminBadgesGuarded, 2500);
+    setInterval(runAdminBadgesGuarded, 180000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && Date.now() - (window._lastAdminBadgesAt || 0) >= 120000) {
+        runAdminBadgesGuarded();
+      }
+    });
   }
 }
 
@@ -47045,18 +47070,19 @@ async function renderConsolidatedShipments() {
       'Reglas de Visibilidad': 0
     };
 
-    // 2. Fetch Unique Couriers, Statuses, Commerces, Visibility Rules, and Profiles in parallel (solo envíos vigentes)
-    const [couriersRes, statusesRes, comerciosRes, rulesRes, profilesRes] = await Promise.all([
-      supabase.from('envios_unificados').select('courier').eq('is_superseded', false),
-      supabase.from('envios_unificados').select('status').eq('is_superseded', false),
-      supabase.from('envios_unificados').select('empresa_comercio_proveedor').eq('is_superseded', false),
+    const ENVIOS_ADMIN_LIST_COLS = 'id, source_table, source_id, empresa_comercio_proveedor, tracking, tracking_url, courier, status, global_status, created_at, updated_at, servicio_tipo_envio, nombre_destinatario, telefono_destino, email_cliente_destino, direccion_destino, complemento_destino, comuna_destino, pedido_referencia, is_resolved, visible_to_client, is_superseded';
+
+    // 2. Fetch Unique Couriers, Statuses, Commerces (1 sola consulta sobre covering index), Visibility Rules, and Profiles in parallel
+    const [enviosMetaRes, rulesRes, profilesRes] = await Promise.all([
+      supabase.from('envios_unificados').select('courier, status, empresa_comercio_proveedor').eq('is_superseded', false),
       supabase.from('reglas_visibilidad').select('*').order('created_at', { ascending: false }),
       supabase.from('profiles').select('id, email, full_name, company_name').neq('role', 'admin').order('email')
     ]);
 
-    const initialCouriers = [...new Set((couriersRes.data || []).map(s => s.courier).filter(Boolean))].sort();
-    const initialStatuses = [...new Set((statusesRes.data || []).map(s => s.status).filter(Boolean))].sort();
-    const initialCommerces = [...new Set((comerciosRes.data || []).map(s => s.empresa_comercio_proveedor).filter(Boolean))].sort();
+    const enviosMetaRows = enviosMetaRes.data || [];
+    const initialCouriers = [...new Set(enviosMetaRows.map(s => s.courier).filter(Boolean))].sort();
+    const initialStatuses = [...new Set(enviosMetaRows.map(s => s.status).filter(Boolean))].sort();
+    const initialCommerces = [...new Set(enviosMetaRows.map(s => s.empresa_comercio_proveedor).filter(Boolean))].sort();
     let visibilityRules = rulesRes.data || [];
     const profiles = profilesRes.data || [];
 
@@ -47894,7 +47920,7 @@ async function renderConsolidatedShipments() {
         try {
           let query = supabase
             .from('envios_unificados')
-            .select('*', { count: 'exact' })
+            .select(ENVIOS_ADMIN_LIST_COLS, { count: 'exact' })
             .eq('is_superseded', false);
 
           query = applyVisibilityRulesToQuery(query, visibilityRules);
@@ -48056,7 +48082,7 @@ async function renderConsolidatedShipments() {
         while (hasMore) {
           const { data, error } = await supabase
             .from('envios_unificados')
-            .select('*')
+            .select(ENVIOS_ADMIN_LIST_COLS)
             .eq('is_superseded', false)
             .order('created_at', { ascending: false })
             .range(pageIndex * chunkSize, (pageIndex + 1) * chunkSize - 1);
@@ -48254,7 +48280,7 @@ async function renderConsolidatedShipments() {
           dataToExport = filtered;
         } else {
           // Direct Database Query (solo envíos vigentes)
-          let query = supabase.from('envios_unificados').select('*').eq('is_superseded', false);
+          let query = supabase.from('envios_unificados').select(ENVIOS_ADMIN_LIST_COLS).eq('is_superseded', false);
           query = applyVisibilityRulesToQuery(query, visibilityRules);
           if (filters.commerce) query = query.eq('empresa_comercio_proveedor', filters.commerce);
           if (filters.courier) query = query.eq('courier', filters.courier);
@@ -57335,7 +57361,9 @@ async function initNotifications(userId) {
   }
 
   setTimeout(fetchNotifications, 1800);
-  setInterval(fetchNotifications, 120000);
+  setInterval(() => {
+    if (!document.hidden) fetchNotifications();
+  }, 180000);
 }
 
 window.syncPlatformDirect = async function(platform, comercio, btnElement) {
@@ -112950,7 +112978,13 @@ window.syncPickerStatusToWms = async function(targetOrders = null) {
 };
 
 if (!window.pickerStatusSyncInterval) {
-  window.pickerStatusSyncInterval = setInterval(() => window.syncPickerStatusToWms(), 30000);
+  window.pickerStatusSyncInterval = setInterval(() => {
+    if (document.hidden || window._syncingPickerStatus) return;
+    window._syncingPickerStatus = true;
+    Promise.resolve(window.syncPickerStatusToWms()).finally(() => {
+      window._syncingPickerStatus = false;
+    });
+  }, 60000);
 }
 
 // === MÓDULO DE CONTACTOS DE FACTURACIÓN Y ENVÍO POR BREVO ===
@@ -138361,7 +138395,7 @@ window.toggleWmsMonitorPanel = function() {
   if (!panel) return;
   if (panel.style.display === 'none' || !panel.style.display) {
     panel.style.display = 'flex';
-    window.updateWmsMonitorUI();
+    window.updateWmsMonitorUI({ force: true });
   } else {
     panel.style.display = 'none';
   }
@@ -138372,6 +138406,7 @@ window.wmsMonitorState = {
   isPolling: false,
   isUpdating: false,
   pollIntervalId: null,
+  lastPollAt: 0,
   expandedRunIds: new Set(),
   recentLightdataEnvios: [],
   lastLdFetchAt: 0,
@@ -138383,22 +138418,39 @@ window.wmsMonitorState = {
 window.startWmsMonitorPolling = function() {
   if (window.wmsMonitorState.isPolling) return;
   window.wmsMonitorState.isPolling = true;
-  
+
+  const isWmsRunActive = () =>
+    (window.wmsMonitorState.lastRuns || []).some(r => r.status === 'in_progress' || r.status === 'queued') ||
+    (window._lightDataPollingOrderIds && window._lightDataPollingOrderIds.size > 0);
+
   window.updateWmsMonitorUI();
   window.wmsMonitorState.pollIntervalId = setInterval(() => {
+    if (document.hidden) return;
     const panel = document.getElementById('wms-monitor-panel');
-    const isPanelVisible = panel && panel.style.display && panel.style.display !== 'none';
-    if (document.hidden && !isPanelVisible) return;
+    const isPanelVisible = Boolean(panel && panel.style.display && panel.style.display !== 'none');
+    const activeRun = isWmsRunActive();
+    const minIntervalMs = (isPanelVisible || activeRun) ? 15000 : 120000;
+    if (Date.now() - (window.wmsMonitorState.lastPollAt || 0) < minIntervalMs) return;
     window.updateWmsMonitorUI();
-  }, 8000); // Consulta cada 8 segundos (solo en pestañas visibles)
+  }, 15000); // Adaptativo: 15s con panel abierto o lote activo, 2 min en reposo, 0 en pestaña oculta
+
+  if (!window.wmsMonitorState._visListenerBound) {
+    window.wmsMonitorState._visListenerBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && Date.now() - (window.wmsMonitorState.lastPollAt || 0) >= 120000) {
+        window.updateWmsMonitorUI();
+      }
+    });
+  }
 };
 
-window.updateWmsMonitorUI = async function() {
+window.updateWmsMonitorUI = async function(options = {}) {
   const body = document.getElementById('wms-monitor-body');
   const btn = document.getElementById('wms-monitor-btn');
   if (!body || !btn) return;
   if (window.wmsMonitorState.isUpdating) return;
   window.wmsMonitorState.isUpdating = true;
+  window.wmsMonitorState.lastPollAt = Date.now();
 
   try {
     // Verificación rápida de sesión antes de consultar la Edge Function
@@ -138421,16 +138473,19 @@ window.updateWmsMonitorUI = async function() {
     } catch (e) {}
 
     const panel = document.getElementById('wms-monitor-panel');
-    const isPanelVisible = panel && panel.style.display && panel.style.display !== 'none';
+    const isPanelVisible = Boolean(panel && panel.style.display && panel.style.display !== 'none');
+    const hasCachedWmsRun = (window.wmsMonitorState.lastRuns || []).some(r => r.status === 'in_progress' || r.status === 'queued') ||
+      (window._lightDataPollingOrderIds && window._lightDataPollingOrderIds.size > 0);
     const nowMs = Date.now();
-    const ldTtlMs = isPanelVisible ? 20000 : 60000;
+    const ldTtlMs = isPanelVisible ? 25000 : 120000;
 
     const fetchPromises = [
       window.fetchWmsEdgeFunction('trigger-lightdata-label', { method: 'GET' })
     ];
 
-    // Consultar lightdata_envios recientes con candado in-flight y backoff ante timeouts
+    // Consultar lightdata_envios recientes solo si el panel está abierto o hay lote activo (con candado in-flight y backoff)
     if (
+      (isPanelVisible || hasCachedWmsRun || options.force) &&
       !window.wmsMonitorState.ldInFlight &&
       nowMs >= (window.wmsMonitorState.ldBackoffUntil || 0) &&
       (!window.wmsMonitorState.lastLdFetchAt || (nowMs - window.wmsMonitorState.lastLdFetchAt > ldTtlMs))
@@ -138739,7 +138794,10 @@ window.reloginAndRefresh = async function() {
 window.meliMonitorState = {
   lastRuns: [],
   isPolling: false,
+  isUpdating: false,
   pollIntervalId: null,
+  lastPollAt: 0,
+  lastRunsFetchAt: 0,
   isSyncing: false,
   lastOrderCount: null
 };
@@ -138753,7 +138811,7 @@ window.toggleMeliMonitorPanel = function() {
     if (wmsPanel) wmsPanel.style.display = 'none';
 
     panel.style.display = 'flex';
-    window.updateMeliMonitorUI();
+    window.updateMeliMonitorUI({ force: true });
   } else {
     panel.style.display = 'none';
   }
@@ -138814,11 +138872,12 @@ window.triggerMeliSyncFromGlobe = async function(btnElement) {
 
     let pollCount = 0;
     const quickPollInterval = setInterval(async () => {
+      if (document.hidden) return;
       pollCount++;
-      await window.updateMeliMonitorUI();
+      await window.updateMeliMonitorUI({ force: true });
       
       const latest = (window.meliMonitorState.lastRuns || [])[0];
-      if ((latest && latest.status === 'completed' && pollCount > 2) || pollCount > 12) {
+      if ((latest && latest.status === 'completed' && pollCount > 2) || pollCount > 10) {
         clearInterval(quickPollInterval);
         window.meliMonitorState.isSyncing = false;
         if (btn) {
@@ -138826,7 +138885,7 @@ window.triggerMeliSyncFromGlobe = async function(btnElement) {
           btn.innerHTML = `<i class="ri-refresh-line"></i> Sincronizar Mercado Libre Ahora`;
         }
       }
-    }, 4000);
+    }, 6000);
 
   } catch (err) {
     console.error('Error al sincronizar Mercado Libre:', err);
@@ -138853,15 +138912,38 @@ window.startMeliMonitorPolling = function() {
   if (window.meliMonitorState.isPolling) return;
   window.meliMonitorState.isPolling = true;
 
+  const isMeliRunActive = () =>
+    Boolean(window.meliMonitorState.isSyncing) ||
+    (window.meliMonitorState.lastRuns || []).some(r => r.status === 'queued' || r.status === 'in_progress');
+
   window.updateMeliMonitorUI();
-  window.meliMonitorState.pollIntervalId = setInterval(window.updateMeliMonitorUI, 25000);
+  window.meliMonitorState.pollIntervalId = setInterval(() => {
+    if (document.hidden) return;
+    const meliPanel = document.getElementById('meli-monitor-panel');
+    const isPanelVisible = Boolean(meliPanel && meliPanel.style.display && meliPanel.style.display !== 'none');
+    const minIntervalMs = (isPanelVisible || isMeliRunActive()) ? 25000 : 180000;
+    if (Date.now() - (window.meliMonitorState.lastPollAt || 0) < minIntervalMs) return;
+    window.updateMeliMonitorUI();
+  }, 25000); // Adaptativo: 25s si panel abierto o sync activo, 3 min en reposo, 0 en pestaña oculta
+
+  if (!window.meliMonitorState._visListenerBound) {
+    window.meliMonitorState._visListenerBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && Date.now() - (window.meliMonitorState.lastPollAt || 0) >= 180000) {
+        window.updateMeliMonitorUI();
+      }
+    });
+  }
 };
 
-window.updateMeliMonitorUI = async function() {
+window.updateMeliMonitorUI = async function(options = {}) {
   const body = document.getElementById('meli-monitor-body');
   const btn = document.getElementById('meli-monitor-btn');
   const badgeCount = document.getElementById('meli-badge-count');
   if (!btn) return;
+  if (window.meliMonitorState.isUpdating) return;
+  window.meliMonitorState.isUpdating = true;
+  window.meliMonitorState.lastPollAt = Date.now();
 
   try {
     const { data: { session } } = await supabase.auth.getSession();
@@ -138871,19 +138953,28 @@ window.updateMeliMonitorUI = async function() {
     todayIso.setHours(0, 0, 0, 0);
     const startOfDay = todayIso.toISOString();
 
-    const [runsPromise, storesPromise, ordersPromise] = [
-      fetch('https://ejtjfaucnxbikrwjwwdu.supabase.co/functions/v1/sync-integrations?platform=MercadoLibre', {
-        method: 'GET',
-        headers: { 'Authorization': `Bearer ${session.access_token}` }
-      }),
-      supabase.from('merchant_integrations').select('id, comercio, platform, is_active, last_sync_at, last_sync_error, username').eq('platform', 'MercadoLibre').order('comercio', { ascending: true }),
-      supabase.from('orders').select('id, status', { count: 'exact' }).eq('external_platform', 'MercadoLibre').gte('created_at', startOfDay)
-    ];
+    const meliPanel = document.getElementById('meli-monitor-panel');
+    const isPanelVisible = Boolean(meliPanel && meliPanel.style.display && meliPanel.style.display !== 'none');
+    const hasCachedActiveRun = Boolean(window.meliMonitorState.isSyncing) ||
+      (window.meliMonitorState.lastRuns || []).some(r => r.status === 'queued' || r.status === 'in_progress');
+    const shouldFetchRuns = Boolean(options.force || isPanelVisible || hasCachedActiveRun || !window.meliMonitorState.lastRunsFetchAt || (Date.now() - window.meliMonitorState.lastRunsFetchAt >= 300000));
+
+    const runsPromise = shouldFetchRuns
+      ? fetch('https://ejtjfaucnxbikrwjwwdu.supabase.co/functions/v1/sync-integrations?platform=MercadoLibre', {
+          method: 'GET',
+          headers: { 'Authorization': `Bearer ${session.access_token}` }
+        })
+          .then(r => {
+            window.meliMonitorState.lastRunsFetchAt = Date.now();
+            return r.ok ? r.json() : { workflow_runs: window.meliMonitorState.lastRuns || [] };
+          })
+          .catch(() => ({ workflow_runs: window.meliMonitorState.lastRuns || [] }))
+      : Promise.resolve({ workflow_runs: window.meliMonitorState.lastRuns || [] });
 
     const [runsRes, storesRes, ordersRes] = await Promise.all([
-      runsPromise.then(r => r.ok ? r.json() : { workflow_runs: [] }).catch(() => ({ workflow_runs: [] })),
-      storesPromise,
-      ordersPromise
+      runsPromise,
+      supabase.from('merchant_integrations').select('id, comercio, platform, is_active, last_sync_at, last_sync_error, username').eq('platform', 'MercadoLibre').order('comercio', { ascending: true }),
+      supabase.from('orders').select('id, status', { count: 'exact' }).eq('external_platform', 'MercadoLibre').gte('created_at', startOfDay)
     ]);
 
     const runs = runsRes.workflow_runs || [];
@@ -139084,6 +139175,8 @@ window.updateMeliMonitorUI = async function() {
         </div>
       `;
     }
+  } finally {
+    window.meliMonitorState.isUpdating = false;
   }
 };
 

@@ -2198,6 +2198,7 @@ export async function renderOptirouteSupport() {
       if (!optirouteAutoPollInterval) {
         console.log(`⏱️ Iniciando monitoreo automático en tiempo real (cada 2 min) para plan ${routePlanId}`);
         optirouteAutoPollInterval = setInterval(() => {
+          if (document.hidden) return;
           const selectElem = document.getElementById('select-route-plans');
           if (!selectElem) {
             console.log(`⏱️ Deteniendo monitoreo automático porque 'select-route-plans' ya no está en el DOM.`);

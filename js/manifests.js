@@ -413,11 +413,11 @@
 
     try {
       if (db) {
-        // 1. Consultar tabla orders (Shopify y pedidos directos en WMS)
+        // 1. Consultar tabla orders (columnas livianas, sin raw_*_data ni label_base64)
         try {
           const { data: ordData, error: ordErr } = await db
             .from('orders')
-            .select('*')
+            .select('id, external_order_number, tracking_number, comercio, courier, operador, shipping_method, categoria_entrega, customer_name, shipping_city, shipping_address, estado_wms, status, external_platform, origen, sku, cantidad, item, created_at')
             .order('created_at', { ascending: false })
             .limit(600);
 
@@ -428,11 +428,11 @@
           console.warn('[Manifiestos] Error consultando tabla orders:', e);
         }
 
-        // 2. Consultar tabla envios_unificados (Envíame, Optiroute, Lightdata)
+        // 2. Consultar tabla envios_unificados (columnas livianas, sin raw_data)
         try {
           const { data: unifData, error: unifErr } = await db
             .from('envios_unificados')
-            .select('*')
+            .select('id, source_table, pedido_referencia, tracking, courier, empresa_comercio_proveedor, nombre_destinatario, comuna_destino, direccion_destino, status, global_status, created_at')
             .order('created_at', { ascending: false })
             .limit(600);
 

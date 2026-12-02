@@ -569,6 +569,7 @@
 
   // Intervalo periódico de sincronización automática en segundo plano (cada 3 minutos)
   setInterval(() => {
+    if (document.hidden) return;
     if (typeof window.loadOptirouteActiveAssignedRefs === 'function') {
       window.loadOptirouteActiveAssignedRefs({ silent: true });
     }

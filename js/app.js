@@ -2320,8 +2320,23 @@ async function init() {
 
     // Incidencias Badges Logic
     if (currentCompany) {
-      updateClientBadges(session.user.id, currentCompany);
-      setInterval(() => updateClientBadges(session.user.id, currentCompany), 60000);
+      let lastClientBadgesAt = Date.now();
+      let updatingClientBadges = false;
+      const runClientBadgesGuarded = () => {
+        if (document.hidden || updatingClientBadges) return;
+        updatingClientBadges = true;
+        lastClientBadgesAt = Date.now();
+        Promise.resolve(updateClientBadges(session.user.id, currentCompany)).finally(() => {
+          updatingClientBadges = false;
+        });
+      };
+      runClientBadgesGuarded();
+      setInterval(runClientBadgesGuarded, 180000);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && Date.now() - lastClientBadgesAt >= 120000) {
+          runClientBadgesGuarded();
+        }
+      });
     }
 
     // Popup de Encuestas en inicio de sesión (diario hasta completar)
@@ -2440,8 +2455,10 @@ async function initNotifications(userId) {
   }
 
   fetchNotifications();
-  // Set interval to poll notifications every 2 minutes
-  setInterval(fetchNotifications, 120000);
+  // Set interval to poll notifications every 3 minutes (pausado en pestañas ocultas)
+  setInterval(() => {
+    if (!document.hidden) fetchNotifications();
+  }, 180000);
 }
 
 // ==========================================
@@ -21411,17 +21428,17 @@ async function renderShipments() {
       : [];
     const showCommerceFilter = userCommerces.length > 1;
     
-    // Obtener la lista de couriers y estados únicos para este comercio en paralelo (solo envíos vigentes)
-    let courierQuery = supabase.from('envios_unificados').select('courier').eq('is_superseded', false);
-    let statusQuery = supabase.from('envios_unificados').select('status').eq('is_superseded', false);
+    const CLIENT_ENVIOS_LIST_COLS = 'id, source_table, source_id, empresa_comercio_proveedor, tracking, tracking_url, courier, status, global_status, created_at, updated_at, servicio_tipo_envio, nombre_destinatario, telefono_destino, email_cliente_destino, direccion_destino, complemento_destino, comuna_destino, pedido_referencia, is_resolved, visible_to_client, is_superseded';
+
+    // Obtener la lista de couriers y estados únicos para este comercio en 1 sola consulta sobre covering index
+    let metaQuery = supabase.from('envios_unificados').select('courier, status').eq('is_superseded', false);
     if (companyList.length > 0) {
-      courierQuery = courierQuery.in('empresa_comercio_proveedor', companyList);
-      statusQuery = statusQuery.in('empresa_comercio_proveedor', companyList);
+      metaQuery = metaQuery.in('empresa_comercio_proveedor', companyList);
     }
     
-    const [{ data: courierData }, { data: statusData }] = await Promise.all([courierQuery, statusQuery]);
-    const couriers = [...new Set((courierData || []).map(s => s.courier).filter(Boolean))].sort();
-    const originalStatuses = [...new Set((statusData || []).map(s => s.status).filter(Boolean))].sort();
+    const { data: metaData } = await metaQuery;
+    const couriers = [...new Set((metaData || []).map(s => s.courier).filter(Boolean))].sort();
+    const originalStatuses = [...new Set((metaData || []).map(s => s.status).filter(Boolean))].sort();
 
     const formatYMD = (d) => {
       const y = d.getFullYear();
@@ -21930,7 +21947,7 @@ async function renderShipments() {
         // 2. Query paginada y filtrada para la tabla (solo envíos vigentes, excluyendo etiquetas duplicadas/reemplazadas)
         let query = supabase
           .from('envios_unificados')
-          .select('*', { count: 'exact' })
+          .select(CLIENT_ENVIOS_LIST_COLS, { count: 'exact' })
           .eq('is_superseded', false);
 
         query = applyVisibilityRulesToQuery(query, rules);
@@ -22315,7 +22332,7 @@ async function renderShipments() {
 
         let query = supabase
           .from('envios_unificados')
-          .select('*')
+          .select(CLIENT_ENVIOS_LIST_COLS)
           .eq('is_superseded', false);
 
         query = applyVisibilityRulesToQuery(query, rules);
@@ -22482,7 +22499,20 @@ window.copyShipmentSupportSummary = function(btnEl) {
   }
 };
 
-function showShipmentDetailsModal(shipment) {
+async function showShipmentDetailsModal(shipment) {
+  if (shipment && shipment.raw_data === undefined && shipment.id) {
+    try {
+      const { data: rawRow } = await supabase
+        .from('envios_unificados')
+        .select('raw_data')
+        .eq('id', shipment.id)
+        .maybeSingle();
+      shipment.raw_data = rawRow ? rawRow.raw_data : null;
+    } catch (_) {
+      shipment.raw_data = null;
+    }
+  }
+
   let modal = document.getElementById('modal-shipment-detail');
   if (modal) modal.remove();
 

@@ -97,29 +97,38 @@ serve(async (req) => {
     
     console.log(`Triggering GitHub Action workflow: ${workflowFile} for mode ${mode || 'individual'}...`)
     
-    // Ejecutar trigger en GitHub Actions con los inputs correspondientes
-    const githubRes = await fetch(`https://api.github.com/repos/stockachile/stocka-wms/actions/workflows/${workflowFile}/dispatches`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${githubPat}`,
-        'Accept': 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'Supabase-Edge-Function'
-      },
-      body: JSON.stringify({
-        ref: 'main',
-        inputs: {
-          mode: mode || 'individual',
-          orderId: orderId || '',
-          limit: String(limit || '10'),
-          orderIds: orderIds || ''
-        }
-      })
+    // Ejecutar trigger en GitHub Actions con reintentos ante errores 5xx transitorios de GitHub
+    const dispatchPayload = JSON.stringify({
+      ref: 'main',
+      inputs: {
+        mode: mode || 'individual',
+        orderId: orderId || '',
+        limit: String(limit || '10'),
+        orderIds: orderIds || ''
+      }
     })
 
-    if (!githubRes.ok) {
-      const errText = await githubRes.text()
-      return new Response(JSON.stringify({ error: `GitHub API error: ${githubRes.status} - ${errText}` }), {
+    let githubRes: Response | null = null
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      githubRes = await fetch(`https://api.github.com/repos/stockachile/stocka-wms/actions/workflows/${workflowFile}/dispatches`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${githubPat}`,
+          'Accept': 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'User-Agent': 'Supabase-Edge-Function'
+        },
+        body: dispatchPayload
+      })
+      if (githubRes.ok || githubRes.status < 500 || attempt === 3) break
+      console.warn(`GitHub workflow_dispatch devolvió ${githubRes.status} (intento ${attempt}/3). Reintentando...`)
+      await new Promise((r) => setTimeout(r, attempt * 1200))
+    }
+
+    if (!githubRes || !githubRes.ok) {
+      const errText = githubRes ? await githubRes.text() : 'Sin respuesta'
+      const errStatus = githubRes ? githubRes.status : 500
+      return new Response(JSON.stringify({ error: `GitHub API error: ${errStatus} - ${errText}` }), {
         status: 502,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' }
       })
