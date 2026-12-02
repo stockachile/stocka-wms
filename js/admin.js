@@ -22486,8 +22486,15 @@ window.getSucursalFromWarehouseId = getSucursalFromWarehouseId;
 
 window.isOrderMissingTracking = function(order, overrides = {}) {
   if (!order) return false;
-  const agenda = (overrides.agenda !== undefined ? overrides.agenda : order.agenda) || '';
-  const operador = (overrides.operador !== undefined ? overrides.operador : order.operador) || '';
+  const effCat = typeof window.getOrderEffectiveCategoriaEntrega === 'function'
+    ? window.getOrderEffectiveCategoriaEntrega(order)
+    : String(order.categoria_entrega || '').toUpperCase().trim();
+  if (effCat === 'RETIRO' || effCat === 'SHOP POINT (POS)' || effCat === 'SHOP POINT' || effCat === 'POS') {
+    return false;
+  }
+
+  const agenda = (overrides.agenda !== undefined && overrides.agenda !== '' ? overrides.agenda : order.agenda) || '';
+  const operador = (overrides.operador !== undefined && overrides.operador !== '' ? overrides.operador : order.operador) || '';
   const courier = order.courier || '';
   const shipMethod = order.shipping_method || '';
 
@@ -22507,80 +22514,403 @@ window.isOrderMissingTracking = function(order, overrides = {}) {
     return false;
   }
 
-  const resolvedTrack = window.resolveOrderTracking ? window.resolveOrderTracking(order) : (order.tracking_number || '');
-  return !resolvedTrack || String(resolvedTrack).trim() === '' || String(resolvedTrack).trim().toLowerCase() === 'no informado';
-};
+  const isBlankTrack = (val) => {
+    const clean = String(val || '').trim().toLowerCase();
+    return !clean || clean === 'no informado' || clean === 'noinformado' || clean === 'null' || clean === 'undefined' || clean === 'n/a' || clean === '-' || clean === 'sin información' || clean === 'sin informacion';
+  };
 
-window.renderBulkOrdersSummaryListHtml = function(selectedOrders) {
-  if (!selectedOrders || selectedOrders.length === 0) {
-    return `<div style="color: var(--color-text-muted); font-size: 0.85rem; text-align: center; padding: 1.5rem;">No hay pedidos seleccionados.</div>`;
+  const resolvedTrack = window.resolveOrderTracking ? window.resolveOrderTracking(order) : (order.tracking_number || '');
+  if (!isBlankTrack(resolvedTrack)) return false;
+
+  // Pedido secundario consolidado hereda el tracking del pedido principal si ya existe
+  if (typeof window.isConsolidatedSecondaryOrder === 'function' && window.isConsolidatedSecondaryOrder(order)) {
+    const consInfo = typeof window.getOrderConsolidationInfo === 'function' ? window.getOrderConsolidationInfo(order) : null;
+    if (consInfo?.primaryOrderId && Array.isArray(window.loadedOrders)) {
+      const primaryOrd = window.loadedOrders.find(o => String(o.id) === String(consInfo.primaryOrderId));
+      const primaryTrack = primaryOrd ? (window.resolveOrderTracking ? window.resolveOrderTracking(primaryOrd) : primaryOrd.tracking_number) : '';
+      if (!isBlankTrack(primaryTrack)) return false;
+    }
   }
 
+  return true;
+};
+
+// =========================================================================
+// SISTEMA VISUAL DE MODALES POR ETAPA WMS + SYNC DE TRACKING PRE-PICKER
+// =========================================================================
+
+window.WMS_STAGE_UI_META = {
+  'En procesamiento': {
+    themeClass: 'wms-stage-theme-procesamiento',
+    accent: '#0284c7',
+    icon: 'ri-inbox-archive-line',
+    eyebrow: 'Etapa 1 · Bandeja de Ingreso',
+    title: 'Mover a En procesamiento',
+    subtitle: 'Devuelve o mantiene los pedidos en revisión operativa antes del picking.',
+    pipelineStep: 1,
+    confirmText: 'Confirmar En procesamiento',
+    confirmIcon: 'ri-inbox-archive-line'
+  },
+  'En preparación': {
+    themeClass: 'wms-stage-theme-preparacion',
+    accent: '#4f46e5',
+    icon: 'ri-send-plane-2-line',
+    eyebrow: 'Etapa 2 · Preparación y Picker',
+    title: 'Enviar a Preparación (Picker)',
+    subtitle: 'Asigna sucursal, bodega de stock, agenda y operador antes de enviar a picking.',
+    pipelineStep: 2,
+    confirmText: 'Enviar al Picker',
+    confirmIcon: 'ri-send-plane-2-line'
+  },
+  'Pickeado': {
+    themeClass: 'wms-stage-theme-pickeado',
+    accent: '#16a34a',
+    icon: 'ri-checkbox-multiple-line',
+    eyebrow: 'Etapa 3 · Armado Completado',
+    title: 'Marcar como Pickeado',
+    subtitle: 'Confirma que los pedidos fueron preparados y embalados para salida.',
+    pipelineStep: 3,
+    confirmText: 'Marcar como Pickeado',
+    confirmIcon: 'ri-checkbox-circle-line'
+  },
+  'Listo para retiro': {
+    themeClass: 'wms-stage-theme-retiro',
+    accent: '#7c3aed',
+    icon: 'ri-store-2-line',
+    eyebrow: 'Etapa Retiro · Mesón Sucursal',
+    title: 'Pasar a Listo para retiro',
+    subtitle: 'Rebaja el stock físico y habilita el retiro presencial en mesón.',
+    pipelineStep: null,
+    confirmText: 'Habilitar en Mesón',
+    confirmIcon: 'ri-store-2-line'
+  },
+  'Despachado': {
+    themeClass: 'wms-stage-theme-despachado',
+    accent: '#059669',
+    icon: 'ri-truck-line',
+    eyebrow: 'Etapa 4 · Salida y Stock',
+    title: 'Confirmar Despacho',
+    subtitle: 'Valida bodega física, registra salida en Kardex y despacha al courier.',
+    pipelineStep: 4,
+    confirmText: 'Confirmar Despacho',
+    confirmIcon: 'ri-truck-line'
+  },
+  'Entregado': {
+    themeClass: 'wms-stage-theme-entregado',
+    accent: '#047857',
+    icon: 'ri-verified-badge-fill',
+    eyebrow: 'Etapa 5 · Cierre Definitivo',
+    title: 'Marcar como Entregado',
+    subtitle: 'Cierra y sella la trazabilidad final del pedido como entregado al cliente.',
+    pipelineStep: 5,
+    confirmText: 'Marcar Entregado',
+    confirmIcon: 'ri-verified-badge-fill'
+  },
+  'Incidencia': {
+    themeClass: 'wms-stage-theme-incidencia',
+    accent: '#ea580c',
+    icon: 'ri-error-warning-line',
+    eyebrow: 'Gestión de Excepciones',
+    title: 'Mover a Incidencia',
+    subtitle: 'Marca los pedidos con novedad operativa para seguimiento y resolución.',
+    pipelineStep: null,
+    confirmText: 'Registrar en Incidencia',
+    confirmIcon: 'ri-error-warning-line'
+  },
+  'Cancelado': {
+    themeClass: 'wms-stage-theme-cancelado',
+    accent: '#dc2626',
+    icon: 'ri-close-circle-line',
+    eyebrow: 'Anulación de Pedidos',
+    title: 'Cancelar Pedidos en WMS',
+    subtitle: 'Anula los pedidos seleccionados y los retira del flujo activo de despacho.',
+    pipelineStep: null,
+    confirmText: 'Confirmar Cancelación',
+    confirmIcon: 'ri-close-circle-line'
+  },
+  'Archivado': {
+    themeClass: 'wms-stage-theme-archivado',
+    accent: '#475569',
+    icon: 'ri-archive-2-line',
+    eyebrow: 'Archivo Histórico',
+    title: 'Archivar Pedidos',
+    subtitle: 'Retira los pedidos de la bandeja operativa activa sin eliminar su historial.',
+    pipelineStep: null,
+    confirmText: 'Archivar Pedidos',
+    confirmIcon: 'ri-archive-2-line'
+  },
+  'picking_info': {
+    themeClass: 'wms-stage-theme-preparacion',
+    accent: '#4f46e5',
+    icon: 'ri-edit-box-line',
+    eyebrow: 'Asignación Masiva · Logística',
+    title: 'Picking e Info Logística',
+    subtitle: 'Actualiza sucursal, bodega de stock, agenda, operador y fecha sin cambiar de etapa.',
+    pipelineStep: null,
+    confirmText: 'Guardar Cambios',
+    confirmIcon: 'ri-save-line'
+  },
+  'agenda': {
+    themeClass: 'wms-stage-theme-warning',
+    accent: '#d97706',
+    icon: 'ri-calendar-check-line',
+    eyebrow: 'Asignación Masiva',
+    title: 'Asignar Agenda de Preparación',
+    subtitle: 'Define la agenda logística para los pedidos seleccionados.',
+    pipelineStep: null,
+    confirmText: 'Guardar Agenda',
+    confirmIcon: 'ri-check-line'
+  },
+  'operador': {
+    themeClass: 'wms-stage-theme-procesamiento',
+    accent: '#0284c7',
+    icon: 'ri-truck-line',
+    eyebrow: 'Asignación Masiva',
+    title: 'Asignar Operador / Courier',
+    subtitle: 'Asigna el transportista u operador logístico a los pedidos seleccionados.',
+    pipelineStep: null,
+    confirmText: 'Guardar Operador',
+    confirmIcon: 'ri-check-line'
+  },
+  'categoria': {
+    themeClass: 'wms-stage-theme-retiro',
+    accent: '#7c3aed',
+    icon: 'ri-arrow-left-right-line',
+    eyebrow: 'Asignación Masiva',
+    title: 'Categoría de Entrega',
+    subtitle: 'Clasifica los pedidos entre Distribución, Retiro, Logística Inversa o Shop Point.',
+    pipelineStep: null,
+    confirmText: 'Guardar Categoría',
+    confirmIcon: 'ri-check-line'
+  },
+  'bodega_stock': {
+    themeClass: 'wms-stage-theme-despachado',
+    accent: '#059669',
+    icon: 'ri-archive-line',
+    eyebrow: 'Inventario y Kardex',
+    title: 'Cambiar Bodega de Stock',
+    subtitle: 'Reasigna la bodega de descuento de inventario con cuadratura automática.',
+    pipelineStep: null,
+    confirmText: 'Guardar y Cuadrar',
+    confirmIcon: 'ri-check-line'
+  }
+};
+
+window.getWmsStageUiMeta = function(stageKey) {
+  return window.WMS_STAGE_UI_META[stageKey] || {
+    themeClass: 'wms-stage-theme-preparacion',
+    accent: '#4f46e5',
+    icon: 'ri-exchange-line',
+    eyebrow: 'Cambio de Etapa WMS',
+    title: stageKey || 'Actualizar Estado',
+    subtitle: 'Confirma los detalles antes de aplicar el cambio de estado.',
+    pipelineStep: null,
+    confirmText: 'Confirmar',
+    confirmIcon: 'ri-check-line'
+  };
+};
+
+window.renderWmsStageModalHeaderHtml = function(stageKey, selectedOrders, customOpts = {}) {
+  const esc = typeof window.escapeHtml === 'function' ? window.escapeHtml : (s => String(s ?? ''));
+  const meta = window.getWmsStageUiMeta(stageKey);
+  const ordersArr = Array.isArray(selectedOrders) ? selectedOrders : [];
+  const count = ordersArr.length;
+  const totalUnits = ordersArr.reduce((sum, o) => {
+    const q = Number(o.cantidad) || (o.order_items ? o.order_items.reduce((s, it) => s + (Number(it.quantity) || 1), 0) : 1);
+    return sum + q;
+  }, 0);
+  const uniqueMerchants = [...new Set(ordersArr.map(o => o.comercio).filter(Boolean))];
+  const title = customOpts.title || meta.title;
+  const subtitle = customOpts.subtitle || meta.subtitle;
+  const eyebrow = customOpts.eyebrow || meta.eyebrow;
+  const icon = customOpts.icon || meta.icon;
+  const pipelineStep = customOpts.pipelineStep !== undefined ? customOpts.pipelineStep : meta.pipelineStep;
+
+  let trackingKpiHtml = '';
+  if (customOpts.showTrackingKpi && count > 0) {
+    const missingCount = typeof customOpts.missingCount === 'number'
+      ? customOpts.missingCount
+      : ordersArr.filter(o => window.isOrderMissingTracking ? window.isOrderMissingTracking(o) : false).length;
+    trackingKpiHtml = missingCount > 0
+      ? `<span id="wms-stage-header-track-kpi" class="wms-stage-kpi-pill is-warn" title="Pedidos sin tracking asociado para confirmación de etiqueta en Picker">
+           <i class="ri-alert-fill"></i> <span>${missingCount} sin tracking</span>
+         </span>`
+      : `<span id="wms-stage-header-track-kpi" class="wms-stage-kpi-pill is-ok" title="Todos los pedidos cuentan con tracking o etiqueta interna">
+           <i class="ri-checkbox-circle-fill"></i> <span>${count === 1 ? 'Tracking listo' : '100% con tracking'}</span>
+         </span>`;
+  }
+
+  let extraKpiHtml = customOpts.extraKpiHtml || '';
+
+  let stepperHtml = '';
+  if (pipelineStep && pipelineStep >= 1 && pipelineStep <= 5) {
+    const steps = [
+      { n: 1, label: 'Procesamiento' },
+      { n: 2, label: 'Preparación (Picker)' },
+      { n: 3, label: 'Pickeado' },
+      { n: 4, label: 'Despachado' },
+      { n: 5, label: 'Entregado' }
+    ];
+    stepperHtml = `
+      <div class="wms-stage-stepper" aria-label="Flujo de etapas WMS">
+        ${steps.map((st, idx) => {
+          const cls = st.n < pipelineStep ? 'is-done' : (st.n === pipelineStep ? 'is-active' : '');
+          const stepIcon = st.n < pipelineStep ? '<i class="ri-check-line"></i>' : `<span>${st.n}</span>`;
+          return `
+            <span class="wms-stage-step ${cls}">${stepIcon} ${st.label}</span>
+            ${idx < steps.length - 1 ? '<i class="ri-arrow-right-s-line wms-stage-step-arrow"></i>' : ''}
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  return `
+    <div class="wms-stage-header">
+      <div class="wms-stage-header-top">
+        <div class="wms-stage-title-wrap">
+          <div class="wms-stage-icon-box"><i class="${icon}"></i></div>
+          <div class="wms-stage-title-text">
+            <div class="wms-stage-eyebrow">${esc(eyebrow)}</div>
+            <h3 class="wms-stage-title">${esc(title)}</h3>
+            <p class="wms-stage-subtitle">${subtitle}</p>
+          </div>
+        </div>
+        <div class="wms-stage-kpis">
+          <span class="wms-stage-kpi-pill">
+            <i class="ri-shopping-bag-3-line"></i> ${count} ${count === 1 ? 'pedido' : 'pedidos'}
+          </span>
+          <span class="wms-stage-kpi-pill">
+            <i class="ri-box-3-line"></i> ${totalUnits.toLocaleString('es-CL')} un.
+          </span>
+          ${uniqueMerchants.length > 0 ? `
+            <span class="wms-stage-kpi-pill" title="${esc(uniqueMerchants.join(', '))}">
+              <i class="ri-store-line"></i> ${uniqueMerchants.length === 1 ? esc(uniqueMerchants[0]) : `${uniqueMerchants.length} comercios`}
+            </span>
+          ` : ''}
+          ${trackingKpiHtml}
+          ${extraKpiHtml}
+        </div>
+      </div>
+      ${stepperHtml}
+    </div>
+  `;
+};
+
+window.renderBulkOrdersSummaryListHtml = function(selectedOrders, options = {}) {
+  if (!selectedOrders || selectedOrders.length === 0) {
+    return `<div style="color: var(--color-text-muted); font-size: 0.84rem; text-align: center; padding: 2rem 1rem;">No hay pedidos seleccionados.</div>`;
+  }
+
+  const esc = typeof window.escapeHtml === 'function' ? window.escapeHtml : (s => String(s ?? ''));
   const totalUnits = selectedOrders.reduce((sum, order) => {
     const q = Number(order.cantidad) || (order.order_items ? order.order_items.reduce((s, it) => s + (Number(it.quantity) || 1), 0) : 1);
     return sum + q;
   }, 0);
 
-  const filterInputHtml = selectedOrders.length > 3 ? `
-    <div style="margin-bottom: 0.45rem;">
-      <input type="text" placeholder="🔍 Filtrar en la lista..." oninput="window.filterBulkModalSummary(this.value)" style="width: 100%; padding: 0.25rem 0.5rem; font-size: 0.75rem; border: 1px solid var(--color-border, #cbd5e1); border-radius: 4px; background: var(--color-surface, #ffffff); color: var(--color-text-main, #0f172a); box-sizing: border-box;">
+  let missingCount = 0;
+  let withTrackCount = 0;
+  const orderEvalMap = new Map();
+
+  selectedOrders.forEach(order => {
+    const isMissing = window.isOrderMissingTracking ? window.isOrderMissingTracking(order, options.trackingOverrides || {}) : false;
+    if (isMissing) missingCount++;
+    else withTrackCount++;
+    orderEvalMap.set(order.id, { isMissing });
+  });
+
+  const showTrackingChips = options.showTrackingFilters !== false && selectedOrders.length > 1 && missingCount > 0;
+  const filterChipsHtml = showTrackingChips ? `
+    <div class="wms-summary-filters" id="bulk-modal-summary-chips">
+      <button type="button" class="wms-summary-chip is-active" data-track-filter="all" onclick="window.setBulkModalSummaryTrackFilter('all')">
+        Todos (${selectedOrders.length})
+      </button>
+      <button type="button" class="wms-summary-chip is-missing-chip" data-track-filter="missing" onclick="window.setBulkModalSummaryTrackFilter('missing')">
+        <i class="ri-alert-line"></i> Sin tracking (${missingCount})
+      </button>
+      ${withTrackCount > 0 ? `
+        <button type="button" class="wms-summary-chip" data-track-filter="ok" onclick="window.setBulkModalSummaryTrackFilter('ok')">
+          <i class="ri-checkbox-circle-line"></i> Con tracking (${withTrackCount})
+        </button>
+      ` : ''}
     </div>
   ` : '';
 
+  const filterInputHtml = selectedOrders.length > 2 ? `
+    <div class="wms-summary-search-wrap">
+      <i class="ri-search-line wms-search-icon"></i>
+      <input id="bulk-modal-summary-search" class="wms-summary-search-input" type="text" placeholder="Filtrar por #, cliente, comercio, comuna o tracking..." oninput="window.filterBulkModalSummary(this.value)">
+    </div>
+  ` : '';
+
+  const stagePillColors = {
+    'En procesamiento': { bg: 'rgba(2, 132, 199, 0.12)', fg: '#0369a1' },
+    'En preparación': { bg: 'rgba(245, 158, 11, 0.14)', fg: '#b45309' },
+    'Pickeado': { bg: 'rgba(22, 163, 74, 0.12)', fg: '#15803d' },
+    'Listo para retiro': { bg: 'rgba(124, 58, 237, 0.12)', fg: '#6d28d9' },
+    'Despachado': { bg: 'rgba(5, 150, 105, 0.12)', fg: '#047857' },
+    'Entregado': { bg: 'rgba(4, 120, 87, 0.14)', fg: '#065f46' },
+    'Incidencia': { bg: 'rgba(234, 88, 12, 0.14)', fg: '#c2410c' },
+    'Cancelado': { bg: 'rgba(220, 38, 38, 0.12)', fg: '#b91c1c' },
+    'Archivado': { bg: 'rgba(100, 116, 139, 0.14)', fg: '#475569' }
+  };
+
   const ordersListHtml = selectedOrders.map(order => {
-    const orderNo = order.external_order_number || (`#${order.id.split('-')[0]}`);
+    const orderNo = order.external_order_number || (`#${String(order.id || '').split('-')[0]}`);
     const comercio = order.comercio || 'Comercio';
     const customer = order.customer_name || 'Sin cliente registrado';
     const shippingMethod = order.shipping_method || order.raw_shopify_data?.shipping_lines?.[0]?.title || 'Por definir';
     const shippingCity = order.shipping_city || order.raw_shopify_data?.shipping_address?.city || 'Por definir';
-    const city = shippingCity;
-    const currentAgenda = order.agenda 
-      ? `<span style="background: rgba(255,152,0,0.12); color: #b45309; padding: 1px 5px; border-radius: 3px; font-weight: 600; font-size: 0.68rem;" title="Agenda actual"><i class="ri-calendar-line"></i> ${window.escapeHtml(order.agenda)}</span>` 
-      : '<span style="color: var(--color-text-muted, #94a3b8); font-size: 0.68rem;"><i class="ri-calendar-line"></i> Sin agenda</span>';
-    const currentOp = order.operador 
-      ? `<span style="background: rgba(0,188,212,0.12); color: #0e7490; padding: 1px 5px; border-radius: 3px; font-weight: 600; font-size: 0.68rem;" title="Operador actual"><i class="ri-truck-line"></i> ${window.escapeHtml(order.operador)}</span>` 
-      : '<span style="color: var(--color-text-muted, #94a3b8); font-size: 0.68rem;"><i class="ri-truck-line"></i> Sin operador</span>';
-    const currentSucursal = order.sucursal_pickeo 
-      ? `<span style="background: rgba(147,51,234,0.12); color: #7e22ce; padding: 1px 5px; border-radius: 3px; font-weight: 600; font-size: 0.68rem;" title="Sucursal actual"><i class="ri-store-2-line"></i> ${window.escapeHtml(order.sucursal_pickeo)}</span>`
+    const currentStage = order.estado_wms || 'En procesamiento';
+    const stCol = stagePillColors[currentStage] || { bg: 'rgba(100, 116, 139, 0.12)', fg: '#475569' };
+
+    const currentAgenda = order.agenda
+      ? `<span style="background: rgba(245,158,11,0.13); color: #b45309; padding: 1px 5px; border-radius: 4px; font-weight: 700; font-size: 0.67rem; white-space: nowrap;" title="Agenda actual"><i class="ri-calendar-line"></i> ${esc(order.agenda)}</span>`
+      : '<span style="color: var(--color-text-muted, #94a3b8); font-size: 0.67rem; white-space: nowrap;"><i class="ri-calendar-line"></i> Sin agenda</span>';
+    const currentOp = order.operador
+      ? `<span style="background: rgba(6,182,212,0.13); color: #0e7490; padding: 1px 5px; border-radius: 4px; font-weight: 700; font-size: 0.67rem; white-space: nowrap;" title="Operador actual"><i class="ri-truck-line"></i> ${esc(order.operador)}</span>`
+      : '<span style="color: var(--color-text-muted, #94a3b8); font-size: 0.67rem; white-space: nowrap;"><i class="ri-truck-line"></i> Sin operador</span>';
+    const currentSucursal = order.sucursal_pickeo
+      ? `<span style="background: rgba(147,51,234,0.12); color: #7e22ce; padding: 1px 5px; border-radius: 4px; font-weight: 600; font-size: 0.67rem; white-space: nowrap;" title="Sucursal actual"><i class="ri-store-2-line"></i> ${esc(order.sucursal_pickeo)}</span>`
       : '';
     const itemWhId = (order.order_items || []).find(it => it.warehouse_id)?.warehouse_id;
     const itemWhName = itemWhId ? getWarehouseNameFromId(itemWhId) : '';
     const currentBodegaStock = (itemWhName && itemWhName !== order.sucursal_pickeo && itemWhId !== getWarehouseIdFromSucursal(order.sucursal_pickeo))
-      ? `<span style="background: rgba(5,150,105,0.12); color: #059669; padding: 1px 5px; border-radius: 3px; font-weight: 600; font-size: 0.68rem;" title="Bodega de descuento de stock"><i class="ri-archive-line"></i> Stock: ${window.escapeHtml(itemWhName)}</span>`
+      ? `<span style="background: rgba(5,150,105,0.12); color: #059669; padding: 1px 5px; border-radius: 4px; font-weight: 600; font-size: 0.67rem; white-space: nowrap;" title="Bodega de descuento de stock"><i class="ri-archive-line"></i> Stock: ${esc(itemWhName)}</span>`
       : '';
     const currentFecha = order.fecha_procesamiento
-      ? `<span style="background: rgba(16,185,129,0.12); color: #047857; padding: 1px 5px; border-radius: 3px; font-weight: 600; font-size: 0.68rem;" title="Fecha de procesamiento"><i class="ri-time-line"></i> ${window.escapeHtml(order.fecha_procesamiento)}</span>`
+      ? `<span style="background: rgba(16,185,129,0.12); color: #047857; padding: 1px 5px; border-radius: 4px; font-weight: 600; font-size: 0.67rem; white-space: nowrap;" title="Fecha de procesamiento"><i class="ri-time-line"></i> ${esc(order.fecha_procesamiento)}</span>`
       : '';
     const qty = Number(order.cantidad) || (order.order_items ? order.order_items.reduce((s, it) => s + (Number(it.quantity) || 1), 0) : 1);
 
-    const isMissingTrack = window.isOrderMissingTracking ? window.isOrderMissingTracking(order) : false;
+    const isMissingTrack = orderEvalMap.get(order.id)?.isMissing || false;
     const resolvedTrack = window.resolveOrderTracking ? window.resolveOrderTracking(order) : (order.tracking_number || '');
     const trackBadgeHtml = isMissingTrack
-      ? `<span style="background: rgba(239, 68, 68, 0.12); color: #dc2626; padding: 1px 5px; border-radius: 3px; font-weight: 700; font-size: 0.68rem; display: inline-flex; align-items: center; gap: 3px;" title="Sin número de tracking"><i class="ri-alert-line"></i> Sin Tracking</span>`
+      ? `<span class="wms-order-track-pill" style="background: rgba(239, 68, 68, 0.12); color: #dc2626;" title="Sin número de tracking asociado para confirmación de etiqueta"><i class="ri-alert-fill"></i> Sin Tracking</span>`
       : (resolvedTrack && resolvedTrack !== '-' && resolvedTrack.toLowerCase() !== 'no informado'
-        ? `<span style="background: rgba(16, 185, 129, 0.12); color: #047857; padding: 1px 5px; border-radius: 3px; font-weight: 600; font-size: 0.68rem; display: inline-flex; align-items: center; gap: 3px;" title="Tracking: ${window.escapeHtml(resolvedTrack)}"><i class="ri-barcode-line"></i> ${window.escapeHtml(resolvedTrack.length > 15 ? resolvedTrack.substring(0, 15) + '...' : resolvedTrack)}</span>`
-        : `<span style="background: rgba(99, 102, 241, 0.1); color: #4338ca; padding: 1px 5px; border-radius: 3px; font-weight: 600; font-size: 0.68rem; display: inline-flex; align-items: center; gap: 3px;" title="Tracking no requerido o interno"><i class="ri-checkbox-circle-line"></i> Tracking Interno</span>`);
+        ? `<span class="wms-order-track-pill" style="background: rgba(16, 185, 129, 0.12); color: #047857;" title="Tracking: ${esc(resolvedTrack)}"><i class="ri-barcode-line"></i> ${esc(resolvedTrack.length > 16 ? resolvedTrack.substring(0, 16) + '…' : resolvedTrack)}</span>`
+        : `<span class="wms-order-track-pill" style="background: rgba(99, 102, 241, 0.12); color: #4338ca;" title="Tracking interno / no requerido"><i class="ri-checkbox-circle-line"></i> Interno</span>`);
 
     let itemsDetailHtml = '';
     if (selectedOrders.length === 1 && order.order_items && order.order_items.length > 0) {
       itemsDetailHtml = `
-        <div style="margin-top: 0.45rem; padding-top: 0.4rem; border-top: 1px dashed var(--color-border, #e2e8f0); display: flex; flex-direction: column; gap: 0.25rem;">
+        <div style="margin-top: 0.35rem; padding-top: 0.4rem; border-top: 1px dashed var(--color-border, #e2e8f0); display: flex; flex-direction: column; gap: 0.25rem;">
           <div style="display: flex; justify-content: space-between; align-items: center;">
-            <span style="font-size: 0.68rem; font-weight: 700; color: var(--color-text-muted, #64748b); text-transform: uppercase; letter-spacing: 0.3px;">Ítems del Pedido (${order.order_items.length}):</span>
-            <span style="font-size: 0.68rem; color: var(--color-text-muted, #64748b); font-weight: 600;">Total: ${qty} un.</span>
+            <span style="font-size: 0.68rem; font-weight: 800; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.04em;">Ítems del Pedido (${order.order_items.length})</span>
+            <span style="font-size: 0.69rem; color: var(--color-text-muted); font-weight: 700;">Total: ${qty} un.</span>
           </div>
-          <div style="max-height: 140px; overflow-y: auto; display: flex; flex-direction: column; gap: 0.25rem; padding-right: 2px;">
+          <div style="max-height: 185px; overflow-y: auto; display: flex; flex-direction: column; gap: 0.25rem; padding-right: 2px;">
             ${order.order_items.map(item => {
               const pName = item.products?.name || item.name || 'Producto';
               const pSku = item.products?.sku || item.sku || 'Sin SKU';
               const iQty = item.quantity || 1;
               return `
-                <div style="display: flex; justify-content: space-between; align-items: center; background: rgba(0,0,0,0.02); padding: 0.25rem 0.45rem; border-radius: 4px; font-size: 0.72rem; gap: 0.5rem; border: 1px solid rgba(0,0,0,0.04);">
-                  <div style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 210px;" title="${window.escapeHtml(pName)}">
-                    <span style="font-family: monospace; font-weight: 700; color: var(--color-primary, #4f46e5);">${window.escapeHtml(pSku)}</span>
-                    <span style="color: var(--color-text-muted, #64748b); margin-left: 4px;">${window.escapeHtml(pName)}</span>
+                <div style="display: flex; justify-content: space-between; align-items: center; background: var(--color-bg); padding: 0.28rem 0.5rem; border-radius: 6px; font-size: 0.72rem; gap: 0.5rem; border: 1px solid var(--color-border);">
+                  <div style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0;" title="${esc(pSku)} — ${esc(pName)}">
+                    <span style="font-family: monospace; font-weight: 700; color: var(--color-primary, #4f46e5);">${esc(pSku)}</span>
+                    <span style="color: var(--color-text-muted); margin-left: 5px;">${esc(pName)}</span>
                   </div>
-                  <span style="font-weight: 700; color: var(--color-text-main, #1e293b); white-space: nowrap;">x${iQty}</span>
+                  <span style="font-weight: 800; color: var(--color-text-main); white-space: nowrap; background: var(--color-surface); padding: 1px 6px; border-radius: 4px; border: 1px solid var(--color-border);">x${iQty}</span>
                 </div>
               `;
             }).join('')}
@@ -22590,44 +22920,50 @@ window.renderBulkOrdersSummaryListHtml = function(selectedOrders) {
     }
 
     return `
-      <div class="bulk-order-summary-item" style="background: var(--color-surface, #ffffff); border: 1px solid var(--color-border, #e2e8f0); border-radius: 6px; padding: 0.45rem 0.6rem; margin-bottom: 0.35rem; font-size: 0.8rem; box-shadow: 0 1px 2px rgba(0,0,0,0.03); display: flex; flex-direction: column; gap: 0.2rem;">
-        <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;">
-          <span style="font-family: monospace; font-weight: 700; color: var(--color-primary, #2563eb); font-size: 0.82rem; letter-spacing: 0.3px;">
-            ${window.escapeHtml(orderNo)}
-          </span>
-          <span style="font-size: 0.68rem; font-weight: 600; background: rgba(99,102,241,0.1); color: #4f46e5; padding: 1px 5px; border-radius: 4px; text-transform: uppercase; white-space: nowrap;">
-            ${window.escapeHtml(comercio)}
+      <div class="bulk-order-summary-item wms-order-card ${isMissingTrack ? 'is-missing-tracking' : ''}" data-order-id="${esc(order.id)}" data-missing-tracking="${isMissingTrack ? '1' : '0'}">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.4rem;">
+          <div style="display: flex; align-items: center; gap: 0.38rem; min-width: 0;">
+            <span style="font-family: monospace; font-weight: 800; color: var(--color-primary, #2563eb); font-size: 0.82rem; letter-spacing: 0.2px; white-space: nowrap;">
+              ${esc(orderNo)}
+            </span>
+            <span style="font-size: 0.63rem; font-weight: 700; background: ${stCol.bg}; color: ${stCol.fg}; padding: 1px 5px; border-radius: 4px; white-space: nowrap;">
+              ${esc(currentStage)}
+            </span>
+          </div>
+          <span style="font-size: 0.66rem; font-weight: 700; background: rgba(99,102,241,0.1); color: #4f46e5; padding: 1px 6px; border-radius: 4px; text-transform: uppercase; white-space: nowrap; max-width: 130px; overflow: hidden; text-overflow: ellipsis;" title="${esc(comercio)}">
+            ${esc(comercio)}
           </span>
         </div>
-        <div style="display: flex; justify-content: space-between; align-items: center; color: var(--color-text-muted, #64748b); font-size: 0.72rem; gap: 0.5rem;">
-          <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px;" title="Cliente: ${window.escapeHtml(customer)}">
-            <i class="ri-user-3-line" style="font-size: 0.72rem;"></i> ${window.escapeHtml(customer)}
+        <div style="display: flex; justify-content: space-between; align-items: center; color: var(--color-text-muted); font-size: 0.72rem; gap: 0.5rem; min-width: 0;">
+          <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0;" title="Cliente: ${esc(customer)}">
+            <i class="ri-user-3-line" style="font-size: 0.72rem;"></i> ${esc(customer)}
           </span>
           ${order.shipping_address ? `
-            <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 120px; font-size: 0.68rem;" title="Dirección: ${window.escapeHtml(order.shipping_address)}">
-              ${window.escapeHtml(order.shipping_address)}
+            <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 44%; font-size: 0.68rem; text-align: right;" title="Dirección: ${esc(order.shipping_address)}">
+              ${esc(order.shipping_address)}
             </span>
           ` : ''}
         </div>
-        <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.4rem; background: rgba(99, 102, 241, 0.05); border: 1px solid rgba(99, 102, 241, 0.15); border-radius: 4px; padding: 0.22rem 0.45rem; font-size: 0.72rem; margin: 1px 0;">
-          <span style="font-weight: 600; color: #4338ca; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 175px; display: inline-flex; align-items: center; gap: 0.25rem;" title="Método de Envío: ${window.escapeHtml(shippingMethod)}">
-            <i class="ri-truck-line" style="font-size: 0.75rem;"></i> ${window.escapeHtml(shippingMethod)}
+        <div class="wms-order-card-shipbar">
+          <span style="font-weight: 600; color: #4338ca; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 0.25rem;" title="Método de Envío: ${esc(shippingMethod)}">
+            <i class="ri-truck-line" style="font-size: 0.76rem; flex-shrink: 0;"></i>
+            <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${esc(shippingMethod)}</span>
           </span>
-          <span style="font-weight: 700; color: #0f172a; white-space: nowrap; display: inline-flex; align-items: center; gap: 0.25rem;" title="Comuna: ${window.escapeHtml(shippingCity)}">
-            <i class="ri-map-pin-line" style="color: #ef4444; font-size: 0.75rem;"></i> ${window.escapeHtml(shippingCity)}
+          <span style="font-weight: 700; color: var(--color-text-main); white-space: nowrap; flex-shrink: 0; display: inline-flex; align-items: center; gap: 0.22rem;" title="Comuna: ${esc(shippingCity)}">
+            <i class="ri-map-pin-line" style="color: #ef4444; font-size: 0.76rem;"></i> ${esc(shippingCity)}
           </span>
         </div>
-        <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.7rem; margin-top: 1px; border-top: 1px dashed var(--color-border, #e2e8f0); padding-top: 3px;">
-          <div style="display: flex; gap: 0.25rem; align-items: center; flex-wrap: wrap;">
+        <div class="wms-order-card-footer">
+          <div style="display: flex; gap: 0.24rem; align-items: center; flex-wrap: wrap; min-width: 0; flex: 1;">
             ${currentAgenda}
             ${currentOp}
             ${currentSucursal}
             ${currentBodegaStock}
             ${currentFecha}
           </div>
-          <div style="display: flex; align-items: center; gap: 0.4rem;">
+          <div style="display: flex; align-items: center; gap: 0.38rem; flex-shrink: 0;">
             ${trackBadgeHtml}
-            <span style="font-weight: 700; color: var(--color-text-main, #334155); font-size: 0.7rem; white-space: nowrap;">
+            <span style="font-weight: 800; color: var(--color-text-main); font-size: 0.71rem; white-space: nowrap;">
               ${qty} un.
             </span>
           </div>
@@ -22637,32 +22973,1052 @@ window.renderBulkOrdersSummaryListHtml = function(selectedOrders) {
     `;
   }).join('');
 
+  const listTitle = options.listTitle || (selectedOrders.length === 1 ? 'Resumen del pedido' : `Pedidos seleccionados (${selectedOrders.length})`);
+  const scrollClass = options.fillHeight === false ? 'wms-summary-scroll' : 'wms-summary-scroll wms-summary-scroll-fill';
+
   return `
-    <div style="display: flex; flex-direction: column; height: 100%; min-height: 0;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem; padding-bottom: 0.35rem; border-bottom: 1px solid var(--color-border, #e2e8f0);">
-        <div style="display: flex; align-items: center; gap: 0.35rem; font-weight: 700; font-size: 0.82rem; color: var(--color-text-main);">
-          <i class="ri-file-list-3-line" style="color: var(--color-primary, #6366f1);"></i>
-          <span>${selectedOrders.length === 1 ? 'Resumen del pedido' : `Pedidos a asignar (${selectedOrders.length})`}</span>
+    <div class="wms-summary-root" data-total-count="${selectedOrders.length}" data-track-filter="all">
+      <div class="wms-summary-header">
+        <div style="display: flex; align-items: center; gap: 0.38rem; font-weight: 800; font-size: 0.8rem; color: var(--color-text-main);">
+          <i class="ri-file-list-3-line" style="color: var(--stage-accent, var(--color-primary, #6366f1)); font-size: 0.95rem;"></i>
+          <span id="bulk-modal-summary-visible-count">${esc(listTitle)}</span>
         </div>
-        <span style="font-size: 0.72rem; color: var(--color-text-muted); font-weight: 600;">
-          ${totalUnits} unidades
+        <span style="font-size: 0.72rem; color: var(--color-text-muted); font-weight: 700; white-space: nowrap;">
+          ${totalUnits.toLocaleString('es-CL')} un.
         </span>
       </div>
+      ${filterChipsHtml}
       ${filterInputHtml}
-      <div id="bulk-modal-summary-list-container" style="flex: 1; overflow-y: auto; max-height: 310px; padding-right: 3px;">
+      <div id="bulk-modal-summary-list-container" class="${scrollClass}">
         ${ordersListHtml}
       </div>
     </div>
   `;
 };
 
-window.filterBulkModalSummary = function(term) {
-  const q = (term || '').toLowerCase().trim();
+window._applyBulkModalSummaryFilters = function() {
+  const root = document.querySelector('.wms-summary-root');
+  const searchInput = document.getElementById('bulk-modal-summary-search');
+  const q = (searchInput ? searchInput.value : '').toLowerCase().trim();
+  const trackMode = root ? (root.dataset.trackFilter || 'all') : 'all';
   const items = document.querySelectorAll('.bulk-order-summary-item');
+  let visibleCount = 0;
+
   items.forEach(el => {
-    const text = el.textContent.toLowerCase();
-    el.style.display = !q || text.includes(q) ? '' : 'none';
+    const isMissing = el.dataset.missingTracking === '1';
+    const matchesTrack = trackMode === 'all' || (trackMode === 'missing' ? isMissing : !isMissing);
+    const matchesText = !q || el.textContent.toLowerCase().includes(q);
+    const visible = matchesTrack && matchesText;
+    el.style.display = visible ? '' : 'none';
+    if (visible) visibleCount++;
   });
+
+  const countLabel = document.getElementById('bulk-modal-summary-visible-count');
+  const totalCount = items.length;
+  if (countLabel && totalCount > 1) {
+    if (q || trackMode !== 'all') {
+      countLabel.textContent = `Mostrando ${visibleCount} de ${totalCount} pedidos`;
+    } else {
+      countLabel.textContent = `Pedidos seleccionados (${totalCount})`;
+    }
+  }
+};
+
+window.filterBulkModalSummary = function(term) {
+  const searchInput = document.getElementById('bulk-modal-summary-search');
+  if (searchInput && term !== undefined && searchInput.value !== term) {
+    searchInput.value = term;
+  }
+  window._applyBulkModalSummaryFilters();
+};
+
+window.setBulkModalSummaryTrackFilter = function(mode) {
+  const root = document.querySelector('.wms-summary-root');
+  if (root) {
+    root.dataset.trackFilter = mode || 'all';
+  }
+  document.querySelectorAll('#bulk-modal-summary-chips .wms-summary-chip').forEach(btn => {
+    btn.classList.toggle('is-active', btn.dataset.trackFilter === (mode || 'all'));
+  });
+  window._applyBulkModalSummaryFilters();
+};
+
+// Evalúa exactamente qué pedidos no cuentan con tracking para confirmación de etiqueta en Picker
+window.getOrdersMissingTrackingForPicker = function(ordersList, formValues = {}) {
+  const list = Array.isArray(ordersList) ? ordersList : [];
+  const keepPicking = !!formValues.keepPicking;
+  const formAgenda = !keepPicking ? String(formValues.agenda || '').trim() : '';
+  const formOperador = !keepPicking ? String(formValues.operador || '').trim() : '';
+
+  return list.filter(order => {
+    const overrides = {};
+    if (formAgenda) overrides.agenda = formAgenda;
+    if (formOperador) overrides.operador = formOperador;
+    return window.isOrderMissingTracking ? window.isOrderMissingTracking(order, overrides) : false;
+  });
+};
+
+// Actualiza en vivo el contador y banner de pedidos sin tracking dentro del modal "En preparación"
+window.refreshPrepModalMissingTrackingUi = function(scope = 'bulk') {
+  const orders = scope === 'single' ? window._activePrepModalOrdersSingle : window._activePrepModalOrdersBulk;
+  if (!Array.isArray(orders) || orders.length === 0) return;
+
+  const isBulk = scope === 'bulk';
+  const keepCb = document.getElementById(isBulk ? 'swal-bulk-prep-keep-picking' : 'swal-single-prep-keep-picking');
+  const agEl = document.getElementById(isBulk ? 'swal-bulk-agenda' : 'swal-agenda');
+  const opEl = document.getElementById(isBulk ? 'swal-bulk-operador' : 'swal-operador');
+
+  const keepPicking = !!keepCb?.checked;
+  const agendaVal = !keepPicking ? String(agEl?.value || '').trim() : '';
+  const operadorVal = !keepPicking ? String(opEl?.value || '').trim() : '';
+
+  const missingOrders = window.getOrdersMissingTrackingForPicker(orders, {
+    keepPicking,
+    agenda: agendaVal,
+    operador: operadorVal
+  });
+  const missingCount = missingOrders.length;
+  const totalCount = orders.length;
+
+  const kpiEl = document.getElementById('wms-stage-header-track-kpi');
+  if (kpiEl) {
+    kpiEl.classList.toggle('is-warn', missingCount > 0);
+    kpiEl.classList.toggle('is-ok', missingCount === 0);
+    kpiEl.innerHTML = missingCount > 0
+      ? `<i class="ri-alert-fill"></i> <span>${missingCount} sin tracking</span>`
+      : `<i class="ri-checkbox-circle-fill"></i> <span>${totalCount === 1 ? 'Tracking listo' : '100% con tracking'}</span>`;
+  }
+
+  const boxEl = document.getElementById(isBulk ? 'swal-bulk-missing-tracking-box' : 'swal-single-missing-tracking-box');
+  const headEl = document.getElementById(isBulk ? 'swal-bulk-missing-tracking-head' : 'swal-single-missing-tracking-head');
+  if (boxEl) {
+    boxEl.classList.toggle('is-all-ok', missingCount === 0);
+  }
+  if (headEl) {
+    if (missingCount > 0) {
+      headEl.innerHTML = `
+        <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
+          <div style="display: flex; align-items: flex-start; gap: 0.45rem; color: #b45309; font-size: 0.8rem; line-height: 1.35;">
+            <i class="ri-error-warning-fill" style="font-size: 1.05rem; color: #f59e0b; flex-shrink: 0; margin-top: 1px;"></i>
+            <div>
+              <strong style="display: block;">${isBulk ? `${missingCount} de ${totalCount} pedido(s) sin tracking asociado` : 'Pedido sin tracking asociado'}</strong>
+              <span style="font-size: 0.72rem; color: #78350f;">Al enviar al Picker te avisaremos para hacer Sync antes de continuar o avanzar igualmente.</span>
+            </div>
+          </div>
+          ${isBulk && totalCount > 1 ? `
+            <button type="button" class="wms-inline-sync-btn" onclick="window.setBulkModalSummaryTrackFilter('missing')" title="Filtrar en la lista derecha los pedidos sin tracking">
+              <i class="ri-filter-3-line"></i> Ver ${missingCount}
+            </button>
+          ` : ''}
+        </div>
+      `;
+    } else {
+      headEl.innerHTML = `
+        <div style="display: flex; align-items: center; gap: 0.45rem; color: #047857; font-size: 0.8rem; font-weight: 700;">
+          <i class="ri-checkbox-circle-fill" style="font-size: 1.05rem; color: #10b981; flex-shrink: 0;"></i>
+          <span>${totalCount === 1 ? 'Pedido listo con tracking / etiqueta interna para confirmación en Picker.' : `Todos los pedidos (${totalCount}) cuentan con tracking o código interno listo para el Picker.`}</span>
+        </div>
+      `;
+    }
+  }
+};
+
+// Motor unificado de sincronización de trackings previo al envío al Picker
+// Consulta: 1) Supabase orders fresco, 2) envios_unificados + lightdata_envios + enviame_shipments, 3) API en vivo Envíame
+window.syncMissingTrackingsBeforePicker = async function(missingOrders, onProgress = null) {
+  const targets = Array.isArray(missingOrders) ? missingOrders.filter(o => o && o.id) : [];
+  const report = (pct, text) => {
+    if (typeof onProgress === 'function') {
+      try { onProgress(pct, text); } catch (_) {}
+    }
+  };
+
+  if (targets.length === 0) {
+    return { syncedList: [], stillMissing: [], totalChecked: 0, suggestedPlatforms: [] };
+  }
+
+  const isBlankTrack = (v) => {
+    const s = String(v || '').trim().toLowerCase();
+    return !s || s === 'no informado' || s === 'noinformado' || s === 'null' || s === 'undefined' || s === 'n/a' || s === '-' || s === 'sin información' || s === 'sin informacion';
+  };
+  const normStr = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+  const mapCourierToOp = (courier) => {
+    const c = String(courier || '').toUpperCase().trim();
+    if (!c) return '';
+    if (c.includes('STARKEN')) return 'STARKEN';
+    if (c.includes('BLUE')) return 'BLUEXPRESS';
+    if (c.includes('CHILEXPRESS')) return 'CHILEXPRESS';
+    if (c.includes('ALPHA') || c.includes('LIGHTDATA')) return 'ALPHA';
+    if (c.includes('FALABELLA')) return 'FALABELLA';
+    if (c.includes('MERCADO')) return 'MERCADOLIBRE';
+    if (c.includes('PARIS')) return 'PARIS';
+    if (c.includes('RIPLEY')) return 'RIPLEY';
+    if (c.includes('WALMART')) return 'WALMART';
+    return c;
+  };
+
+  const targetIds = targets.map(o => o.id);
+  const syncedMap = new Map();
+  const markSynced = (order, tracking, sourceLabel, courierLabel) => {
+    if (!order || !order.id || isBlankTrack(tracking)) return;
+    syncedMap.set(String(order.id), {
+      orderId: order.id,
+      orderNumber: order.external_order_number || String(order.id).slice(0, 8),
+      comercio: order.comercio || '',
+      tracking: String(tracking).trim(),
+      courier: courierLabel || order.operador || order.courier || '',
+      source: sourceLabel
+    });
+  };
+
+  // Paso 1: Refrescar filas actuales desde tabla orders (por si webhooks o crons ya escribieron tracking)
+  report(15, `Consultando estado más reciente en BD para ${targets.length} pedido(s)...`);
+  try {
+    for (let i = 0; i < targetIds.length; i += 100) {
+      const chunk = targetIds.slice(i, i + 100);
+      const { data: freshRows } = await supabase
+        .from('orders')
+        .select('id, tracking_number, tracking_url, courier, operador, label_url, enviame_delivery_id, enviame_status, starken_status, bluex_status, lightdata_status, raw_lightdata_data, raw_shopify_data, raw_meli_data, raw_paris_data, raw_falabella_data, raw_ripley_data, raw_walmart_data')
+        .in('id', chunk);
+
+      (freshRows || []).forEach(fr => {
+        const localOrd = targets.find(o => String(o.id) === String(fr.id));
+        if (!localOrd) return;
+        Object.assign(localOrd, fr);
+        const loadedRef = (window.loadedOrders || []).find(o => String(o.id) === String(fr.id));
+        if (loadedRef && loadedRef !== localOrd) Object.assign(loadedRef, fr);
+        if (typeof window.clearSingleOrderWmsCache === 'function') window.clearSingleOrderWmsCache(localOrd);
+        const resolvedNow = window.resolveOrderTracking ? window.resolveOrderTracking(localOrd) : (localOrd.tracking_number || '');
+        if (!isBlankTrack(resolvedNow)) {
+          markSynced(localOrd, resolvedNow, 'Base de datos WMS', localOrd.operador || localOrd.courier);
+        }
+      });
+    }
+  } catch (e) {
+    console.warn('[syncMissingTrackingsBeforePicker] Error refrescando orders:', e);
+  }
+
+  // Paso 2: Cruzar pedidos aún sin tracking contra envios_unificados, lightdata_envios y enviame_shipments
+  let pendingOrders = targets.filter(o => !syncedMap.has(String(o.id)));
+  const enviameCandidateDeliveries = new Map();
+
+  if (pendingOrders.length > 0) {
+    report(42, `Cruzando ${pendingOrders.length} pedido(s) con envíos unificados, LightData y Envíame...`);
+    const allRefs = new Set();
+    const orderRefMap = new Map();
+    const commerces = [...new Set(pendingOrders.map(o => String(o.comercio || '').trim()).filter(Boolean))];
+
+    pendingOrders.forEach(o => {
+      const cands = [];
+      const ext = String(o.external_order_number || '').trim();
+      const commClean = String(o.comercio || '').trim().toUpperCase().replace(/[^A-Z]/g, '');
+      const commSigla = commClean.length >= 3 ? commClean.slice(0, 3) : '';
+      if (ext) {
+        cands.push(ext);
+        const noHash = ext.replace(/#/g, '').trim();
+        if (noHash) {
+          cands.push(noHash);
+          cands.push('#' + noHash);
+        }
+        const numOnly = ext.replace(/^[^0-9]+/i, '').trim();
+        if (numOnly && numOnly.length >= 3) {
+          cands.push(numOnly);
+          cands.push('#' + numOnly);
+          if (commSigla) {
+            cands.push(`${commSigla}${numOnly}`);
+            cands.push(`${commSigla}#${numOnly}`);
+          }
+        }
+      }
+      if (o.enviame_delivery_id) cands.push(String(o.enviame_delivery_id).trim());
+      const uniqueCands = [...new Set(cands.filter(Boolean))];
+      orderRefMap.set(o.id, uniqueCands);
+      uniqueCands.forEach(c => allRefs.add(c));
+    });
+
+    const refsArr = Array.from(allRefs).slice(0, 400);
+
+    try {
+      const [euData, ldByRefRes, ldByCommRes, envByRefRes] = await Promise.all([
+        typeof fetchEnviosUnificadosByRefs === 'function' && refsArr.length > 0
+          ? fetchEnviosUnificadosByRefs(refsArr).catch(() => [])
+          : Promise.resolve([]),
+        refsArr.length > 0
+          ? supabase.from('lightdata_envios').select('*').in('tracking', refsArr).limit(500).then(r => r.data || []).catch(() => [])
+          : Promise.resolve([]),
+        commerces.length > 0
+          ? supabase.from('lightdata_envios').select('*').in('comercio', commerces).order('id', { ascending: false }).limit(600).then(r => r.data || []).catch(() => [])
+          : Promise.resolve([]),
+        refsArr.length > 0
+          ? supabase.from('enviame_shipments').select('id, order_id, tracking_number, tracking_url, courier, seller_name, status, label_url, created_at').in('order_id', refsArr).order('created_at', { ascending: false }).limit(500).then(r => r.data || []).catch(() => [])
+          : Promise.resolve([])
+      ]);
+
+      // Fusionar envios_unificados en memoria
+      if (Array.isArray(euData) && euData.length > 0) {
+        const shipMap = new Map((window.loadedShipments || []).map(s => [s.id, s]));
+        euData.forEach(s => { if (s && s.id) shipMap.set(s.id, s); });
+        window.loadedShipments = Array.from(shipMap.values());
+        if (typeof window.buildWmsShipmentsByRefMap === 'function') {
+          window.buildWmsShipmentsByRefMap(window.loadedShipments);
+        }
+      }
+
+      const ldMap = new Map();
+      [...(ldByRefRes || []), ...(ldByCommRes || [])].forEach(it => {
+        if (it && it.id) ldMap.set(String(it.id), it);
+      });
+      const ldList = Array.from(ldMap.values());
+      const envRows = envByRefRes || [];
+      const euList = Array.isArray(euData) ? euData : [];
+      const usedLdIds = new Set();
+
+      for (const order of pendingOrders) {
+        const candidates = orderRefMap.get(order.id) || [];
+        const candUpper = new Set(candidates.map(c => String(c).trim().replace(/#/g, '').toUpperCase()));
+        const orderComm = String(order.comercio || '').toUpperCase().trim();
+        const orderExt = String(order.external_order_number || '').trim().replace(/#/g, '').toUpperCase();
+        const orderDigits = orderExt.replace(/[^0-9]/g, '');
+
+        // A) Buscar en enviame_shipments (tanto tracking listo como delivery_id para resync API)
+        const matchingEnv = envRows.filter(r => {
+          const refClean = String(r.order_id || '').trim().replace(/#/g, '').toUpperCase();
+          if (!refClean || !candUpper.has(refClean)) return false;
+          const sellerUp = String(r.seller_name || '').toUpperCase().trim();
+          if (orderComm && sellerUp && !sellerUp.includes(orderComm) && !orderComm.includes(sellerUp) && refClean !== orderExt) {
+            return false;
+          }
+          return true;
+        });
+        if (matchingEnv.length > 0) {
+          const bestEnv = matchingEnv.find(r => !String(r.status || '').toLowerCase().includes('cancel') && !isBlankTrack(r.tracking_number))
+            || matchingEnv.find(r => !String(r.status || '').toLowerCase().includes('cancel'))
+            || matchingEnv[0];
+
+          if (bestEnv?.id) {
+            enviameCandidateDeliveries.set(String(order.id), String(bestEnv.id));
+          }
+          if (bestEnv && !isBlankTrack(bestEnv.tracking_number) && !String(bestEnv.status || '').toLowerCase().includes('cancel')) {
+            const trk = String(bestEnv.tracking_number).trim();
+            const mappedOp = mapCourierToOp(bestEnv.courier) || order.operador || 'STARKEN';
+            const upd = {
+              tracking_number: trk,
+              enviame_delivery_id: String(bestEnv.id || order.enviame_delivery_id || ''),
+              courier: bestEnv.courier || order.courier || mappedOp,
+              operador: order.operador || mappedOp
+            };
+            if (bestEnv.tracking_url) upd.tracking_url = bestEnv.tracking_url;
+            if (bestEnv.label_url) upd.label_url = bestEnv.label_url;
+            if (bestEnv.status) upd.enviame_status = bestEnv.status;
+
+            const { error: uErr } = await supabase.from('orders').update(upd).eq('id', order.id);
+            if (!uErr) {
+              Object.assign(order, upd);
+              const loadedRef = (window.loadedOrders || []).find(o => String(o.id) === String(order.id));
+              if (loadedRef && loadedRef !== order) Object.assign(loadedRef, upd);
+              if (typeof window.clearSingleOrderWmsCache === 'function') window.clearSingleOrderWmsCache(order);
+              markSynced(order, trk, 'Envíame', upd.operador || upd.courier);
+              continue;
+            }
+          }
+        }
+
+        // B) Buscar en lightdata_envios
+        const matchingLd = ldList.filter(e => {
+          if (!e || !e.id || usedLdIds.has(String(e.id))) return false;
+          const stLower = String(e.status || (e.raw_data && e.raw_data[23]) || '').toLowerCase();
+          if (stLower.includes('cancel')) return false;
+          const eComm = String(e.comercio || '').toUpperCase().trim();
+          const eEmp = String(e.empresa_comercio || '').toUpperCase().trim();
+          const isGeneric = eEmp.includes('STOCKA') || eComm.includes('STOCKA') || eComm === 'NO ASIGNADO' || eComm === '';
+          const eTrk = String(e.tracking || '').trim().replace(/#/g, '').toUpperCase();
+          const r1 = e.raw_data?.[1] ? String(e.raw_data[1]).trim().replace(/#/g, '').toUpperCase() : '';
+          const r2 = e.raw_data?.[2] ? String(e.raw_data[2]).trim().replace(/#/g, '').toUpperCase() : '';
+          const exactExt = orderExt.length >= 4 && (eTrk === orderExt || r1 === orderExt);
+          if (!exactExt && orderComm && eComm && orderComm !== eComm && !isGeneric) return false;
+          const matchRef = (val) => {
+            if (!val) return false;
+            if (val === orderExt || candUpper.has(val)) return true;
+            const d = val.replace(/[^0-9]/g, '');
+            return orderDigits.length >= 4 && d.length >= 4 && orderDigits === d;
+          };
+          return matchRef(r1) || matchRef(r2) || matchRef(eTrk);
+        });
+        matchingLd.sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+        let ldMatch = matchingLd[0] || null;
+
+        if (!ldMatch && order.customer_name) {
+          const oCust = normStr(order.customer_name);
+          const oCity = normStr(order.shipping_city);
+          if (oCust.length >= 5) {
+            const destMatches = ldList.filter(e => {
+              if (!e || !e.id || usedLdIds.has(String(e.id))) return false;
+              const stLower = String(e.status || (e.raw_data && e.raw_data[23]) || '').toLowerCase();
+              if (stLower.includes('cancel')) return false;
+              if (e.tracking && String(e.tracking).trim() !== '') return false;
+              const eComm = String(e.comercio || '').toUpperCase().trim();
+              if (orderComm && eComm && eComm !== orderComm && !eComm.includes('STOCKA') && eComm !== 'NO ASIGNADO') return false;
+              const eCust = normStr(e.nombre_destinatario);
+              if (!eCust || eCust !== oCust) return false;
+              const eLoc = normStr(e.comuna_destino || e.direccion_destino || '');
+              if (oCity && eLoc && !eLoc.includes(oCity) && !oCity.includes(eLoc)) return false;
+              return true;
+            });
+            destMatches.sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+            ldMatch = destMatches[0] || null;
+          }
+        }
+
+        if (ldMatch && ldMatch.id) {
+          usedLdIds.add(String(ldMatch.id));
+          const ldDid = String(ldMatch.id).trim();
+          const trkUrl = ldMatch.tracking_url || ldMatch.raw_data?.[31] || `https://alphagroup.lightdata.com.ar/tracking.php?token=${ldDid}`;
+          const ldStatus = ldMatch.status || ldMatch.raw_data?.[23] || 'A retirar';
+          const rawLd = {
+            ...(order.raw_lightdata_data || {}),
+            did: ldDid,
+            id: ldDid,
+            tracking: ldMatch.tracking || ldDid,
+            tracking_url: trkUrl,
+            status: ldStatus,
+            raw_data: ldMatch.raw_data || order.raw_lightdata_data?.raw_data || null
+          };
+          const upd = {
+            tracking_number: ldDid,
+            tracking_url: trkUrl,
+            courier: 'LIGHTDATA',
+            operador: 'ALPHA',
+            lightdata_status: ldStatus,
+            raw_lightdata_data: rawLd
+          };
+          const { error: uErr } = await supabase.from('orders').update(upd).eq('id', order.id);
+          if (!uErr) {
+            Object.assign(order, upd);
+            const loadedRef = (window.loadedOrders || []).find(o => String(o.id) === String(order.id));
+            if (loadedRef && loadedRef !== order) Object.assign(loadedRef, upd);
+            if (typeof window.clearSingleOrderWmsCache === 'function') window.clearSingleOrderWmsCache(order);
+            markSynced(order, ldDid, 'LightData', 'ALPHA');
+            continue;
+          }
+        }
+
+        // C) Buscar en envios_unificados (Blue Express, Starken, etc.)
+        const matchingEu = euList.filter(s => {
+          if (!s || s.is_superseded) return false;
+          const stLow = String(s.status || '').toLowerCase();
+          if (stLow.includes('cancel')) return false;
+          const refClean = String(s.pedido_referencia || '').trim().replace(/#/g, '').toUpperCase();
+          if (!refClean || !candUpper.has(refClean)) return false;
+          const empUp = String(s.empresa_comercio_proveedor || '').toUpperCase().trim();
+          if (orderComm && empUp && empUp !== orderComm && !empUp.includes(orderComm) && !orderComm.includes(empUp) && !empUp.includes('STOCKA') && refClean !== orderExt) {
+            return false;
+          }
+          const realTrack = s.source_table === 'lightdata_envios' ? (s.source_id || s.tracking) : s.tracking;
+          return !isBlankTrack(realTrack) && String(realTrack).trim().replace(/#/g, '').toUpperCase() !== orderExt;
+        });
+
+        if (matchingEu.length > 0) {
+          const bestEu = matchingEu[0];
+          const realTrack = String(bestEu.source_table === 'lightdata_envios' ? (bestEu.source_id || bestEu.tracking) : bestEu.tracking).trim();
+          const mappedOp = mapCourierToOp(bestEu.courier) || order.operador || '';
+          const upd = {
+            tracking_number: realTrack,
+            ...(bestEu.tracking_url ? { tracking_url: bestEu.tracking_url } : {}),
+            ...(bestEu.courier && !order.courier ? { courier: bestEu.courier } : {}),
+            ...(mappedOp && !order.operador ? { operador: mappedOp } : {})
+          };
+          const { error: uErr } = await supabase.from('orders').update(upd).eq('id', order.id);
+          if (!uErr) {
+            Object.assign(order, upd);
+            const loadedRef = (window.loadedOrders || []).find(o => String(o.id) === String(order.id));
+            if (loadedRef && loadedRef !== order) Object.assign(loadedRef, upd);
+            if (typeof window.clearSingleOrderWmsCache === 'function') window.clearSingleOrderWmsCache(order);
+            markSynced(order, realTrack, 'Envíos Unificados', bestEu.courier || mappedOp);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[syncMissingTrackingsBeforePicker] Error cruzando envíos:', err);
+    }
+  }
+
+  // Paso 3: Consultar API en vivo de Envíame para pedidos aún faltantes que tengan delivery_id o pertenezcan a comercios con Envíame
+  pendingOrders = targets.filter(o => !syncedMap.has(String(o.id)));
+  if (pendingOrders.length > 0) {
+    const enviameEligible = pendingOrders.filter(o => {
+      if (o.enviame_delivery_id || enviameCandidateDeliveries.has(String(o.id))) return true;
+      const cfg = window.loadedCommerceConfigsMap ? window.loadedCommerceConfigsMap[o.comercio] : null;
+      return Boolean(cfg && cfg.enviame_id);
+    });
+
+    if (enviameEligible.length > 0) {
+      report(72, `Consultando API Envíame en vivo para ${enviameEligible.length} pedido(s)...`);
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        const token = session?.access_token || '';
+        const CONCURRENCY = 4;
+
+        for (let i = 0; i < enviameEligible.length; i += CONCURRENCY) {
+          const batch = enviameEligible.slice(i, i + CONCURRENCY);
+          await Promise.all(batch.map(async (order) => {
+            try {
+              const deliveryId = order.enviame_delivery_id || enviameCandidateDeliveries.get(String(order.id)) || undefined;
+              const resp = await fetch('https://ejtjfaucnxbikrwjwwdu.supabase.co/functions/v1/resync-enviame-order', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+                },
+                body: JSON.stringify({
+                  order_id: order.id,
+                  delivery_id: deliveryId,
+                  comercio: order.comercio
+                })
+              });
+              if (!resp.ok) return;
+              const resJson = await resp.json().catch(() => ({}));
+              if (resJson && resJson.success && !isBlankTrack(resJson.trackingNumber)) {
+                const upd = {
+                  tracking_number: String(resJson.trackingNumber).trim(),
+                  enviame_delivery_id: String(resJson.deliveryId || deliveryId || order.enviame_delivery_id || ''),
+                  enviame_status: resJson.status || order.enviame_status,
+                  courier: resJson.courier || order.courier,
+                  operador: resJson.operador || order.operador
+                };
+                if (resJson.trackingUrl) upd.tracking_url = resJson.trackingUrl;
+                if (resJson.labelUrl) upd.label_url = resJson.labelUrl;
+                Object.assign(order, upd);
+                const loadedRef = (window.loadedOrders || []).find(o => String(o.id) === String(order.id));
+                if (loadedRef && loadedRef !== order) Object.assign(loadedRef, upd);
+                if (typeof window.clearSingleOrderWmsCache === 'function') window.clearSingleOrderWmsCache(order);
+                markSynced(order, upd.tracking_number, 'API Envíame (En vivo)', upd.operador || upd.courier);
+              }
+            } catch (_) {}
+          }));
+        }
+      } catch (apiErr) {
+        console.warn('[syncMissingTrackingsBeforePicker] Error consultando API Envíame:', apiErr);
+      }
+    }
+  }
+
+  report(95, 'Actualizando vista de pedidos...');
+  if (syncedMap.size > 0 && typeof window.applyWmsFiltersAndRender === 'function') {
+    window.applyWmsFiltersAndRender();
+  }
+
+  const stillMissing = targets.filter(o => !syncedMap.has(String(o.id)));
+  const suggestedPlatformsSet = new Set();
+  stillMissing.forEach(o => {
+    const opUp = String(o.operador || '').toUpperCase();
+    const curUp = String(o.courier || '').toUpperCase();
+    const cfg = window.loadedCommerceConfigsMap ? window.loadedCommerceConfigsMap[o.comercio] : null;
+    if (opUp.includes('ALPHA') || curUp.includes('LIGHTDATA') || curUp.includes('ALPHA') || curUp.includes('CARRIER EXTERNO')) {
+      suggestedPlatformsSet.add('LightData');
+    }
+    if (opUp.includes('BLUE') || curUp.includes('BLUE')) {
+      suggestedPlatformsSet.add('BlueExpress');
+    }
+    if (opUp.includes('STARKEN') || curUp.includes('STARKEN')) {
+      suggestedPlatformsSet.add('Starken');
+    }
+    if (o.enviame_delivery_id || (cfg && cfg.enviame_id)) {
+      suggestedPlatformsSet.add('Enviame');
+    }
+  });
+  if (stillMissing.length > 0 && suggestedPlatformsSet.size === 0) {
+    suggestedPlatformsSet.add('LightData');
+    suggestedPlatformsSet.add('Enviame');
+  }
+
+  report(100, 'Sincronización finalizada.');
+  return {
+    syncedList: Array.from(syncedMap.values()),
+    stillMissing,
+    totalChecked: targets.length,
+    suggestedPlatforms: Array.from(suggestedPlatformsSet)
+  };
+};
+
+// Dispara sync en vivo en portales externos (GitHub Actions via sync-integrations), espera breve sondeo y re-cruza
+window.triggerLivePortalSyncAndRecheck = async function(stillMissingOrders, platforms = []) {
+  const esc = typeof window.escapeHtml === 'function' ? window.escapeHtml : (s => String(s ?? ''));
+  const targetPlatforms = (Array.isArray(platforms) && platforms.length > 0 ? platforms : ['LightData', 'Enviame']).slice(0, 3);
+  const platLabels = targetPlatforms.join(', ');
+
+  let baselineLdTs = 0;
+  try {
+    if (targetPlatforms.includes('LightData')) {
+      const { data: latestLd } = await supabase
+        .from('lightdata_envios')
+        .select('updated_at')
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (latestLd?.updated_at) baselineLdTs = new Date(latestLd.updated_at).getTime();
+    }
+  } catch (_) {}
+
+  let skipWait = false;
+  Swal.fire({
+    width: '540px',
+    customClass: { popup: 'wms-stage-swal-popup wms-stage-theme-preparacion' },
+    html: `
+      <div class="wms-stage-header">
+        <div class="wms-stage-header-top" style="padding-right: 0;">
+          <div class="wms-stage-title-wrap">
+            <div class="wms-stage-icon-box"><i class="ri-cloud-line"></i></div>
+            <div class="wms-stage-title-text">
+              <div class="wms-stage-eyebrow">Sincronización Externa en Vivo</div>
+              <h3 class="wms-stage-title">Consultando portales (${esc(platLabels)})</h3>
+              <p class="wms-stage-subtitle">Descargando etiquetas recién emitidas para ${stillMissingOrders.length} pedido(s)...</p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div style="padding: 1.15rem 1.25rem; display: flex; flex-direction: column; gap: 0.7rem; align-items: center; text-align: center;">
+        <i class="ri-loader-4-line spin" style="font-size: 2rem; color: #4f46e5;"></i>
+        <div id="wms-portal-sync-live-msg" style="font-size: 0.85rem; font-weight: 600; color: var(--color-text-main);">
+          Solicitando descarga actualizada en ${esc(platLabels)}...
+        </div>
+        <div style="font-size: 0.74rem; color: var(--color-text-muted); max-width: 410px; line-height: 1.4;">
+          Esto suele tardar entre 18 y 35 segundos. Apenas lleguen nuevos registros volveremos a vincular los trackings automáticamente.
+        </div>
+      </div>
+    `,
+    allowOutsideClick: false,
+    allowEscapeKey: false,
+    showConfirmButton: true,
+    confirmButtonText: '<i class="ri-flashlight-line"></i> Revisar ahora',
+    showCancelButton: false,
+    preConfirm: () => {
+      skipWait = true;
+      const btn = Swal.getConfirmButton();
+      if (btn) btn.disabled = true;
+      const msgEl = document.getElementById('wms-portal-sync-live-msg');
+      if (msgEl) msgEl.textContent = 'Re-evaluando pedidos con la información actualizada...';
+      return false;
+    }
+  });
+
+  // Disparar workflows en paralelo (sin fallar si alguno no está configurado)
+  await Promise.allSettled(
+    targetPlatforms.map(platform =>
+      window.fetchWmsEdgeFunction('sync-integrations', {
+        method: 'POST',
+        body: JSON.stringify({ platform })
+      })
+    )
+  );
+
+  // Sondeo controlado hasta 30 segundos (5 ciclos de 6s, con respuesta inmediata al botón "Revisar ahora")
+  for (let i = 1; i <= 5; i++) {
+    if (skipWait || !Swal.isVisible()) break;
+    const msgEl = document.getElementById('wms-portal-sync-live-msg');
+    if (msgEl) {
+      msgEl.innerHTML = `Esperando respuesta de <strong>${esc(platLabels)}</strong> y verificando nuevos trackings... (${i * 6}s)`;
+    }
+    for (let tick = 0; tick < 12; tick++) {
+      if (skipWait || !Swal.isVisible()) break;
+      await new Promise(r => setTimeout(r, 500));
+    }
+    if (skipWait || !Swal.isVisible()) break;
+
+    if (baselineLdTs > 0) {
+      try {
+        const { data: chk } = await supabase
+          .from('lightdata_envios')
+          .select('updated_at')
+          .order('updated_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (chk?.updated_at && new Date(chk.updated_at).getTime() > baselineLdTs + 1000) {
+          break;
+        }
+      } catch (_) {}
+    }
+  }
+
+  const msgEl = document.getElementById('wms-portal-sync-live-msg');
+  if (msgEl) {
+    msgEl.textContent = 'Re-evaluando pedidos con la información actualizada...';
+  }
+  return await window.syncMissingTrackingsBeforePicker(stillMissingOrders);
+};
+
+// Gate de confirmación previo al Picker cuando existen pedidos sin tracking para confirmación de etiqueta de envío
+window.promptPickerMissingTrackingGate = async function(allSelectedOrders, formValues) {
+  const esc = typeof window.escapeHtml === 'function' ? window.escapeHtml : (s => String(s ?? ''));
+  const totalCount = allSelectedOrders.length;
+  let currentMissing = window.getOrdersMissingTrackingForPicker(allSelectedOrders, formValues);
+  if (currentMissing.length === 0) {
+    return { action: 'proceed', formValues };
+  }
+
+  let accumulatedSynced = [];
+  let hasRunSyncOnce = false;
+  let lastSuggestedPlatforms = [];
+
+  while (true) {
+    currentMissing = window.getOrdersMissingTrackingForPicker(allSelectedOrders, formValues);
+    const missingCount = currentMissing.length;
+
+    // Caso 1: Después del sync, TODOS los pedidos quedaron con tracking!
+    if (missingCount === 0) {
+      const syncedRowsHtml = accumulatedSynced.slice(0, 25).map(s => `
+        <div class="wms-sync-gate-row is-synced">
+          <div style="display: flex; align-items: center; gap: 0.45rem; min-width: 0;">
+            <i class="ri-checkbox-circle-fill" style="color: #10b981; font-size: 0.95rem; flex-shrink: 0;"></i>
+            <span style="font-family: monospace; font-weight: 800; color: var(--color-text-main);">${esc(s.orderNumber)}</span>
+            ${s.comercio ? `<span style="font-size: 0.68rem; color: var(--color-text-muted);">${esc(s.comercio)}</span>` : ''}
+          </div>
+          <div style="display: flex; align-items: center; gap: 0.35rem; flex-shrink: 0;">
+            <span style="font-family: monospace; font-weight: 700; color: #047857; background: rgba(16, 185, 129, 0.12); padding: 1px 6px; border-radius: 5px; font-size: 0.72rem;">
+              <i class="ri-barcode-line"></i> ${esc(s.tracking)}
+            </span>
+            <span style="font-size: 0.67rem; color: var(--color-text-muted); font-weight: 600;">${esc(s.source)}</span>
+          </div>
+        </div>
+      `).join('');
+
+      const okRes = await Swal.fire({
+        width: '640px',
+        showCloseButton: true,
+        customClass: { popup: 'wms-stage-swal-popup wms-stage-theme-despachado' },
+        html: `
+          ${window.renderWmsStageModalHeaderHtml('Despachado', allSelectedOrders, {
+            eyebrow: 'Sincronización de Tracking Exitosa',
+            title: '¡Todos los pedidos tienen tracking listo!',
+            subtitle: `Se recuperaron ${accumulatedSynced.length} tracking(s). El Picker podrá escanear la confirmación de etiqueta en el 100% de los pedidos.`,
+            icon: 'ri-shield-check-line',
+            pipelineStep: null
+          })}
+          <div style="padding: 1rem 1.25rem; display: flex; flex-direction: column; gap: 0.7rem;">
+            <div class="wms-sync-gate-list">
+              ${syncedRowsHtml}
+            </div>
+          </div>
+        `,
+        showCancelButton: true,
+        confirmButtonText: `<i class="ri-send-plane-2-line"></i> Enviar ${totalCount === 1 ? 'al Picker' : `los ${totalCount} al Picker`}`,
+        cancelButtonText: '<i class="ri-arrow-left-line"></i> Volver al formulario'
+      });
+
+      if (okRes.isConfirmed) return { action: 'proceed', formValues };
+      if (okRes.dismiss === Swal.DismissReason.cancel) return { action: 'back', formValues };
+      return { action: 'cancel', formValues };
+    }
+
+    // Caso 2: Aún existen pedidos sin tracking -> mostrar aviso claro + opción de Hacer Sync o Avanzar
+    const missingRowsHtml = currentMissing.slice(0, 35).map(o => {
+      const ordNo = o.external_order_number || `#${String(o.id || '').slice(0, 8)}`;
+      const opLabel = (!formValues.keepPicking && formValues.operador) ? formValues.operador : (o.operador || o.courier || 'Sin operador');
+      const city = o.shipping_city || o.raw_shopify_data?.shipping_address?.city || 'Sin comuna';
+      return `
+        <div class="wms-sync-gate-row">
+          <div style="display: flex; align-items: center; gap: 0.45rem; min-width: 0;">
+            <i class="ri-alert-fill" style="color: #f59e0b; font-size: 0.92rem; flex-shrink: 0;"></i>
+            <span style="font-family: monospace; font-weight: 800; color: var(--color-primary, #2563eb); white-space: nowrap;">${esc(ordNo)}</span>
+            <span style="font-size: 0.7rem; font-weight: 700; color: #4f46e5; background: rgba(99, 102, 241, 0.1); padding: 1px 5px; border-radius: 4px; white-space: nowrap;">${esc(o.comercio || 'Comercio')}</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 0.45rem; font-size: 0.71rem; color: var(--color-text-muted); flex-shrink: 0;">
+            <span><i class="ri-truck-line"></i> ${esc(opLabel)}</span>
+            <span><i class="ri-map-pin-line" style="color: #ef4444;"></i> ${esc(city)}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+    const extraMissingHtml = currentMissing.length > 35
+      ? `<div style="text-align: center; font-size: 0.73rem; color: var(--color-text-muted); padding: 0.25rem;">... y ${currentMissing.length - 35} pedido(s) adicional(es) sin tracking.</div>`
+      : '';
+
+    const syncedBannerHtml = hasRunSyncOnce ? `
+      <div style="padding: 0.58rem 0.8rem; border-radius: 9px; font-size: 0.79rem; display: flex; align-items: center; gap: 0.5rem; ${accumulatedSynced.length > 0 ? 'background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.32); color: #065f46;' : 'background: rgba(100, 116, 139, 0.1); border: 1px solid var(--color-border); color: var(--color-text-main);'}">
+        <i class="${accumulatedSynced.length > 0 ? 'ri-checkbox-circle-fill' : 'ri-information-line'}" style="font-size: 1.05rem; color: ${accumulatedSynced.length > 0 ? '#10b981' : '#64748b'}; flex-shrink: 0;"></i>
+        <span>
+          ${accumulatedSynced.length > 0
+            ? `<strong>Sync ejecutado:</strong> Se vincularon <strong>${accumulatedSynced.length} tracking(s)</strong> nuevos. Aún quedan <strong>${missingCount}</strong> pedido(s) sin etiqueta/guía disponible.`
+            : `<strong>Sync ejecutado:</strong> No se encontraron guías nuevas aún en BD ni API Envíame para estos <strong>${missingCount}</strong> pedido(s). Puedes sincronizar los portales en vivo o avanzar igualmente.`}
+        </span>
+      </div>
+    ` : '';
+
+    const gateRes = await Swal.fire({
+      width: '680px',
+      showCloseButton: true,
+      customClass: { popup: 'wms-stage-swal-popup wms-stage-theme-warning wms-stage-sync-gate-popup' },
+      html: `
+        ${window.renderWmsStageModalHeaderHtml('En preparación', allSelectedOrders, {
+          eyebrow: 'Validación de Etiqueta de Envío · Pre-Picker',
+          title: totalCount === 1
+            ? 'Este pedido no tiene tracking asociado'
+            : `${missingCount} de ${totalCount} pedidos sin tracking asociado`,
+          subtitle: 'Sin tracking, el Picker no podrá escanear ni confirmar la etiqueta de envío del courier.',
+          icon: 'ri-barcode-box-line',
+          pipelineStep: null,
+          showTrackingKpi: true,
+          missingCount
+        })}
+        <div style="padding: 1rem 1.25rem; display: flex; flex-direction: column; gap: 0.7rem;">
+          ${syncedBannerHtml}
+
+          <div class="wms-stage-warn-box" style="gap: 0.35rem;">
+            <div style="font-size: 0.82rem; font-weight: 800; color: #92400e; display: flex; align-items: center; gap: 0.4rem;">
+              <i class="ri-alert-fill" style="color: #f59e0b; font-size: 1rem;"></i>
+              <span>Aviso de confirmación de etiqueta de envío</span>
+            </div>
+            <div style="font-size: 0.78rem; color: #78350f; line-height: 1.42;">
+              Hay <strong>${missingCount} ${missingCount === 1 ? 'pedido' : 'pedidos'}</strong> sin N° de tracking asociado para pickear la confirmación de la etiqueta de envío.
+              Te recomendamos <strong>hacer Sync antes de continuar</strong> para recuperar guías recién generadas, o puedes <strong>avanzar igualmente</strong>.
+            </div>
+          </div>
+
+          <div>
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.32rem;">
+              <span style="font-size: 0.72rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-text-muted);">
+                Pedidos sin tracking (${missingCount})
+              </span>
+              <span style="font-size: 0.7rem; color: var(--color-text-muted);">
+                ${totalCount - missingCount > 0 ? `${totalCount - missingCount} pedido(s) sí tienen tracking listo` : 'Requieren guía o código provisorio'}
+              </span>
+            </div>
+            <div class="wms-sync-gate-list">
+              ${missingRowsHtml}
+              ${extraMissingHtml}
+            </div>
+          </div>
+
+          <div style="background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 9px; padding: 0.58rem 0.75rem;">
+            <label style="display: flex; align-items: flex-start; gap: 0.55rem; cursor: pointer; margin: 0; user-select: none;">
+              <input type="checkbox" id="swal-gate-ignore-tracking" ${formValues.ignoreTracking ? 'checked' : ''} style="margin-top: 0.15rem; width: 16px; height: 16px; accent-color: #d97706; cursor: pointer;">
+              <div style="font-size: 0.76rem; line-height: 1.32;">
+                <strong style="color: var(--color-text-main); display: block;">Al avanzar, enviar igualmente al Picker con N° de pedido provisorio</strong>
+                <span style="color: var(--color-text-muted); font-size: 0.71rem;">Si lo desmarcas, los pedidos sin guía quedarán en <em>En preparación</em> en WMS en espera de tracking antes de aparecer en el Picker.</span>
+              </div>
+            </label>
+          </div>
+        </div>
+      `,
+      showDenyButton: true,
+      showCancelButton: true,
+      confirmButtonText: hasRunSyncOnce
+        ? `<i class="ri-cloud-line"></i> Sync Portales en vivo (${esc((lastSuggestedPlatforms.slice(0, 2).join(' / ')) || 'LightData / Envíame')})`
+        : `<i class="ri-refresh-line"></i> Hacer Sync antes de continuar`,
+      denyButtonText: `<i class="ri-send-plane-2-line"></i> Avanzar igualmente (${missingCount} sin tracking)`,
+      cancelButtonText: '<i class="ri-arrow-left-line"></i> Volver',
+      preConfirm: () => ({ ignoreTracking: !!document.getElementById('swal-gate-ignore-tracking')?.checked }),
+      preDeny: () => ({ ignoreTracking: !!document.getElementById('swal-gate-ignore-tracking')?.checked })
+    });
+
+    const chosenIgnore = gateRes.value?.ignoreTracking;
+    if (typeof chosenIgnore === 'boolean') {
+      formValues.ignoreTracking = chosenIgnore;
+      formValues.forceTempLabel = chosenIgnore;
+      try { localStorage.setItem('wms_ignore_missing_tracking', chosenIgnore ? 'true' : 'false'); } catch (_) {}
+    }
+
+    if (gateRes.isDenied) {
+      return { action: 'proceed', formValues };
+    }
+    if (gateRes.dismiss === Swal.DismissReason.cancel) {
+      return { action: 'back', formValues };
+    }
+    if (!gateRes.isConfirmed) {
+      return { action: 'cancel', formValues };
+    }
+
+    // Usuario eligió Sync
+    if (!hasRunSyncOnce) {
+      Swal.fire({
+        width: '480px',
+        customClass: { popup: 'wms-stage-swal-popup wms-stage-theme-preparacion' },
+        html: `
+          <div class="wms-stage-header">
+            <div class="wms-stage-header-top" style="padding-right: 0;">
+              <div class="wms-stage-title-wrap">
+                <div class="wms-stage-icon-box"><i class="ri-refresh-line spin"></i></div>
+                <div class="wms-stage-title-text">
+                  <div class="wms-stage-eyebrow">Sincronizando Trackings</div>
+                  <h3 class="wms-stage-title">Buscando etiquetas y guías (${missingCount})</h3>
+                  <p class="wms-stage-subtitle">Consultando BD, Envíos Unificados, LightData y Envíame...</p>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div style="padding: 1.15rem 1.25rem; display: flex; flex-direction: column; gap: 0.55rem;">
+            <div style="width: 100%; height: 7px; background: var(--color-bg); border-radius: 999px; overflow: hidden; border: 1px solid var(--color-border);">
+              <div id="wms-prepicker-sync-bar" style="width: 12%; height: 100%; background: #4f46e5; transition: width 0.25s ease;"></div>
+            </div>
+            <div id="wms-prepicker-sync-text" style="font-size: 0.8rem; color: var(--color-text-muted); font-weight: 600; text-align: center;">
+              Iniciando sincronización...
+            </div>
+          </div>
+        `,
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        showConfirmButton: false
+      });
+
+      const syncRes = await window.syncMissingTrackingsBeforePicker(currentMissing, (pct, msg) => {
+        const bar = document.getElementById('wms-prepicker-sync-bar');
+        const txt = document.getElementById('wms-prepicker-sync-text');
+        if (bar) bar.style.width = `${pct}%`;
+        if (txt) txt.textContent = msg;
+      });
+      hasRunSyncOnce = true;
+      accumulatedSynced = accumulatedSynced.concat(syncRes.syncedList || []);
+      lastSuggestedPlatforms = syncRes.suggestedPlatforms || ['LightData', 'Enviame'];
+    } else {
+      const portalRes = await window.triggerLivePortalSyncAndRecheck(currentMissing, lastSuggestedPlatforms);
+      accumulatedSynced = accumulatedSynced.concat(portalRes.syncedList || []);
+      lastSuggestedPlatforms = portalRes.suggestedPlatforms || lastSuggestedPlatforms;
+    }
+  }
+};
+
+// Modal estandarizado y visualmente enriquecido para etapas de confirmación directa
+// (En procesamiento, Pickeado, Listo para retiro, Entregado ya despachado, Incidencia, Cancelado, Archivado)
+window.showWmsGenericStageConfirmModal = async function(targetStage, selectedOrders, extraOpts = {}) {
+  const esc = typeof window.escapeHtml === 'function' ? window.escapeHtml : (s => String(s ?? ''));
+  const meta = window.getWmsStageUiMeta(targetStage);
+  const ordersArr = Array.isArray(selectedOrders) ? selectedOrders : [];
+  const count = ordersArr.length;
+
+  // Analizar etapas actuales de los pedidos seleccionados para mostrar contexto real
+  const stageBreakdown = {};
+  ordersArr.forEach(o => {
+    const st = o.estado_wms || 'En procesamiento';
+    stageBreakdown[st] = (stageBreakdown[st] || 0) + 1;
+  });
+  const breakdownChipsHtml = Object.entries(stageBreakdown)
+    .map(([st, cnt]) => `<span style="display: inline-flex; align-items: center; gap: 0.28rem; padding: 0.2rem 0.5rem; border-radius: 6px; font-size: 0.72rem; font-weight: 700; background: var(--color-surface); border: 1px solid var(--color-border); color: var(--color-text-main);">${esc(st)} <span style="color: var(--stage-accent); font-weight: 800;">(${cnt})</span></span>`)
+    .join('');
+
+  // Avisos contextuales inteligentes según la etapa destino
+  const notices = [];
+  if (extraOpts.customNoticeHtml) notices.push(extraOpts.customNoticeHtml);
+
+  if (targetStage === 'En procesamiento') {
+    const rollingBack = ordersArr.filter(o => ['En preparación', 'Pickeado', 'Despachado'].includes(o.estado_wms)).length;
+    notices.push(`
+      <div class="wms-stage-info-box">
+        <strong><i class="ri-inbox-archive-line" style="color: var(--stage-accent);"></i> Retorno a bandeja inicial:</strong>
+        Los <strong>${count}</strong> pedido(s) quedarán en estado <strong>En procesamiento</strong> (origen: <em>para procesar</em>) disponibles para revisión, edición o reasignación.
+      </div>
+    `);
+    if (rollingBack > 0) {
+      notices.push(`
+        <div class="wms-stage-warn-box">
+          <div style="font-size: 0.78rem; color: #92400e; line-height: 1.4;">
+            <i class="ri-alert-fill" style="color: #f59e0b;"></i> <strong>${rollingBack} pedido(s)</strong> provienen de una etapa avanzada (<em>En preparación / Pickeado / Despachado</em>). Recuerda verificar su estado en Picker o Kardex si corresponde.
+          </div>
+        </div>
+      `);
+    }
+  } else if (targetStage === 'Pickeado') {
+    const missingTrack = ordersArr.filter(o => window.isOrderMissingTracking ? window.isOrderMissingTracking(o) : false).length;
+    notices.push(`
+      <div class="wms-stage-info-box">
+        <strong><i class="ri-checkbox-multiple-line" style="color: var(--stage-accent);"></i> Confirmación de preparación:</strong>
+        Se actualizarán <strong>${count}</strong> pedido(s) a <strong>Pickeado</strong> (estado preparado) y se sincronizará el avance con Shopify en los comercios habilitados.
+      </div>
+    `);
+    if (missingTrack > 0) {
+      notices.push(`
+        <div class="wms-stage-warn-box">
+          <div style="font-size: 0.78rem; color: #92400e; line-height: 1.4;">
+            <i class="ri-barcode-box-line" style="color: #f59e0b;"></i> <strong>Aviso:</strong> ${missingTrack} de ${count} pedido(s) aún no tienen tracking asignado.
+          </div>
+        </div>
+      `);
+    }
+  } else if (targetStage === 'Listo para retiro') {
+    notices.push(`
+      <div class="wms-stage-info-box">
+        <strong><i class="ri-store-2-line" style="color: var(--stage-accent);"></i> Habilitación en mesón de retiro:</strong>
+        Se validará inventario, se <strong>rebajará el stock físico</strong> y los <strong>${count}</strong> pedido(s) de categoría <strong>RETIRO</strong> quedarán disponibles para entrega al cliente.
+      </div>
+    `);
+  } else if (targetStage === 'Entregado') {
+    notices.push(`
+      <div class="wms-stage-info-box">
+        <strong><i class="ri-verified-badge-fill" style="color: var(--stage-accent);"></i> Cierre definitivo y trazabilidad sellada:</strong>
+        Los <strong>${count}</strong> pedido(s) se cerrarán en estado <strong>Entregado</strong> (finalizado). El stock físico ya fue descontado previamente.
+      </div>
+    `);
+    notices.push(`
+      <div class="wms-stage-warn-box">
+        <div style="font-size: 0.77rem; color: #92400e; line-height: 1.4;">
+          <i class="ri-lock-line" style="color: #d97706;"></i> Una vez sellado en <strong>Entregado</strong>, el pedido queda protegido contra ediciones masivas (solo reabrible con auditoría).
+        </div>
+      </div>
+    `);
+  } else if (targetStage === 'Incidencia') {
+    notices.push(`
+      <div class="wms-stage-info-box">
+        <strong><i class="ri-error-warning-line" style="color: var(--stage-accent);"></i> Gestión de excepción operativa:</strong>
+        Los <strong>${count}</strong> pedido(s) pasarán a la bandeja de <strong>Incidencia</strong> para su seguimiento y resolución con el comercio o courier.
+      </div>
+    `);
+  } else if (targetStage === 'Cancelado') {
+    notices.push(`
+      <div class="wms-stage-info-box">
+        <strong><i class="ri-close-circle-line" style="color: var(--stage-accent);"></i> Anulación en WMS:</strong>
+        Se marcarán <strong>${count}</strong> pedido(s) como <strong>Cancelado</strong> y saldrán del flujo operativo de despacho.
+      </div>
+    `);
+  } else if (targetStage === 'Archivado') {
+    notices.push(`
+      <div class="wms-stage-info-box">
+        <strong><i class="ri-archive-2-line" style="color: var(--stage-accent);"></i> Archivo de registros:</strong>
+        Los <strong>${count}</strong> pedido(s) se moverán a <strong>Archivado</strong>, despejando las vistas activas sin perder trazabilidad histórica.
+      </div>
+    `);
+  }
+
+  const res = await Swal.fire({
+    width: '880px',
+    showCloseButton: true,
+    customClass: { popup: `wms-stage-swal-popup ${meta.themeClass}` },
+    html: `
+      ${window.renderWmsStageModalHeaderHtml(targetStage, ordersArr, {
+        title: extraOpts.title || meta.title,
+        subtitle: extraOpts.subtitle || meta.subtitle,
+        showTrackingKpi: targetStage === 'Pickeado'
+      })}
+      <div class="wms-stage-body">
+        <div class="wms-stage-form-col">
+          <div class="wms-stage-section-card">
+            <div class="wms-stage-section-title">
+              <i class="ri-route-line" style="color: var(--stage-accent);"></i> Origen actual de la selección
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 0.35rem;">
+              ${breakdownChipsHtml}
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.45rem; font-size: 0.78rem; color: var(--color-text-muted); padding-top: 0.3rem; border-top: 1px dashed var(--color-border);">
+              <span>Nueva etapa destino:</span>
+              <span style="display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.16rem 0.55rem; border-radius: 999px; font-weight: 800; font-size: 0.74rem; background: var(--stage-accent); color: #ffffff;">
+                <i class="${meta.icon}"></i> ${esc(targetStage)}
+              </span>
+            </div>
+          </div>
+
+          ${notices.join('')}
+        </div>
+
+        <div class="wms-stage-list-col">
+          <div class="wms-stage-list-inner">
+            ${window.renderBulkOrdersSummaryListHtml(ordersArr)}
+          </div>
+        </div>
+      </div>
+    `,
+    showCancelButton: true,
+    confirmButtonText: `<i class="${extraOpts.confirmIcon || meta.confirmIcon}"></i> ${esc(extraOpts.confirmText || meta.confirmText)}`,
+    cancelButtonText: 'Cancelar'
+  });
+
+  return !!res.isConfirmed;
 };
 
 window.toggleBulkDispKeepPicking = function(checked) {
@@ -22701,6 +24057,9 @@ window.toggleBulkPrepKeepPicking = function(checked) {
     if (agWarn) agWarn.style.display = 'none';
     if (opWarn) opWarn.style.display = 'none';
   }
+  if (typeof window.refreshPrepModalMissingTrackingUi === 'function') {
+    window.refreshPrepModalMissingTrackingUi('bulk');
+  }
 };
 
 window.toggleSingleDispKeepPicking = function(checked) {
@@ -22738,6 +24097,9 @@ window.toggleSinglePrepKeepPicking = function(checked) {
   if (checked) {
     if (agWarn) agWarn.style.display = 'none';
     if (opWarn) opWarn.style.display = 'none';
+  }
+  if (typeof window.refreshPrepModalMissingTrackingUi === 'function') {
+    window.refreshPrepModalMissingTrackingUi('single');
   }
 };
 
@@ -23056,18 +24418,21 @@ window.applyBulkWmsStatus = async function() {
         });
         return;
       }
-      if (nonRetiroCount > 0) {
-        const confirmSub = await Swal.fire({
-          icon: 'info',
-          title: 'Filtrando solo pedidos RETIRO',
-          html: `Se pasarán a <strong>Listo para retiro</strong> los <strong>${retiroOnly.length}</strong> pedidos con categoría <strong>RETIRO</strong> (se omitirán ${nonRetiroCount} pedidos de otras categorías).`,
-          showCancelButton: true,
-          confirmButtonText: `Continuar con ${retiroOnly.length} retiro(s)`,
-          cancelButtonText: 'Cancelar',
-          confirmButtonColor: '#7c3aed'
-        });
-        if (!confirmSub.isConfirmed) return;
-      }
+
+      const omitNoticeHtml = nonRetiroCount > 0 ? `
+        <div class="wms-stage-warn-box">
+          <div style="font-size: 0.78rem; color: #92400e; line-height: 1.4;">
+            <i class="ri-filter-2-line" style="color: #d97706;"></i> <strong>Filtro automático de categoría:</strong>
+            Se procesarán únicamente los <strong>${retiroOnly.length} pedido(s) RETIRO</strong> mostrados en la lista. Los otros <strong>${nonRetiroCount} pedido(s)</strong> de otras categorías serán omitidos.
+          </div>
+        </div>
+      ` : '';
+
+      const confirmedRetiro = await window.showWmsGenericStageConfirmModal('Listo para retiro', retiroOnly, {
+        confirmText: `Habilitar ${retiroOnly.length} retiro(s) en Mesón`,
+        customNoticeHtml: omitNoticeHtml
+      });
+      if (!confirmedRetiro) return;
 
       const valResult = await validateOrderStockForDispatch(retiroOnly);
       if (!valResult || !valResult.isValid) {
@@ -23158,8 +24523,6 @@ window.applyBulkWmsStatus = async function() {
   if (newStatus === 'En preparación') {
     // Obtener datos comunes de los pedidos seleccionados para autocompletar
     const selectedOrders = window.loadedOrders.filter(o => ids.includes(o.id));
-    const missingTrackingOrders = selectedOrders.filter(o => window.isOrderMissingTracking ? window.isOrderMissingTracking(o) : false);
-    const hasMissingTracking = missingTrackingOrders.length > 0;
 
     const sucursales = [...new Set(selectedOrders.map(o => o.sucursal_pickeo).filter(Boolean))];
     const defaultSucursal = sucursales.length === 1 ? sucursales[0] : '';
@@ -23186,176 +24549,232 @@ window.applyBulkWmsStatus = async function() {
       }
     })();
 
-    // Si cambia masivamente a "En preparación", solicitamos Sucursal, Agenda, Operador y Fecha Procesamiento
-    const { value: formValues } = await Swal.fire({
-      title: 'Asignación Masiva: Sucursal, Agenda y Procesamiento',
-      width: '820px',
-      html: `
-        <div style="display: flex; gap: 1.25rem; text-align: left; font-size: 0.9rem; flex-wrap: wrap; align-items: stretch;">
-          <!-- Columna Izquierda: Formulario de Asignación -->
-          <div style="flex: 1 1 290px; min-width: 270px; display: flex; flex-direction: column;">
-            <p style="margin-bottom: 0.65rem; color: var(--color-text-muted); font-size: 0.85rem;">Los <strong>${ids.length}</strong> pedidos seleccionados se enviarán al Picker.</p>
-            
-            <div style="background: rgba(99, 102, 241, 0.08); border: 1.5px solid rgba(99, 102, 241, 0.25); border-radius: 8px; padding: 0.65rem 0.75rem; margin-bottom: 0.75rem;">
-              <label style="display: flex; align-items: flex-start; gap: 0.6rem; cursor: pointer; margin: 0; user-select: none;">
-                <input type="checkbox" id="swal-bulk-prep-keep-picking" style="margin-top: 0.15rem; width: 17px; height: 17px; accent-color: var(--color-primary, #6366f1); cursor: pointer;" onchange="window.toggleBulkPrepKeepPicking(this.checked)">
-                <div>
-                  <span style="font-weight: 700; font-size: 0.85rem; color: var(--color-primary, #4f46e5); display: block;">Conservar datos de picking existentes</span>
-                  <span style="font-size: 0.75rem; color: var(--color-text-muted, #64748b); line-height: 1.3; display: block; margin-top: 0.15rem;">
-                    No sobreescribir Agenda, Operador ni Fecha de cada pedido al enviar a preparación.
-                  </span>
-                </div>
-              </label>
-            </div>
+    let draftValues = {
+      keepPicking: false,
+      sucursal: defaultSucursal || 'Sucursal Virtual (Hub)',
+      bodegaStock: 'same_as_prep',
+      agenda: defaultAgenda,
+      operador: defaultOperador,
+      fechaProc: defaultFecha,
+      ignoreTracking: savedIgnoreTracking,
+      autoPrintTempLabels: false
+    };
 
-            <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">
-              <i class="ri-store-3-line" style="color: var(--color-primary, #6366f1);"></i> Sucursal de Preparación (Picker)
-            </label>
-            <select id="swal-bulk-sucursal" class="swal2-select" style="width: 100%; margin: 0 0 0.75rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-              <option value="Sucursal Ñuñoa" ${defaultSucursal === 'Sucursal Ñuñoa' ? 'selected' : ''}>Sucursal Ñuñoa</option>
-              <option value="Sucursal La Reina" ${defaultSucursal === 'Sucursal La Reina' ? 'selected' : ''}>Sucursal La Reina</option>
-              <option value="Sucursal Recoleta" ${defaultSucursal === 'Sucursal Recoleta' ? 'selected' : ''}>Sucursal Recoleta</option>
-              <option value="Sucursal Virtual (Hub)" ${defaultSucursal === 'Sucursal Virtual (Hub)' || !defaultSucursal ? 'selected' : ''}>Sucursal Virtual (Hub)</option>
-            </select>
+    let formValues = null;
 
-            <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">
-              <i class="ri-archive-line" style="color: #059669;"></i> Bodega para Descontar Stock
-            </label>
-            <select id="swal-bulk-bodega-stock" class="swal2-select" style="width: 100%; margin: 0 0 0.25rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-              <option value="same_as_prep" selected>⚡ Misma que sucursal de preparación (Automático)</option>
-              <option value="414605cb-f926-43d2-8bd2-d9509f7b458a">CDD La Reina (Fernando Castillo Velasco 8146)</option>
-              <option value="973da888-8a63-4790-a08f-919e1af41a93">Matriz Ñuñoa (Campo de Deportes 405)</option>
-              <option value="1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a">CDD Recoleta (Avenida Venezuela 0952)</option>
-              <option value="ae3ee613-0c36-4ee7-8d7d-2a3ec49dfe09">Bodega Central (Hub Virtual)</option>
-            </select>
-            <div style="font-size: 0.72rem; color: var(--color-text-muted, #64748b); margin-bottom: 0.75rem; line-height: 1.25;">
-              Los pedidos se enviarán al Picker para armarse en la <strong>sucursal de preparación</strong>, pero se rebajará el stock de la <strong>bodega seleccionada</strong>.
-            </div>
-            
-            <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">Agenda de Preparación</label>
-            <input id="swal-bulk-agenda" list="swal-bulk-agenda-list" class="swal2-input" type="text" value="${defaultAgenda}" placeholder="Escribe o selecciona Agenda..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'agenda')" onblur="window.validateOptionLiveInput(this, 'agenda')" style="width: 100%; margin: 0 0 0.35rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-            <datalist id="swal-bulk-agenda-list">
-              ${agendaDatalistHtml}
-            </datalist>
-            <div id="swal-bulk-agenda-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.78rem; font-weight: 600; margin-top: -0.1rem; margin-bottom: 0.65rem; text-align: left; align-items: center; gap: 4px;"></div>
+    while (true) {
+      const freshSelectedOrders = window.loadedOrders.filter(o => ids.includes(o.id));
+      window._activePrepModalOrdersBulk = freshSelectedOrders;
+      const missingTrackingOrders = window.getOrdersMissingTrackingForPicker(freshSelectedOrders, draftValues);
+      const hasMissingTracking = missingTrackingOrders.length > 0;
 
-            <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">Operador / Courier</label>
-            <input id="swal-bulk-operador" list="swal-bulk-operador-list" class="swal2-input" type="text" value="${defaultOperador}" placeholder="Escribe o selecciona Operador..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'operador')" onblur="window.validateOptionLiveInput(this, 'operador')" style="width: 100%; margin: 0 0 0.35rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-            <datalist id="swal-bulk-operador-list">
-              ${operadorDatalistHtml}
-            </datalist>
-            <div id="swal-bulk-operador-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.78rem; font-weight: 600; margin-top: -0.1rem; margin-bottom: 0.65rem; text-align: left; align-items: center; gap: 4px;"></div>
-
-            <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">Fecha de Procesamiento (DD-MM)</label>
-            <input id="swal-bulk-fecha-proc" class="swal2-input" type="text" value="${defaultFecha}" placeholder="Dejar vacío para mantener fechas individuales existentes" style="width: 100%; margin: 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;" maxlength="5">
-
-            <div id="swal-bulk-missing-tracking-box" style="background: rgba(245, 158, 11, 0.08); border: 1.5px solid rgba(245, 158, 11, 0.28); border-radius: 8px; padding: 0.65rem 0.75rem; margin-top: 0.75rem; text-align: left;">
-              ${hasMissingTracking ? `
-              <div style="display: flex; align-items: center; gap: 0.45rem; color: #b45309; font-weight: 700; font-size: 0.82rem; margin-bottom: 0.35rem;">
-                <i class="ri-error-warning-fill" style="font-size: 1.1rem; color: #f59e0b;"></i>
-                <span>Aviso: Hay pedidos sin N° de Tracking (${missingTrackingOrders.length} de ${selectedOrders.length})</span>
-              </div>
-              ` : ''}
-              <label style="display: flex; align-items: flex-start; gap: 0.55rem; cursor: pointer; margin: 0; user-select: none;">
-                <input type="checkbox" id="swal-bulk-ignore-tracking" style="margin-top: 0.15rem; width: 17px; height: 17px; accent-color: #f59e0b; cursor: pointer;" ${savedIgnoreTracking ? 'checked' : ''} onchange="window.toggleBulkIgnoreTracking(this.checked)">
-                <div>
-                  <span style="font-weight: 700; font-size: 0.82rem; color: #92400e; display: block;">
-                    Ignorar validación de tracking (Enviar al Picker de inmediato)
-                  </span>
-                  <span style="font-size: 0.72rem; color: #78350f; line-height: 1.3; display: block; margin-top: 0.15rem;">
-                    No dejar pedidos en espera por falta de guía. Se enviarán al Picker usando su N° de pedido provisorio y se sincronizarán al crearse su etiqueta.
-                  </span>
-                </div>
-              </label>
-              <div id="swal-bulk-auto-print-container" style="background: #ffffff; border: 1px dashed #fde68a; border-radius: 6px; padding: 0.45rem 0.6rem; margin-top: 0.45rem; display: ${savedIgnoreTracking ? 'block' : 'none'};">
-                <label style="display: flex; align-items: flex-start; gap: 0.5rem; cursor: pointer; margin: 0; user-select: none;">
-                  <input type="checkbox" id="swal-bulk-auto-print-temp" style="margin-top: 0.15rem; width: 16px; height: 16px; accent-color: #6366f1; cursor: pointer;">
+      const { value: modalVals } = await Swal.fire({
+        width: '940px',
+        showCloseButton: true,
+        customClass: { popup: 'wms-stage-swal-popup wms-stage-theme-preparacion' },
+        html: `
+          ${window.renderWmsStageModalHeaderHtml('En preparación', freshSelectedOrders, {
+            title: 'Enviar a Preparación (Picker)',
+            subtitle: 'Configura sucursal, bodega de stock, agenda y operador para el armado en Picker.',
+            showTrackingKpi: true,
+            missingCount: missingTrackingOrders.length
+          })}
+          <div class="wms-stage-body">
+            <!-- Columna Izquierda: Formulario de Asignación -->
+            <div class="wms-stage-form-col">
+              <div class="wms-stage-toggle-card">
+                <label style="display: flex; align-items: flex-start; gap: 0.55rem; cursor: pointer; margin: 0; user-select: none;">
+                  <input type="checkbox" id="swal-bulk-prep-keep-picking" ${draftValues.keepPicking ? 'checked' : ''} style="margin-top: 0.14rem; width: 16px; height: 16px; accent-color: #4f46e5; cursor: pointer;" onchange="window.toggleBulkPrepKeepPicking(this.checked)">
                   <div>
-                    <span style="font-weight: 700; font-size: 0.78rem; color: #4338ca; display: block;">
-                      🖨️ Imprimir etiquetas térmicas provisorias (10x15 cm)
-                    </span>
-                    <span style="font-size: 0.7rem; color: #64748b; line-height: 1.2; display: block; margin-top: 0.1rem;">
-                      Opcional: abre el cuadro de impresión para los pedidos sin tracking.
+                    <span style="font-weight: 800; font-size: 0.81rem; color: #4338ca; display: block;">Conservar datos de picking existentes</span>
+                    <span style="font-size: 0.72rem; color: var(--color-text-muted); line-height: 1.3; display: block; margin-top: 0.1rem;">
+                      Mantiene Agenda, Operador y Fecha individual de cada pedido al enviar a preparación.
                     </span>
                   </div>
                 </label>
               </div>
+
+              <div class="wms-stage-section-card">
+                <div class="wms-stage-section-title">
+                  <i class="ri-store-3-line" style="color: #4f46e5;"></i> Sucursal y Bodega de Stock
+                </div>
+                <div class="wms-stage-field">
+                  <label class="wms-stage-label" for="swal-bulk-sucursal">
+                    <i class="ri-store-3-line" style="color: #4f46e5;"></i> Sucursal de Preparación (Picker)
+                  </label>
+                  <select id="swal-bulk-sucursal" class="swal2-select wms-stage-select">
+                    <option value="Sucursal Ñuñoa" ${draftValues.sucursal === 'Sucursal Ñuñoa' ? 'selected' : ''}>Sucursal Ñuñoa</option>
+                    <option value="Sucursal La Reina" ${draftValues.sucursal === 'Sucursal La Reina' ? 'selected' : ''}>Sucursal La Reina</option>
+                    <option value="Sucursal Recoleta" ${draftValues.sucursal === 'Sucursal Recoleta' ? 'selected' : ''}>Sucursal Recoleta</option>
+                    <option value="Sucursal Virtual (Hub)" ${draftValues.sucursal === 'Sucursal Virtual (Hub)' || !draftValues.sucursal ? 'selected' : ''}>Sucursal Virtual (Hub)</option>
+                  </select>
+                </div>
+
+                <div class="wms-stage-field">
+                  <label class="wms-stage-label" for="swal-bulk-bodega-stock">
+                    <i class="ri-archive-line" style="color: #059669;"></i> Bodega para Descontar Stock
+                  </label>
+                  <select id="swal-bulk-bodega-stock" class="swal2-select wms-stage-select">
+                    <option value="same_as_prep" ${draftValues.bodegaStock === 'same_as_prep' ? 'selected' : ''}>⚡ Misma que sucursal de preparación (Automático)</option>
+                    <option value="414605cb-f926-43d2-8bd2-d9509f7b458a" ${draftValues.bodegaStock === '414605cb-f926-43d2-8bd2-d9509f7b458a' ? 'selected' : ''}>CDD La Reina (Fernando Castillo Velasco 8146)</option>
+                    <option value="973da888-8a63-4790-a08f-919e1af41a93" ${draftValues.bodegaStock === '973da888-8a63-4790-a08f-919e1af41a93' ? 'selected' : ''}>Matriz Ñuñoa (Campo de Deportes 405)</option>
+                    <option value="1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a" ${draftValues.bodegaStock === '1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a' ? 'selected' : ''}>CDD Recoleta (Avenida Venezuela 0952)</option>
+                    <option value="ae3ee613-0c36-4ee7-8d7d-2a3ec49dfe09" ${draftValues.bodegaStock === 'ae3ee613-0c36-4ee7-8d7d-2a3ec49dfe09' ? 'selected' : ''}>Bodega Central (Hub Virtual)</option>
+                  </select>
+                  <span class="wms-stage-hint">Se arma en la <strong>sucursal de preparación</strong> y se rebaja stock de la <strong>bodega seleccionada</strong>.</span>
+                </div>
+              </div>
+
+              <div class="wms-stage-section-card">
+                <div class="wms-stage-section-title">
+                  <i class="ri-calendar-check-line" style="color: #4f46e5;"></i> Planificación Logística
+                </div>
+                <div class="wms-stage-row-2col">
+                  <div class="wms-stage-field">
+                    <label class="wms-stage-label" for="swal-bulk-agenda">Agenda de Preparación</label>
+                    <input id="swal-bulk-agenda" list="swal-bulk-agenda-list" class="swal2-input wms-stage-input" type="text" value="${window.escapeHtml(draftValues.agenda || '')}" placeholder="Ej: RM, REGION, STK..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'agenda'); window.refreshPrepModalMissingTrackingUi('bulk');" onblur="window.validateOptionLiveInput(this, 'agenda'); window.refreshPrepModalMissingTrackingUi('bulk');">
+                    <datalist id="swal-bulk-agenda-list">${agendaDatalistHtml}</datalist>
+                    <div id="swal-bulk-agenda-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.72rem; font-weight: 600; text-align: left; align-items: center; gap: 4px;"></div>
+                  </div>
+                  <div class="wms-stage-field">
+                    <label class="wms-stage-label" for="swal-bulk-fecha-proc">Fecha Proc. (DD-MM)</label>
+                    <input id="swal-bulk-fecha-proc" class="swal2-input wms-stage-input" type="text" value="${window.escapeHtml(draftValues.fechaProc || '')}" placeholder="Ej: 02-12" maxlength="5">
+                  </div>
+                </div>
+                <div class="wms-stage-field">
+                  <label class="wms-stage-label" for="swal-bulk-operador">Operador / Courier</label>
+                  <input id="swal-bulk-operador" list="swal-bulk-operador-list" class="swal2-input wms-stage-input" type="text" value="${window.escapeHtml(draftValues.operador || '')}" placeholder="Opcional: escribe o selecciona Operador..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'operador'); window.refreshPrepModalMissingTrackingUi('bulk');" onblur="window.validateOptionLiveInput(this, 'operador'); window.refreshPrepModalMissingTrackingUi('bulk');">
+                  <datalist id="swal-bulk-operador-list">${operadorDatalistHtml}</datalist>
+                  <div id="swal-bulk-operador-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.72rem; font-weight: 600; text-align: left; align-items: center; gap: 4px;"></div>
+                </div>
+              </div>
+
+              <div id="swal-bulk-missing-tracking-box" class="wms-stage-warn-box ${hasMissingTracking ? '' : 'is-all-ok'}">
+                <div id="swal-bulk-missing-tracking-head"></div>
+                <div style="border-top: 1px dashed rgba(217, 119, 6, 0.25); padding-top: 0.45rem; display: flex; flex-direction: column; gap: 0.4rem;">
+                  <label style="display: flex; align-items: flex-start; gap: 0.5rem; cursor: pointer; margin: 0; user-select: none;">
+                    <input type="checkbox" id="swal-bulk-ignore-tracking" style="margin-top: 0.14rem; width: 16px; height: 16px; accent-color: #d97706; cursor: pointer;" ${draftValues.ignoreTracking ? 'checked' : ''} onchange="window.toggleBulkIgnoreTracking(this.checked)">
+                    <div>
+                      <span style="font-weight: 700; font-size: 0.77rem; color: #92400e; display: block;">
+                        Permitir envío al Picker con código provisorio si falta guía
+                      </span>
+                      <span style="font-size: 0.7rem; color: #78350f; line-height: 1.28; display: block; margin-top: 0.08rem;">
+                        Usa el N° de pedido provisorio y se sincronizará automáticamente al crearse la etiqueta oficial.
+                      </span>
+                    </div>
+                  </label>
+                  <div id="swal-bulk-auto-print-container" style="background: var(--color-surface); border: 1px dashed rgba(217, 119, 6, 0.4); border-radius: 7px; padding: 0.42rem 0.58rem; display: ${draftValues.ignoreTracking ? 'block' : 'none'};">
+                    <label style="display: flex; align-items: flex-start; gap: 0.48rem; cursor: pointer; margin: 0; user-select: none;">
+                      <input type="checkbox" id="swal-bulk-auto-print-temp" ${draftValues.autoPrintTempLabels ? 'checked' : ''} style="margin-top: 0.12rem; width: 15px; height: 15px; accent-color: #4f46e5; cursor: pointer;">
+                      <div>
+                        <span style="font-weight: 700; font-size: 0.75rem; color: #4338ca; display: block;">
+                          <i class="ri-printer-line"></i> Imprimir etiquetas térmicas provisorias (10×15 cm)
+                        </span>
+                        <span style="font-size: 0.69rem; color: var(--color-text-muted); line-height: 1.2; display: block;">
+                          Abre el cuadro de impresión para los pedidos sin tracking al terminar.
+                        </span>
+                      </div>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Columna Derecha: Listado Resumen de Pedidos (Altura completa acoplada) -->
+            <div class="wms-stage-list-col">
+              <div class="wms-stage-list-inner">
+                ${window.renderBulkOrdersSummaryListHtml(freshSelectedOrders, { listTitle: `Pedidos a enviar (${freshSelectedOrders.length})` })}
+              </div>
             </div>
           </div>
+        `,
+        didOpen: () => {
+          const agInput = document.getElementById('swal-bulk-agenda');
+          if (agInput && agInput.value) window.validateOptionLiveInput(agInput, 'agenda');
+          const opInput = document.getElementById('swal-bulk-operador');
+          if (opInput && opInput.value) window.validateOptionLiveInput(opInput, 'operador');
+          const keepCb = document.getElementById('swal-bulk-prep-keep-picking');
+          if (keepCb && keepCb.checked) window.toggleBulkPrepKeepPicking(true);
+          window.refreshPrepModalMissingTrackingUi('bulk');
+        },
+        focusConfirm: false,
+        showCancelButton: true,
+        confirmButtonText: '<i class="ri-send-plane-2-line"></i> Enviar al Picker',
+        cancelButtonText: 'Cancelar',
+        preConfirm: () => {
+          const sucursal = document.getElementById('swal-bulk-sucursal').value;
+          const bodegaStock = document.getElementById('swal-bulk-bodega-stock')?.value || 'same_as_prep';
+          const keepPicking = document.getElementById('swal-bulk-prep-keep-picking')?.checked;
+          const ignoreTracking = !!document.getElementById('swal-bulk-ignore-tracking')?.checked || !!document.getElementById('swal-bulk-force-temp-label')?.checked;
+          const autoPrintTempLabels = ignoreTracking && !!document.getElementById('swal-bulk-auto-print-temp')?.checked;
 
-          <!-- Columna Derecha: Listado Resumen de Pedidos -->
-          <div style="flex: 1 1 340px; min-width: 290px; background: var(--color-bg, #f8fafc); border: 1px solid var(--color-border, #e2e8f0); border-radius: var(--radius-md, 8px); padding: 0.75rem; display: flex; flex-direction: column;">
-            ${window.renderBulkOrdersSummaryListHtml(selectedOrders)}
-          </div>
-        </div>
-      `,
-      didOpen: () => {
-        const agInput = document.getElementById('swal-bulk-agenda');
-        if (agInput && agInput.value) window.validateOptionLiveInput(agInput, 'agenda');
-        const opInput = document.getElementById('swal-bulk-operador');
-        if (opInput && opInput.value) window.validateOptionLiveInput(opInput, 'operador');
-        const keepCb = document.getElementById('swal-bulk-prep-keep-picking');
-        if (keepCb && keepCb.checked) window.toggleBulkPrepKeepPicking(true);
-      },
-      focusConfirm: false,
-      showCancelButton: true,
-      confirmButtonText: 'Enviar al Picker',
-      cancelButtonText: 'Cancelar',
-      preConfirm: () => {
-        const sucursal = document.getElementById('swal-bulk-sucursal').value;
-        const bodegaStock = document.getElementById('swal-bulk-bodega-stock')?.value || 'same_as_prep';
-        const keepPicking = document.getElementById('swal-bulk-prep-keep-picking')?.checked;
-        const ignoreTracking = !!document.getElementById('swal-bulk-ignore-tracking')?.checked || !!document.getElementById('swal-bulk-force-temp-label')?.checked;
-        const autoPrintTempLabels = ignoreTracking && !!document.getElementById('swal-bulk-auto-print-temp')?.checked;
+          if (keepPicking) {
+            return { keepPicking: true, sucursal, ignoreTracking, forceTempLabel: ignoreTracking, autoPrintTempLabels, bodegaStock };
+          }
 
-        if (keepPicking) {
-          return { keepPicking: true, sucursal, ignoreTracking, forceTempLabel: ignoreTracking, autoPrintTempLabels, bodegaStock };
-        }
+          const agendaInput = document.getElementById('swal-bulk-agenda').value;
+          const operadorInput = document.getElementById('swal-bulk-operador').value;
+          const fechaProcInput = document.getElementById('swal-bulk-fecha-proc').value.trim();
 
-        const agendaInput = document.getElementById('swal-bulk-agenda').value;
-        const operadorInput = document.getElementById('swal-bulk-operador').value;
-        const fechaProcInput = document.getElementById('swal-bulk-fecha-proc').value.trim();
-
-        if (!agendaInput || !agendaInput.trim()) {
-          Swal.showValidationMessage('Debes seleccionar una Agenda de Preparación');
-          return false;
-        }
-        const matchAgenda = window.findValidOptionMatch('agenda', agendaInput);
-        if (!matchAgenda) {
-          Swal.showValidationMessage(`"${agendaInput}" no es una Agenda válida. Solo se permiten opciones del desplegable.`);
-          return false;
-        }
-
-        let matchOperador = '';
-        if (operadorInput && operadorInput.trim()) {
-          matchOperador = window.findValidOptionMatch('operador', operadorInput);
-          if (!matchOperador) {
-            Swal.showValidationMessage(`"${operadorInput}" no es un Operador válido. Solo se permiten opciones del desplegable.`);
+          if (!agendaInput || !agendaInput.trim()) {
+            Swal.showValidationMessage('Debes seleccionar una Agenda de Preparación');
             return false;
           }
-        }
-
-        if (fechaProcInput) {
-          const regex = /^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])$/;
-          if (!regex.test(fechaProcInput)) {
-            Swal.showValidationMessage('La fecha de procesamiento debe tener el formato DD-MM (ej: 12-07)');
+          const matchAgenda = window.findValidOptionMatch('agenda', agendaInput);
+          if (!matchAgenda) {
+            Swal.showValidationMessage(`"${agendaInput}" no es una Agenda válida. Solo se permiten opciones del desplegable.`);
             return false;
           }
-        } else {
-          // Check if all selected orders have a fecha_procesamiento already
-          const missingDate = ids.some(id => {
-            const order = window.loadedOrders.find(o => o.id === id);
-            return !order || !order.fecha_procesamiento;
-          });
-          if (missingDate) {
-            Swal.showValidationMessage('Algunos pedidos seleccionados no tienen Fecha de Procesamiento. Por favor especifícala.');
-            return false;
-          }
-        }
 
-        return { keepPicking: false, sucursal, agenda: matchAgenda, operador: matchOperador, fechaProc: fechaProcInput, ignoreTracking, forceTempLabel: ignoreTracking, autoPrintTempLabels, bodegaStock };
+          let matchOperador = '';
+          if (operadorInput && operadorInput.trim()) {
+            matchOperador = window.findValidOptionMatch('operador', operadorInput);
+            if (!matchOperador) {
+              Swal.showValidationMessage(`"${operadorInput}" no es un Operador válido. Solo se permiten opciones del desplegable.`);
+              return false;
+            }
+          }
+
+          if (fechaProcInput) {
+            const regex = /^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])$/;
+            if (!regex.test(fechaProcInput)) {
+              Swal.showValidationMessage('La fecha de procesamiento debe tener el formato DD-MM (ej: 12-07)');
+              return false;
+            }
+          } else {
+            // Check if all selected orders have a fecha_procesamiento already
+            const missingDate = ids.some(id => {
+              const order = window.loadedOrders.find(o => o.id === id);
+              return !order || !order.fecha_procesamiento;
+            });
+            if (missingDate) {
+              Swal.showValidationMessage('Algunos pedidos seleccionados no tienen Fecha de Procesamiento. Por favor especifícala.');
+              return false;
+            }
+          }
+
+          return { keepPicking: false, sucursal, agenda: matchAgenda, operador: matchOperador, fechaProc: fechaProcInput, ignoreTracking, forceTempLabel: ignoreTracking, autoPrintTempLabels, bodegaStock };
+        }
+      });
+
+      if (!modalVals) return;
+
+      draftValues = { ...draftValues, ...modalVals };
+
+      // Gate de aviso y sincronización si hay pedidos sin tracking para confirmar la etiqueta de envío en Picker
+      const ordersForGate = window.loadedOrders.filter(o => ids.includes(o.id));
+      const gateOutcome = await window.promptPickerMissingTrackingGate(ordersForGate, modalVals);
+      if (gateOutcome.action === 'back') {
+        draftValues = { ...draftValues, ...gateOutcome.formValues };
+        continue;
       }
-    });
+      if (gateOutcome.action !== 'proceed') {
+        return;
+      }
+
+      formValues = gateOutcome.formValues;
+      break;
+    }
 
     if (!formValues) return;
 
@@ -23956,63 +25375,92 @@ window.applyBulkWmsStatus = async function() {
       const agendaDatalistHtml = (window.agendaOptions || []).map(opt => `<option value="${opt}"></option>`).join('');
       const operadorDatalistHtml = (window.operadorOptions || []).map(opt => `<option value="${opt}"></option>`).join('');
 
+      const targetStageKey = isTargetEntregado ? 'Entregado' : 'Despachado';
+      const targetStageMeta = window.getWmsStageUiMeta(targetStageKey);
       const { value: dispatchFormValues } = await Swal.fire({
-        title: isTargetEntregado ? 'Marcar como Entregado y Descontar Stock (Masivo)' : 'Marcar como Despachado (Masivo)',
-        width: '800px',
+        width: '920px',
+        showCloseButton: true,
+        customClass: { popup: `wms-stage-swal-popup ${targetStageMeta.themeClass}` },
         html: `
-          <div style="display: flex; gap: 1.25rem; text-align: left; font-size: 0.9rem; flex-wrap: wrap; align-items: stretch;">
+          ${window.renderWmsStageModalHeaderHtml(targetStageKey, selectedOrders, {
+            title: isTargetEntregado ? 'Entregado y Descuento de Stock (Masivo)' : 'Confirmar Despacho Masivo',
+            subtitle: unshippedOrders.length > 0
+              ? `Valida y rebaja stock físico para ${unshippedOrders.length} pedido(s) pendiente(s) antes de pasar a ${isTargetEntregado ? 'Entregado' : 'Despachado'}.`
+              : `Confirma datos logísticos y actualiza ${ids.length} pedido(s) a ${isTargetEntregado ? 'Entregado' : 'Despachado'}.`,
+            extraKpiHtml: unshippedOrders.length > 0
+              ? `<span class="wms-stage-kpi-pill is-warn" title="Pedidos que descontarán stock físico"><i class="ri-archive-line"></i> ${unshippedOrders.length} rebajan stock</span>`
+              : ''
+          })}
+          <div class="wms-stage-body">
             <!-- Columna Izquierda: Formulario -->
-            <div style="flex: 1 1 285px; min-width: 260px; display: flex; flex-direction: column;">
-              <p style="margin-bottom: 0.65rem; color: var(--color-text-muted); font-size: 0.85rem;">
-                Se marcarán como <strong>${isTargetEntregado ? 'Entregado (Finalizado)' : 'Despachado'}</strong> los <strong>${ids.length}</strong> pedidos seleccionados${unshippedOrders.length > 0 ? ` (validando y rebajando stock físico de <strong>${unshippedOrders.length}</strong> pedido(s) pendiente(s))` : ''}.
-              </p>
-
-              <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">
-                <i class="ri-archive-line" style="color: #059669;"></i> Bodega Física para Descontar Stock
-              </label>
-              <select id="swal-bulk-disp-bodega-stock" class="swal2-select" style="width: 100%; margin: 0 0 0.25rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-                ${!anyNeedsWhSelection ? `<option value="keep_order_wh" ${defaultBulkStockWh === 'keep_order_wh' ? 'selected' : ''}>⚡ Mantener bodega física asignada de cada pedido</option>` : ''}
-                <option value="973da888-8a63-4790-a08f-919e1af41a93" ${defaultBulkStockWh === '973da888-8a63-4790-a08f-919e1af41a93' ? 'selected' : ''}>Matriz Ñuñoa (Sucursal Ñuñoa)</option>
-                <option value="414605cb-f926-43d2-8bd2-d9509f7b458a" ${defaultBulkStockWh === '414605cb-f926-43d2-8bd2-d9509f7b458a' ? 'selected' : ''}>CDD La Reina (Sucursal La Reina)</option>
-                <option value="1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a" ${defaultBulkStockWh === '1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a' ? 'selected' : ''}>CDD Recoleta (Sucursal Recoleta)</option>
-              </select>
-              <div style="font-size: 0.72rem; color: var(--color-text-muted, #64748b); margin-bottom: 0.7rem; line-height: 1.25;">
-                Se verificará disponibilidad en esta bodega física antes de ${isTargetEntregado ? 'cerrar en Entregado' : 'despachar'} (jamás desde Bodega Central).
+            <div class="wms-stage-form-col">
+              <div class="wms-stage-section-card">
+                <div class="wms-stage-section-title">
+                  <i class="ri-archive-line" style="color: var(--stage-accent);"></i> Bodega de Salida Física
+                </div>
+                <div class="wms-stage-field">
+                  <label class="wms-stage-label" for="swal-bulk-disp-bodega-stock">
+                    <i class="ri-archive-line" style="color: #059669;"></i> Bodega Física para Descontar Stock
+                  </label>
+                  <select id="swal-bulk-disp-bodega-stock" class="swal2-select wms-stage-select">
+                    ${!anyNeedsWhSelection ? `<option value="keep_order_wh" ${defaultBulkStockWh === 'keep_order_wh' ? 'selected' : ''}>⚡ Mantener bodega física asignada de cada pedido</option>` : ''}
+                    <option value="973da888-8a63-4790-a08f-919e1af41a93" ${defaultBulkStockWh === '973da888-8a63-4790-a08f-919e1af41a93' ? 'selected' : ''}>Matriz Ñuñoa (Sucursal Ñuñoa)</option>
+                    <option value="414605cb-f926-43d2-8bd2-d9509f7b458a" ${defaultBulkStockWh === '414605cb-f926-43d2-8bd2-d9509f7b458a' ? 'selected' : ''}>CDD La Reina (Sucursal La Reina)</option>
+                    <option value="1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a" ${defaultBulkStockWh === '1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a' ? 'selected' : ''}>CDD Recoleta (Sucursal Recoleta)</option>
+                  </select>
+                  <span class="wms-stage-hint">Se verificará disponibilidad en esta bodega física antes de ${isTargetEntregado ? 'cerrar en Entregado' : 'despachar'} (jamás desde Bodega Central).</span>
+                </div>
               </div>
-              
-              <div style="background: rgba(99, 102, 241, 0.08); border: 1.5px solid rgba(99, 102, 241, 0.25); border-radius: 8px; padding: 0.65rem 0.75rem; margin-bottom: 0.75rem;">
-                <label style="display: flex; align-items: flex-start; gap: 0.6rem; cursor: pointer; margin: 0; user-select: none;">
-                  <input type="checkbox" id="swal-bulk-disp-keep-picking" style="margin-top: 0.15rem; width: 17px; height: 17px; accent-color: var(--color-primary, #6366f1); cursor: pointer;" onchange="window.toggleBulkDispKeepPicking(this.checked)">
+
+              <div class="wms-stage-toggle-card">
+                <label style="display: flex; align-items: flex-start; gap: 0.55rem; cursor: pointer; margin: 0; user-select: none;">
+                  <input type="checkbox" id="swal-bulk-disp-keep-picking" style="margin-top: 0.14rem; width: 16px; height: 16px; accent-color: var(--stage-accent); cursor: pointer;" onchange="window.toggleBulkDispKeepPicking(this.checked)">
                   <div>
-                    <span style="font-weight: 700; font-size: 0.85rem; color: var(--color-primary, #4f46e5); display: block;">Conservar datos de picking existentes</span>
-                    <span style="font-size: 0.75rem; color: var(--color-text-muted, #64748b); line-height: 1.3; display: block; margin-top: 0.15rem;">
+                    <span style="font-weight: 800; font-size: 0.81rem; color: var(--stage-accent); display: block;">Conservar datos de picking existentes</span>
+                    <span style="font-size: 0.72rem; color: var(--color-text-muted); line-height: 1.3; display: block; margin-top: 0.1rem;">
                       No sobreescribir Agenda, Operador ni Fecha de Procesamiento existentes.
                     </span>
                   </div>
                 </label>
               </div>
 
-              <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">Operador / Courier</label>
-              <input id="swal-bulk-disp-operador" list="swal-bulk-disp-operador-list" class="swal2-input" type="text" value="${defaultOperador}" placeholder="Escribe o selecciona Operador..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'operador')" onblur="window.validateOptionLiveInput(this, 'operador')" style="width: 100%; margin: 0 0 0.35rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-              <datalist id="swal-bulk-disp-operador-list">
-                ${operadorDatalistHtml}
-              </datalist>
-              <div id="swal-bulk-disp-operador-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.78rem; font-weight: 600; margin-top: -0.1rem; margin-bottom: 0.65rem; text-align: left; align-items: center; gap: 4px;"></div>
+              <div class="wms-stage-section-card">
+                <div class="wms-stage-section-title">
+                  <i class="ri-truck-line" style="color: var(--stage-accent);"></i> Datos de Despacho
+                </div>
+                <div class="wms-stage-field">
+                  <label class="wms-stage-label" for="swal-bulk-disp-operador">Operador / Courier</label>
+                  <input id="swal-bulk-disp-operador" list="swal-bulk-disp-operador-list" class="swal2-input wms-stage-input" type="text" value="${window.escapeHtml(defaultOperador)}" placeholder="Escribe o selecciona Operador..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'operador')" onblur="window.validateOptionLiveInput(this, 'operador')">
+                  <datalist id="swal-bulk-disp-operador-list">${operadorDatalistHtml}</datalist>
+                  <div id="swal-bulk-disp-operador-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.72rem; font-weight: 600; text-align: left; align-items: center; gap: 4px;"></div>
+                </div>
 
-              <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">Agenda${hasMissingAgendaInUnshipped ? ' <span style="color:#ef4444;">*</span>' : ''}</label>
-              <input id="swal-bulk-disp-agenda" list="swal-bulk-disp-agenda-list" class="swal2-input" type="text" value="${defaultAgenda}" placeholder="Escribe o selecciona Agenda..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'agenda')" onblur="window.validateOptionLiveInput(this, 'agenda')" style="width: 100%; margin: 0 0 0.35rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-              <datalist id="swal-bulk-disp-agenda-list">
-                ${agendaDatalistHtml}
-              </datalist>
-              <div id="swal-bulk-disp-agenda-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.78rem; font-weight: 600; margin-top: -0.1rem; margin-bottom: 0.65rem; text-align: left; align-items: center; gap: 4px;"></div>
+                <div class="wms-stage-row-2col">
+                  <div class="wms-stage-field">
+                    <label class="wms-stage-label" for="swal-bulk-disp-agenda">Agenda${hasMissingAgendaInUnshipped ? ' <span style="color:#ef4444;">*</span>' : ''}</label>
+                    <input id="swal-bulk-disp-agenda" list="swal-bulk-disp-agenda-list" class="swal2-input wms-stage-input" type="text" value="${window.escapeHtml(defaultAgenda)}" placeholder="Escribe o selecciona Agenda..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'agenda')" onblur="window.validateOptionLiveInput(this, 'agenda')">
+                    <datalist id="swal-bulk-disp-agenda-list">${agendaDatalistHtml}</datalist>
+                    <div id="swal-bulk-disp-agenda-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.72rem; font-weight: 600; text-align: left; align-items: center; gap: 4px;"></div>
+                  </div>
+                  <div class="wms-stage-field">
+                    <label class="wms-stage-label" for="swal-bulk-disp-fecha-proc">Fecha Proc. (DD-MM)</label>
+                    <input id="swal-bulk-disp-fecha-proc" class="swal2-input wms-stage-input" type="text" value="${window.escapeHtml(defaultFecha)}" placeholder="DD-MM" maxlength="5">
+                  </div>
+                </div>
+              </div>
 
-              <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">Fecha de Procesamiento (DD-MM)</label>
-              <input id="swal-bulk-disp-fecha-proc" class="swal2-input" type="text" value="${defaultFecha}" placeholder="DD-MM" style="width: 100%; margin: 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;" maxlength="5">
+              ${isTargetEntregado ? `
+                <div class="wms-stage-info-box">
+                  <i class="ri-lock-line" style="color: var(--stage-accent);"></i> <strong>Cierre definitivo:</strong> Los pedidos en <strong>Entregado</strong> quedarán sellados con su snapshot de trazabilidad final.
+                </div>
+              ` : ''}
             </div>
 
             <!-- Columna Derecha: Listado Resumen de Pedidos -->
-            <div style="flex: 1 1 340px; min-width: 290px; background: var(--color-bg, #f8fafc); border: 1px solid var(--color-border, #e2e8f0); border-radius: var(--radius-md, 8px); padding: 0.75rem; display: flex; flex-direction: column;">
-              ${window.renderBulkOrdersSummaryListHtml(selectedOrders)}
+            <div class="wms-stage-list-col">
+              <div class="wms-stage-list-inner">
+                ${window.renderBulkOrdersSummaryListHtml(selectedOrders, { listTitle: isTargetEntregado ? `Pedidos a cerrar (${selectedOrders.length})` : `Pedidos a despachar (${selectedOrders.length})` })}
+              </div>
             </div>
           </div>
         `,
@@ -24026,8 +25474,7 @@ window.applyBulkWmsStatus = async function() {
         },
         focusConfirm: false,
         showCancelButton: true,
-        confirmButtonText: isTargetEntregado ? 'Validar Stock y Marcar Entregado' : 'Confirmar Despacho',
-        confirmButtonColor: '#059669',
+        confirmButtonText: isTargetEntregado ? '<i class="ri-verified-badge-fill"></i> Validar Stock y Marcar Entregado' : '<i class="ri-truck-line"></i> Confirmar Despacho',
         cancelButtonText: 'Cancelar',
         preConfirm: () => {
           const bodegaStock = document.getElementById('swal-bulk-disp-bodega-stock')?.value || 'keep_order_wh';
@@ -24282,17 +25729,8 @@ window.applyBulkWmsStatus = async function() {
         return;
       }
     } else {
-      const confirmRes = await Swal.fire({
-        title: '¿Confirmar cambio de estado?',
-        html: `¿Estás seguro de que deseas actualizar el estado WMS de <strong>${ids.length} pedidos</strong> a "<strong>${newStatus}</strong>"?`,
-        icon: 'question',
-        showCancelButton: true,
-        confirmButtonText: 'Sí, actualizar',
-        cancelButtonText: 'Cancelar',
-        confirmButtonColor: '#7117eb',
-        cancelButtonColor: '#64748b'
-      });
-      if (!confirmRes.isConfirmed) {
+      const confirmedStage = await window.showWmsGenericStageConfirmModal(newStatus, bulkCandidateOrders);
+      if (!confirmedStage) {
         return;
       }
     }
@@ -26897,7 +28335,6 @@ window.updateWmsOrderStatus = async function(orderId, newWmsStatus) {
     const currentAgenda = order.agenda || '';
     const currentOperador = order.operador || '';
     const currentFechaProc = order.fecha_procesamiento || todayDDMM;
-    const isOrderMissingTrack = window.isOrderMissingTracking ? window.isOrderMissingTracking(order) : false;
     const existingOrderStockWhId = (order.order_items || []).find(it => it.warehouse_id)?.warehouse_id || '';
 
     const agendaDatalistHtml = (window.agendaOptions || []).map(opt => `<option value="${opt}"></option>`).join('');
@@ -26911,178 +28348,231 @@ window.updateWmsOrderStatus = async function(orderId, newWmsStatus) {
       }
     })();
 
-    const { value: formValues } = await Swal.fire({
-      title: 'Preparación de Pedido: Datos requeridos',
-      width: '820px',
-      html: `
-        <div style="display: flex; gap: 1.25rem; text-align: left; font-size: 0.9rem; flex-wrap: wrap; align-items: stretch;">
-          <!-- Columna Izquierda: Formulario de Asignación -->
-          <div style="flex: 1 1 290px; min-width: 270px; display: flex; flex-direction: column;">
-            <p style="margin-bottom: 0.65rem; color: var(--color-text-muted); font-size: 0.85rem;">El pedido se enviará al sistema Picker para su preparación.</p>
-            
-            <div style="background: rgba(241, 245, 249, 0.85); border: 1px solid var(--color-border, #e2e8f0); border-radius: 6px; padding: 0.45rem 0.65rem; margin-bottom: 0.65rem; font-size: 0.82rem; display: flex; flex-direction: column; gap: 0.2rem;">
-              <div style="display: flex; justify-content: space-between; align-items: center;">
-                <span style="color: var(--color-text-muted, #64748b); font-size: 0.75rem; display: inline-flex; align-items: center; gap: 0.3rem;"><i class="ri-truck-line" style="color: var(--color-primary, #6366f1);"></i> Método de Envío:</span>
-                <span style="font-weight: 700; color: var(--color-text-main, #0f172a); font-size: 0.8rem;">${window.escapeHtml(order.shipping_method || order.raw_shopify_data?.shipping_lines?.[0]?.title || 'Por definir')}</span>
-              </div>
-              <div style="display: flex; justify-content: space-between; align-items: center;">
-                <span style="color: var(--color-text-muted, #64748b); font-size: 0.75rem; display: inline-flex; align-items: center; gap: 0.3rem;"><i class="ri-map-pin-line" style="color: #ef4444;"></i> Comuna:</span>
-                <span style="font-weight: 700; color: var(--color-text-main, #0f172a); font-size: 0.8rem;">${window.escapeHtml(order.shipping_city || order.raw_shopify_data?.shipping_address?.city || 'Por definir')}</span>
-              </div>
-            </div>
+    let singleDraft = {
+      keepPicking: false,
+      sucursal: currentSucursal || 'Sucursal Virtual (Hub)',
+      bodegaStock: (!existingOrderStockWhId || existingOrderStockWhId === getWarehouseIdFromSucursal(currentSucursal)) ? 'same_as_prep' : existingOrderStockWhId,
+      agenda: currentAgenda,
+      operador: currentOperador,
+      fechaProc: currentFechaProc,
+      ignoreTracking: savedIgnoreTracking,
+      autoPrintTempLabels: false
+    };
 
-            <div style="background: rgba(99, 102, 241, 0.08); border: 1.5px solid rgba(99, 102, 241, 0.25); border-radius: 8px; padding: 0.65rem 0.75rem; margin-bottom: 0.75rem;">
-              <label style="display: flex; align-items: flex-start; gap: 0.6rem; cursor: pointer; margin: 0; user-select: none;">
-                <input type="checkbox" id="swal-single-prep-keep-picking" style="margin-top: 0.15rem; width: 17px; height: 17px; accent-color: var(--color-primary, #6366f1); cursor: pointer;" onchange="window.toggleSinglePrepKeepPicking(this.checked)">
-                <div>
-                  <span style="font-weight: 700; font-size: 0.85rem; color: var(--color-primary, #4f46e5); display: block;">Conservar datos de picking existentes</span>
-                  <span style="font-size: 0.75rem; color: var(--color-text-muted, #64748b); line-height: 1.3; display: block; margin-top: 0.15rem;">
-                    No sobreescribir Agenda, Operador ni Fecha del pedido al enviar a preparación.
-                  </span>
-                </div>
-              </label>
-            </div>
+    let formValues = null;
 
-            <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">
-              <i class="ri-store-3-line" style="color: var(--color-primary, #6366f1);"></i> Sucursal de Preparación (Picker)
-            </label>
-            <select id="swal-sucursal" class="swal2-select" style="width: 100%; margin: 0 0 0.75rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-              <option value="Sucursal Ñuñoa" ${currentSucursal === 'Sucursal Ñuñoa' ? 'selected' : ''}>Sucursal Ñuñoa</option>
-              <option value="Sucursal La Reina" ${currentSucursal === 'Sucursal La Reina' ? 'selected' : ''}>Sucursal La Reina</option>
-              <option value="Sucursal Recoleta" ${currentSucursal === 'Sucursal Recoleta' ? 'selected' : ''}>Sucursal Recoleta</option>
-              <option value="Sucursal Virtual (Hub)" ${currentSucursal === 'Sucursal Virtual (Hub)' || !currentSucursal ? 'selected' : ''}>Sucursal Virtual (Hub)</option>
-            </select>
+    while (true) {
+      window._activePrepModalOrdersSingle = [order];
+      const missingSingle = window.getOrdersMissingTrackingForPicker([order], singleDraft);
+      const hasMissingSingle = missingSingle.length > 0;
 
-            <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">
-              <i class="ri-archive-line" style="color: #059669;"></i> Bodega para Descontar Stock
-            </label>
-            <select id="swal-prep-bodega-stock" class="swal2-select" style="width: 100%; margin: 0 0 0.25rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-              <option value="same_as_prep" ${(!existingOrderStockWhId || existingOrderStockWhId === getWarehouseIdFromSucursal(currentSucursal)) ? 'selected' : ''}>⚡ Misma que sucursal de preparación (Automático)</option>
-              <option value="414605cb-f926-43d2-8bd2-d9509f7b458a" ${existingOrderStockWhId === '414605cb-f926-43d2-8bd2-d9509f7b458a' ? 'selected' : ''}>CDD La Reina (Fernando Castillo Velasco 8146)</option>
-              <option value="973da888-8a63-4790-a08f-919e1af41a93" ${existingOrderStockWhId === '973da888-8a63-4790-a08f-919e1af41a93' ? 'selected' : ''}>Matriz Ñuñoa (Campo de Deportes 405)</option>
-              <option value="1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a" ${existingOrderStockWhId === '1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a' ? 'selected' : ''}>CDD Recoleta (Avenida Venezuela 0952)</option>
-              <option value="ae3ee613-0c36-4ee7-8d7d-2a3ec49dfe09" ${existingOrderStockWhId === 'ae3ee613-0c36-4ee7-8d7d-2a3ec49dfe09' ? 'selected' : ''}>Bodega Central (Hub Virtual)</option>
-            </select>
-            <div style="font-size: 0.72rem; color: var(--color-text-muted, #64748b); margin-bottom: 0.75rem; line-height: 1.25;">
-              El pedido se enviará al Picker para armarse en la <strong>sucursal de preparación</strong>, pero se rebajará el stock de la <strong>bodega seleccionada</strong>.
-            </div>
-            
-            <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">Agenda de Preparación</label>
-            <input id="swal-agenda" list="swal-agenda-list" class="swal2-input" type="text" value="${currentAgenda}" placeholder="Escribe o selecciona Agenda..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'agenda')" onblur="window.validateOptionLiveInput(this, 'agenda')" style="width: 100%; margin: 0 0 0.35rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-            <datalist id="swal-agenda-list">
-              ${agendaDatalistHtml}
-            </datalist>
-            <div id="swal-agenda-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.78rem; font-weight: 600; margin-top: -0.1rem; margin-bottom: 0.65rem; text-align: left; align-items: center; gap: 4px;"></div>
-
-            <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">Operador / Courier</label>
-            <input id="swal-operador" list="swal-operador-list" class="swal2-input" type="text" value="${currentOperador}" placeholder="Escribe o selecciona Operador..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'operador')" onblur="window.validateOptionLiveInput(this, 'operador')" style="width: 100%; margin: 0 0 0.35rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-            <datalist id="swal-operador-list">
-              ${operadorDatalistHtml}
-            </datalist>
-            <div id="swal-operador-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.78rem; font-weight: 600; margin-top: -0.1rem; margin-bottom: 0.65rem; text-align: left; align-items: center; gap: 4px;"></div>
-
-            <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">Fecha de Procesamiento (DD-MM)</label>
-            <input id="swal-fecha-proc" class="swal2-input" type="text" value="${currentFechaProc}" placeholder="DD-MM" style="width: 100%; margin: 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;" maxlength="5">
-
-            <div id="swal-single-missing-tracking-box" style="background: rgba(245, 158, 11, 0.08); border: 1.5px solid rgba(245, 158, 11, 0.28); border-radius: 8px; padding: 0.65rem 0.75rem; margin-top: 0.75rem; text-align: left;">
-              ${isOrderMissingTrack ? `
-              <div style="display: flex; align-items: center; gap: 0.45rem; color: #b45309; font-weight: 700; font-size: 0.82rem; margin-bottom: 0.35rem;">
-                <i class="ri-error-warning-fill" style="font-size: 1.1rem; color: #f59e0b;"></i>
-                <span>Aviso: Pedido sin N° de Tracking</span>
-              </div>
-              ` : ''}
-              <label style="display: flex; align-items: flex-start; gap: 0.55rem; cursor: pointer; margin: 0; user-select: none;">
-                <input type="checkbox" id="swal-single-ignore-tracking" style="margin-top: 0.15rem; width: 17px; height: 17px; accent-color: #f59e0b; cursor: pointer;" ${savedIgnoreTracking ? 'checked' : ''} onchange="window.toggleSingleIgnoreTracking(this.checked)">
-                <div>
-                  <span style="font-weight: 700; font-size: 0.82rem; color: #92400e; display: block;">
-                    Ignorar validación de tracking (Enviar al Picker de inmediato)
-                  </span>
-                  <span style="font-size: 0.72rem; color: #78350f; line-height: 1.3; display: block; margin-top: 0.15rem;">
-                    No dejar el pedido en espera por falta de guía. Se enviará al Picker usando su N° de pedido provisorio y se actualizará al generarse su etiqueta.
-                  </span>
-                </div>
-              </label>
-              <div id="swal-single-auto-print-container" style="background: #ffffff; border: 1px dashed #fde68a; border-radius: 6px; padding: 0.45rem 0.6rem; margin-top: 0.45rem; display: ${savedIgnoreTracking ? 'block' : 'none'};">
-                <label style="display: flex; align-items: flex-start; gap: 0.5rem; cursor: pointer; margin: 0; user-select: none;">
-                  <input type="checkbox" id="swal-single-auto-print-temp" style="margin-top: 0.15rem; width: 16px; height: 16px; accent-color: #6366f1; cursor: pointer;">
+      const { value: modalVals } = await Swal.fire({
+        width: '920px',
+        showCloseButton: true,
+        customClass: { popup: 'wms-stage-swal-popup wms-stage-theme-preparacion' },
+        html: `
+          ${window.renderWmsStageModalHeaderHtml('En preparación', [order], {
+            title: `Preparar Pedido ${order.external_order_number || ''}`.trim(),
+            subtitle: 'Configura sucursal, bodega de stock, agenda y operador antes de enviarlo al Picker.',
+            showTrackingKpi: true,
+            missingCount: missingSingle.length
+          })}
+          <div class="wms-stage-body">
+            <!-- Columna Izquierda: Formulario de Asignación -->
+            <div class="wms-stage-form-col">
+              <div class="wms-stage-toggle-card">
+                <label style="display: flex; align-items: flex-start; gap: 0.55rem; cursor: pointer; margin: 0; user-select: none;">
+                  <input type="checkbox" id="swal-single-prep-keep-picking" ${singleDraft.keepPicking ? 'checked' : ''} style="margin-top: 0.14rem; width: 16px; height: 16px; accent-color: #4f46e5; cursor: pointer;" onchange="window.toggleSinglePrepKeepPicking(this.checked)">
                   <div>
-                    <span style="font-weight: 700; font-size: 0.78rem; color: #4338ca; display: block;">
-                      🖨️ Imprimir etiqueta térmica provisoria (10x15 cm)
-                    </span>
-                    <span style="font-size: 0.7rem; color: #64748b; line-height: 1.2; display: block; margin-top: 0.1rem;">
-                      Opcional: abre el cuadro de impresión para la etiqueta térmica provisoria.
+                    <span style="font-weight: 800; font-size: 0.81rem; color: #4338ca; display: block;">Conservar datos de picking existentes</span>
+                    <span style="font-size: 0.72rem; color: var(--color-text-muted); line-height: 1.3; display: block; margin-top: 0.1rem;">
+                      No sobreescribir Agenda, Operador ni Fecha del pedido al enviar a preparación.
                     </span>
                   </div>
                 </label>
               </div>
+
+              <div class="wms-stage-section-card">
+                <div class="wms-stage-section-title">
+                  <i class="ri-store-3-line" style="color: #4f46e5;"></i> Sucursal y Bodega de Stock
+                </div>
+                <div class="wms-stage-field">
+                  <label class="wms-stage-label" for="swal-sucursal">
+                    <i class="ri-store-3-line" style="color: #4f46e5;"></i> Sucursal de Preparación (Picker)
+                  </label>
+                  <select id="swal-sucursal" class="swal2-select wms-stage-select">
+                    <option value="Sucursal Ñuñoa" ${singleDraft.sucursal === 'Sucursal Ñuñoa' ? 'selected' : ''}>Sucursal Ñuñoa</option>
+                    <option value="Sucursal La Reina" ${singleDraft.sucursal === 'Sucursal La Reina' ? 'selected' : ''}>Sucursal La Reina</option>
+                    <option value="Sucursal Recoleta" ${singleDraft.sucursal === 'Sucursal Recoleta' ? 'selected' : ''}>Sucursal Recoleta</option>
+                    <option value="Sucursal Virtual (Hub)" ${singleDraft.sucursal === 'Sucursal Virtual (Hub)' || !singleDraft.sucursal ? 'selected' : ''}>Sucursal Virtual (Hub)</option>
+                  </select>
+                </div>
+
+                <div class="wms-stage-field">
+                  <label class="wms-stage-label" for="swal-prep-bodega-stock">
+                    <i class="ri-archive-line" style="color: #059669;"></i> Bodega para Descontar Stock
+                  </label>
+                  <select id="swal-prep-bodega-stock" class="swal2-select wms-stage-select">
+                    <option value="same_as_prep" ${singleDraft.bodegaStock === 'same_as_prep' ? 'selected' : ''}>⚡ Misma que sucursal de preparación (Automático)</option>
+                    <option value="414605cb-f926-43d2-8bd2-d9509f7b458a" ${singleDraft.bodegaStock === '414605cb-f926-43d2-8bd2-d9509f7b458a' ? 'selected' : ''}>CDD La Reina (Fernando Castillo Velasco 8146)</option>
+                    <option value="973da888-8a63-4790-a08f-919e1af41a93" ${singleDraft.bodegaStock === '973da888-8a63-4790-a08f-919e1af41a93' ? 'selected' : ''}>Matriz Ñuñoa (Campo de Deportes 405)</option>
+                    <option value="1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a" ${singleDraft.bodegaStock === '1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a' ? 'selected' : ''}>CDD Recoleta (Avenida Venezuela 0952)</option>
+                    <option value="ae3ee613-0c36-4ee7-8d7d-2a3ec49dfe09" ${singleDraft.bodegaStock === 'ae3ee613-0c36-4ee7-8d7d-2a3ec49dfe09' ? 'selected' : ''}>Bodega Central (Hub Virtual)</option>
+                  </select>
+                  <span class="wms-stage-hint">El pedido se armará en la <strong>sucursal de preparación</strong> y se rebajará stock de la <strong>bodega seleccionada</strong>.</span>
+                </div>
+              </div>
+
+              <div class="wms-stage-section-card">
+                <div class="wms-stage-section-title">
+                  <i class="ri-calendar-check-line" style="color: #4f46e5;"></i> Planificación Logística
+                </div>
+                <div class="wms-stage-row-2col">
+                  <div class="wms-stage-field">
+                    <label class="wms-stage-label" for="swal-agenda">Agenda de Preparación</label>
+                    <input id="swal-agenda" list="swal-agenda-list" class="swal2-input wms-stage-input" type="text" value="${window.escapeHtml(singleDraft.agenda || '')}" placeholder="Ej: RM, REGION, STK..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'agenda'); window.refreshPrepModalMissingTrackingUi('single');" onblur="window.validateOptionLiveInput(this, 'agenda'); window.refreshPrepModalMissingTrackingUi('single');">
+                    <datalist id="swal-agenda-list">${agendaDatalistHtml}</datalist>
+                    <div id="swal-agenda-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.72rem; font-weight: 600; text-align: left; align-items: center; gap: 4px;"></div>
+                  </div>
+                  <div class="wms-stage-field">
+                    <label class="wms-stage-label" for="swal-fecha-proc">Fecha Proc. (DD-MM)</label>
+                    <input id="swal-fecha-proc" class="swal2-input wms-stage-input" type="text" value="${window.escapeHtml(singleDraft.fechaProc || '')}" placeholder="DD-MM" maxlength="5">
+                  </div>
+                </div>
+                <div class="wms-stage-field">
+                  <label class="wms-stage-label" for="swal-operador">Operador / Courier</label>
+                  <input id="swal-operador" list="swal-operador-list" class="swal2-input wms-stage-input" type="text" value="${window.escapeHtml(singleDraft.operador || '')}" placeholder="Escribe o selecciona Operador..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'operador'); window.refreshPrepModalMissingTrackingUi('single');" onblur="window.validateOptionLiveInput(this, 'operador'); window.refreshPrepModalMissingTrackingUi('single');">
+                  <datalist id="swal-operador-list">${operadorDatalistHtml}</datalist>
+                  <div id="swal-operador-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.72rem; font-weight: 600; text-align: left; align-items: center; gap: 4px;"></div>
+                </div>
+              </div>
+
+              <div id="swal-single-missing-tracking-box" class="wms-stage-warn-box ${hasMissingSingle ? '' : 'is-all-ok'}">
+                <div id="swal-single-missing-tracking-head"></div>
+                <div style="border-top: 1px dashed rgba(217, 119, 6, 0.25); padding-top: 0.45rem; display: flex; flex-direction: column; gap: 0.4rem;">
+                  <label style="display: flex; align-items: flex-start; gap: 0.5rem; cursor: pointer; margin: 0; user-select: none;">
+                    <input type="checkbox" id="swal-single-ignore-tracking" style="margin-top: 0.14rem; width: 16px; height: 16px; accent-color: #d97706; cursor: pointer;" ${singleDraft.ignoreTracking ? 'checked' : ''} onchange="window.toggleSingleIgnoreTracking(this.checked)">
+                    <div>
+                      <span style="font-weight: 700; font-size: 0.77rem; color: #92400e; display: block;">
+                        Permitir envío al Picker con código provisorio si falta guía
+                      </span>
+                      <span style="font-size: 0.7rem; color: #78350f; line-height: 1.28; display: block; margin-top: 0.08rem;">
+                        Usa el N° de pedido provisorio y se actualizará automáticamente al generarse la etiqueta oficial.
+                      </span>
+                    </div>
+                  </label>
+                  <div id="swal-single-auto-print-container" style="background: var(--color-surface); border: 1px dashed rgba(217, 119, 6, 0.4); border-radius: 7px; padding: 0.42rem 0.58rem; display: ${singleDraft.ignoreTracking ? 'block' : 'none'};">
+                    <label style="display: flex; align-items: flex-start; gap: 0.48rem; cursor: pointer; margin: 0; user-select: none;">
+                      <input type="checkbox" id="swal-single-auto-print-temp" ${singleDraft.autoPrintTempLabels ? 'checked' : ''} style="margin-top: 0.12rem; width: 15px; height: 15px; accent-color: #4f46e5; cursor: pointer;">
+                      <div>
+                        <span style="font-weight: 700; font-size: 0.75rem; color: #4338ca; display: block;">
+                          <i class="ri-printer-line"></i> Imprimir etiqueta térmica provisoria (10×15 cm)
+                        </span>
+                        <span style="font-size: 0.69rem; color: var(--color-text-muted); line-height: 1.2; display: block;">
+                          Abre el cuadro de impresión para la etiqueta térmica provisoria.
+                        </span>
+                      </div>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Columna Derecha: Resumen del Pedido + Ítems -->
+            <div class="wms-stage-list-col">
+              <div class="wms-stage-list-inner">
+                ${window.renderBulkOrdersSummaryListHtml([order], { listTitle: 'Detalle del pedido' })}
+              </div>
             </div>
           </div>
+        `,
+        didOpen: () => {
+          const agInput = document.getElementById('swal-agenda');
+          if (agInput && agInput.value) window.validateOptionLiveInput(agInput, 'agenda');
+          const opInput = document.getElementById('swal-operador');
+          if (opInput && opInput.value) window.validateOptionLiveInput(opInput, 'operador');
+          const keepCb = document.getElementById('swal-single-prep-keep-picking');
+          if (keepCb && keepCb.checked) window.toggleSinglePrepKeepPicking(true);
+          window.refreshPrepModalMissingTrackingUi('single');
+        },
+        focusConfirm: false,
+        showCancelButton: true,
+        confirmButtonText: '<i class="ri-send-plane-2-line"></i> Enviar al Picker',
+        cancelButtonText: 'Cancelar',
+        preConfirm: () => {
+          const sucursal = document.getElementById('swal-sucursal').value;
+          const bodegaStock = document.getElementById('swal-prep-bodega-stock')?.value || 'same_as_prep';
+          const keepPicking = document.getElementById('swal-single-prep-keep-picking')?.checked;
+          const ignoreTracking = !!document.getElementById('swal-single-ignore-tracking')?.checked || !!document.getElementById('swal-single-force-temp-label')?.checked;
+          const autoPrintTempLabels = ignoreTracking && !!document.getElementById('swal-single-auto-print-temp')?.checked;
 
-          <!-- Columna Derecha: Listado Resumen de Pedidos -->
-          <div style="flex: 1 1 340px; min-width: 290px; background: var(--color-bg, #f8fafc); border: 1px solid var(--color-border, #e2e8f0); border-radius: var(--radius-md, 8px); padding: 0.75rem; display: flex; flex-direction: column;">
-            ${window.renderBulkOrdersSummaryListHtml([order])}
-          </div>
-        </div>
-      `,
-      didOpen: () => {
-        const agInput = document.getElementById('swal-agenda');
-        if (agInput && agInput.value) window.validateOptionLiveInput(agInput, 'agenda');
-        const opInput = document.getElementById('swal-operador');
-        if (opInput && opInput.value) window.validateOptionLiveInput(opInput, 'operador');
-        const keepCb = document.getElementById('swal-single-prep-keep-picking');
-        if (keepCb && keepCb.checked) window.toggleSinglePrepKeepPicking(true);
-      },
-      focusConfirm: false,
-      showCancelButton: true,
-      confirmButtonText: 'Enviar al Picker',
-      cancelButtonText: 'Cancelar',
-      preConfirm: () => {
-        const sucursal = document.getElementById('swal-sucursal').value;
-        const bodegaStock = document.getElementById('swal-prep-bodega-stock')?.value || 'same_as_prep';
-        const keepPicking = document.getElementById('swal-single-prep-keep-picking')?.checked;
-        const ignoreTracking = !!document.getElementById('swal-single-ignore-tracking')?.checked || !!document.getElementById('swal-single-force-temp-label')?.checked;
-        const autoPrintTempLabels = ignoreTracking && !!document.getElementById('swal-single-auto-print-temp')?.checked;
+          if (keepPicking) {
+            return { keepPicking: true, sucursal, ignoreTracking, forceTempLabel: ignoreTracking, autoPrintTempLabels, bodegaStock };
+          }
 
-        if (keepPicking) {
-          return { keepPicking: true, sucursal, ignoreTracking, forceTempLabel: ignoreTracking, autoPrintTempLabels, bodegaStock };
-        }
+          const agendaInput = document.getElementById('swal-agenda').value;
+          const operadorInput = document.getElementById('swal-operador').value;
+          const fechaProc = document.getElementById('swal-fecha-proc').value.trim();
 
-        const agendaInput = document.getElementById('swal-agenda').value;
-        const operadorInput = document.getElementById('swal-operador').value;
-        const fechaProc = document.getElementById('swal-fecha-proc').value.trim();
-
-        if (!agendaInput || !agendaInput.trim()) {
-          Swal.showValidationMessage('Debes seleccionar una Agenda de Preparación');
-          return false;
-        }
-        const matchAgenda = window.findValidOptionMatch('agenda', agendaInput);
-        if (!matchAgenda) {
-          Swal.showValidationMessage(`"${agendaInput}" no es una Agenda válida. Solo se permiten opciones del desplegable.`);
-          return false;
-        }
-
-        let matchOperador = '';
-        if (operadorInput && operadorInput.trim()) {
-          matchOperador = window.findValidOptionMatch('operador', operadorInput);
-          if (!matchOperador) {
-            Swal.showValidationMessage(`"${operadorInput}" no es un Operador válido. Solo se permiten opciones del desplegable.`);
+          if (!agendaInput || !agendaInput.trim()) {
+            Swal.showValidationMessage('Debes seleccionar una Agenda de Preparación');
             return false;
           }
-        }
+          const matchAgenda = window.findValidOptionMatch('agenda', agendaInput);
+          if (!matchAgenda) {
+            Swal.showValidationMessage(`"${agendaInput}" no es una Agenda válida. Solo se permiten opciones del desplegable.`);
+            return false;
+          }
 
-        if (!fechaProc) {
-          Swal.showValidationMessage('La fecha de procesamiento no puede estar vacía');
-          return false;
-        }
-        const regex = /^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])$/;
-        if (!regex.test(fechaProc)) {
-          Swal.showValidationMessage('La fecha de procesamiento debe tener el formato DD-MM (ej: 12-07)');
-          return false;
-        }
+          let matchOperador = '';
+          if (operadorInput && operadorInput.trim()) {
+            matchOperador = window.findValidOptionMatch('operador', operadorInput);
+            if (!matchOperador) {
+              Swal.showValidationMessage(`"${operadorInput}" no es un Operador válido. Solo se permiten opciones del desplegable.`);
+              return false;
+            }
+          }
 
-        return { keepPicking: false, sucursal, agenda: matchAgenda, operador: matchOperador, fechaProc, ignoreTracking, forceTempLabel: ignoreTracking, autoPrintTempLabels, bodegaStock };
+          if (!fechaProc) {
+            Swal.showValidationMessage('La fecha de procesamiento no puede estar vacía');
+            return false;
+          }
+          const regex = /^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])$/;
+          if (!regex.test(fechaProc)) {
+            Swal.showValidationMessage('La fecha de procesamiento debe tener el formato DD-MM (ej: 12-07)');
+            return false;
+          }
+
+          return { keepPicking: false, sucursal, agenda: matchAgenda, operador: matchOperador, fechaProc, ignoreTracking, forceTempLabel: ignoreTracking, autoPrintTempLabels, bodegaStock };
+        }
+      });
+
+      if (!modalVals) {
+        applyWmsFiltersAndRender();
+        return;
       }
-    });
+
+      singleDraft = { ...singleDraft, ...modalVals };
+
+      // Gate de aviso y sincronización si el pedido no tiene tracking asociado para confirmar etiqueta en Picker
+      const singleGateOutcome = await window.promptPickerMissingTrackingGate([order], modalVals);
+      if (singleGateOutcome.action === 'back') {
+        singleDraft = { ...singleDraft, ...singleGateOutcome.formValues };
+        continue;
+      }
+      if (singleGateOutcome.action !== 'proceed') {
+        applyWmsFiltersAndRender();
+        return;
+      }
+
+      formValues = singleGateOutcome.formValues;
+      break;
+    }
+
+    const isOrderMissingTrack = window.isOrderMissingTracking ? window.isOrderMissingTracking(order, {
+      agenda: !formValues.keepPicking ? formValues.agenda : undefined,
+      operador: !formValues.keepPicking ? formValues.operador : undefined
+    }) : false;
 
     if (!formValues) {
       applyWmsFiltersAndRender();
@@ -27445,73 +28935,80 @@ window.updateWmsOrderStatus = async function(orderId, newWmsStatus) {
         const agendaDatalistHtml = (window.agendaOptions || []).map(opt => `<option value="${opt}"></option>`).join('');
         const operadorDatalistHtml = (window.operadorOptions || []).map(opt => `<option value="${opt}"></option>`).join('');
 
+        const singleTargetStageKey = isTargetEntregado ? 'Entregado' : 'Despachado';
+        const singleTargetMeta = window.getWmsStageUiMeta(singleTargetStageKey);
         const { value: dispatchFormValues } = await Swal.fire({
-          title: isTargetEntregado ? 'Marcar Pedido como Entregado (Finalizado)' : 'Marcar Pedido como Despachado',
-          width: '800px',
+          width: '900px',
+          showCloseButton: true,
+          customClass: { popup: `wms-stage-swal-popup ${singleTargetMeta.themeClass}` },
           html: `
-            <div style="display: flex; gap: 1.25rem; text-align: left; font-size: 0.9rem; flex-wrap: wrap; align-items: stretch;">
+            ${window.renderWmsStageModalHeaderHtml(singleTargetStageKey, [order], {
+              title: isTargetEntregado ? `Entregar Pedido ${order.external_order_number || ''}`.trim() : `Despachar Pedido ${order.external_order_number || ''}`.trim(),
+              subtitle: `Confirma la bodega física de salida y los datos logísticos para ${isTargetEntregado ? 'cerrar en Entregado' : 'despachar este pedido'}.`
+            })}
+            <div class="wms-stage-body">
               <!-- Columna Izquierda: Formulario -->
-              <div style="flex: 1 1 285px; min-width: 260px; display: flex; flex-direction: column;">
-                <p style="margin-bottom: 0.65rem; color: var(--color-text-muted); font-size: 0.85rem;">
-                  Confirmar ${isTargetEntregado ? 'cierre en <strong>Entregado</strong> y descuento de stock' : 'despacho'} para el pedido <strong>${window.escapeHtml(order.external_order_number || order.id)}</strong>.
-                </p>
-                
-                <div style="background: rgba(241, 245, 249, 0.85); border: 1px solid var(--color-border, #e2e8f0); border-radius: 6px; padding: 0.45rem 0.65rem; margin-bottom: 0.65rem; font-size: 0.82rem; display: flex; flex-direction: column; gap: 0.2rem;">
-                  <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <span style="color: var(--color-text-muted, #64748b); font-size: 0.75rem; display: inline-flex; align-items: center; gap: 0.3rem;"><i class="ri-truck-line" style="color: var(--color-primary, #6366f1);"></i> Método de Envío:</span>
-                    <span style="font-weight: 700; color: var(--color-text-main, #0f172a); font-size: 0.8rem;">${window.escapeHtml(order.shipping_method || order.raw_shopify_data?.shipping_lines?.[0]?.title || 'Por definir')}</span>
+              <div class="wms-stage-form-col">
+                <div class="wms-stage-section-card">
+                  <div class="wms-stage-section-title">
+                    <i class="ri-archive-line" style="color: var(--stage-accent);"></i> Bodega de Salida Física
                   </div>
-                  <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <span style="color: var(--color-text-muted, #64748b); font-size: 0.75rem; display: inline-flex; align-items: center; gap: 0.3rem;"><i class="ri-map-pin-line" style="color: #ef4444;"></i> Comuna:</span>
-                    <span style="font-weight: 700; color: var(--color-text-main, #0f172a); font-size: 0.8rem;">${window.escapeHtml(order.shipping_city || order.raw_shopify_data?.shipping_address?.city || 'Por definir')}</span>
+                  <div class="wms-stage-field">
+                    <label class="wms-stage-label" for="swal-single-disp-bodega-stock">
+                      <i class="ri-archive-line" style="color: #059669;"></i> Bodega Física para Descontar Stock <span style="color:#ef4444;">*</span>
+                    </label>
+                    <select id="swal-single-disp-bodega-stock" class="swal2-select wms-stage-select">
+                      <option value="973da888-8a63-4790-a08f-919e1af41a93" ${defaultStockWhId === '973da888-8a63-4790-a08f-919e1af41a93' ? 'selected' : ''}>Matriz Ñuñoa (Sucursal Ñuñoa)</option>
+                      <option value="414605cb-f926-43d2-8bd2-d9509f7b458a" ${defaultStockWhId === '414605cb-f926-43d2-8bd2-d9509f7b458a' ? 'selected' : ''}>CDD La Reina (Sucursal La Reina)</option>
+                      <option value="1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a" ${defaultStockWhId === '1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a' ? 'selected' : ''}>CDD Recoleta (Sucursal Recoleta)</option>
+                    </select>
+                    <span class="wms-stage-hint">Se verificará stock físico disponible en esta bodega antes de ${isTargetEntregado ? 'marcar como Entregado' : 'despachar'}.</span>
                   </div>
                 </div>
 
-                <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">
-                  <i class="ri-archive-line" style="color: #059669;"></i> Bodega Física para Descontar Stock <span style="color:#ef4444;">*</span>
-                </label>
-                <select id="swal-single-disp-bodega-stock" class="swal2-select" style="width: 100%; margin: 0 0 0.25rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-                  <option value="973da888-8a63-4790-a08f-919e1af41a93" ${defaultStockWhId === '973da888-8a63-4790-a08f-919e1af41a93' ? 'selected' : ''}>Matriz Ñuñoa (Sucursal Ñuñoa)</option>
-                  <option value="414605cb-f926-43d2-8bd2-d9509f7b458a" ${defaultStockWhId === '414605cb-f926-43d2-8bd2-d9509f7b458a' ? 'selected' : ''}>CDD La Reina (Sucursal La Reina)</option>
-                  <option value="1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a" ${defaultStockWhId === '1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a' ? 'selected' : ''}>CDD Recoleta (Sucursal Recoleta)</option>
-                </select>
-                <div style="font-size: 0.72rem; color: var(--color-text-muted, #64748b); margin-bottom: 0.7rem; line-height: 1.25;">
-                  Se verificará stock físico disponible en esta bodega antes de ${isTargetEntregado ? 'marcar como Entregado' : 'despachar'}.
-                </div>
-
-                <div style="background: rgba(99, 102, 241, 0.08); border: 1.5px solid rgba(99, 102, 241, 0.25); border-radius: 8px; padding: 0.65rem 0.75rem; margin-bottom: 0.75rem;">
-                  <label style="display: flex; align-items: flex-start; gap: 0.6rem; cursor: pointer; margin: 0; user-select: none;">
-                    <input type="checkbox" id="swal-single-disp-keep-picking" style="margin-top: 0.15rem; width: 17px; height: 17px; accent-color: var(--color-primary, #6366f1); cursor: pointer;" onchange="window.toggleSingleDispKeepPicking(this.checked)">
+                <div class="wms-stage-toggle-card">
+                  <label style="display: flex; align-items: flex-start; gap: 0.55rem; cursor: pointer; margin: 0; user-select: none;">
+                    <input type="checkbox" id="swal-single-disp-keep-picking" style="margin-top: 0.14rem; width: 16px; height: 16px; accent-color: var(--stage-accent); cursor: pointer;" onchange="window.toggleSingleDispKeepPicking(this.checked)">
                     <div>
-                      <span style="font-weight: 700; font-size: 0.85rem; color: var(--color-primary, #4f46e5); display: block;">Conservar datos de picking existentes</span>
-                      <span style="font-size: 0.75rem; color: var(--color-text-muted, #64748b); line-height: 1.3; display: block; margin-top: 0.15rem;">
+                      <span style="font-weight: 800; font-size: 0.81rem; color: var(--stage-accent); display: block;">Conservar datos de picking existentes</span>
+                      <span style="font-size: 0.72rem; color: var(--color-text-muted); line-height: 1.3; display: block; margin-top: 0.1rem;">
                         No sobreescribir Agenda, Operador ni Fecha de Procesamiento existentes.
                       </span>
                     </div>
                   </label>
                 </div>
 
-                <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">Operador / Courier</label>
-                <input id="swal-single-disp-operador" list="swal-single-disp-operador-list" class="swal2-input" type="text" value="${currentOperador}" placeholder="Escribe o selecciona Operador..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'operador')" onblur="window.validateOptionLiveInput(this, 'operador')" style="width: 100%; margin: 0 0 0.35rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-                <datalist id="swal-single-disp-operador-list">
-                  ${operadorDatalistHtml}
-                </datalist>
-                <div id="swal-single-disp-operador-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.78rem; font-weight: 600; margin-top: -0.1rem; margin-bottom: 0.65rem; text-align: left; align-items: center; gap: 4px;"></div>
+                <div class="wms-stage-section-card">
+                  <div class="wms-stage-section-title">
+                    <i class="ri-truck-line" style="color: var(--stage-accent);"></i> Datos de Despacho
+                  </div>
+                  <div class="wms-stage-field">
+                    <label class="wms-stage-label" for="swal-single-disp-operador">Operador / Courier</label>
+                    <input id="swal-single-disp-operador" list="swal-single-disp-operador-list" class="swal2-input wms-stage-input" type="text" value="${window.escapeHtml(currentOperador)}" placeholder="Escribe o selecciona Operador..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'operador')" onblur="window.validateOptionLiveInput(this, 'operador')">
+                    <datalist id="swal-single-disp-operador-list">${operadorDatalistHtml}</datalist>
+                    <div id="swal-single-disp-operador-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.72rem; font-weight: 600; text-align: left; align-items: center; gap: 4px;"></div>
+                  </div>
 
-                <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">Agenda${requiresAgenda ? ' <span style="color:#ef4444;">*</span>' : ''}</label>
-                <input id="swal-single-disp-agenda" list="swal-single-disp-agenda-list" class="swal2-input" type="text" value="${currentAgenda}" placeholder="Escribe o selecciona Agenda..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'agenda')" onblur="window.validateOptionLiveInput(this, 'agenda')" style="width: 100%; margin: 0 0 0.35rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-                <datalist id="swal-single-disp-agenda-list">
-                  ${agendaDatalistHtml}
-                </datalist>
-                <div id="swal-single-disp-agenda-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.78rem; font-weight: 600; margin-top: -0.1rem; margin-bottom: 0.65rem; text-align: left; align-items: center; gap: 4px;"></div>
-
-                <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">Fecha de Procesamiento (DD-MM)</label>
-                <input id="swal-single-disp-fecha-proc" class="swal2-input" type="text" value="${currentFechaProc}" placeholder="DD-MM" style="width: 100%; margin: 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;" maxlength="5">
+                  <div class="wms-stage-row-2col">
+                    <div class="wms-stage-field">
+                      <label class="wms-stage-label" for="swal-single-disp-agenda">Agenda${requiresAgenda ? ' <span style="color:#ef4444;">*</span>' : ''}</label>
+                      <input id="swal-single-disp-agenda" list="swal-single-disp-agenda-list" class="swal2-input wms-stage-input" type="text" value="${window.escapeHtml(currentAgenda)}" placeholder="Escribe o selecciona Agenda..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'agenda')" onblur="window.validateOptionLiveInput(this, 'agenda')">
+                      <datalist id="swal-single-disp-agenda-list">${agendaDatalistHtml}</datalist>
+                      <div id="swal-single-disp-agenda-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.72rem; font-weight: 600; text-align: left; align-items: center; gap: 4px;"></div>
+                    </div>
+                    <div class="wms-stage-field">
+                      <label class="wms-stage-label" for="swal-single-disp-fecha-proc">Fecha Proc. (DD-MM)</label>
+                      <input id="swal-single-disp-fecha-proc" class="swal2-input wms-stage-input" type="text" value="${window.escapeHtml(currentFechaProc)}" placeholder="DD-MM" maxlength="5">
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              <!-- Columna Derecha: Listado Resumen de Pedidos -->
-              <div style="flex: 1 1 340px; min-width: 290px; background: var(--color-bg, #f8fafc); border: 1px solid var(--color-border, #e2e8f0); border-radius: var(--radius-md, 8px); padding: 0.75rem; display: flex; flex-direction: column;">
-                ${window.renderBulkOrdersSummaryListHtml([order])}
+              <!-- Columna Derecha: Detalle del Pedido + Ítems -->
+              <div class="wms-stage-list-col">
+                <div class="wms-stage-list-inner">
+                  ${window.renderBulkOrdersSummaryListHtml([order], { listTitle: 'Detalle del pedido' })}
+                </div>
               </div>
             </div>
           `,
@@ -27525,8 +29022,7 @@ window.updateWmsOrderStatus = async function(orderId, newWmsStatus) {
           },
           focusConfirm: false,
           showCancelButton: true,
-          confirmButtonText: isTargetEntregado ? 'Validar Stock y Marcar Entregado' : 'Confirmar Despacho',
-          confirmButtonColor: '#059669',
+          confirmButtonText: isTargetEntregado ? '<i class="ri-verified-badge-fill"></i> Validar Stock y Marcar Entregado' : '<i class="ri-truck-line"></i> Confirmar Despacho',
           cancelButtonText: 'Cancelar',
           preConfirm: () => {
             const bodegaStock = document.getElementById('swal-single-disp-bodega-stock')?.value;
@@ -111257,59 +112753,74 @@ window.bulkSetWmsOrderPickingInfo = async function() {
   const operadorDatalistHtml = (window.operadorOptions || []).map(opt => `<option value="${opt}"></option>`).join('');
 
   const { value: formValues } = await Swal.fire({
-    title: 'Asignación Masiva: Picking e Info Logística',
-    width: '820px',
+    width: '920px',
+    showCloseButton: true,
+    customClass: { popup: 'wms-stage-swal-popup wms-stage-theme-preparacion' },
     html: `
-      <div style="display: flex; gap: 1.25rem; text-align: left; font-size: 0.9rem; flex-wrap: wrap; align-items: stretch;">
+      ${window.renderWmsStageModalHeaderHtml('picking_info', selectedOrders, { showTrackingKpi: true })}
+      <div class="wms-stage-body">
         <!-- Columna Izquierda: Formulario -->
-        <div style="flex: 1 1 290px; min-width: 270px; display: flex; flex-direction: column;">
-          <p style="margin-bottom: 0.75rem; color: var(--color-text-muted); font-size: 0.85rem;">Define la sucursal, agenda, operador y fecha de preparación para los <strong>${ids.length}</strong> pedidos seleccionados.</p>
-          
-          <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">
-            <i class="ri-store-3-line" style="color: var(--color-primary, #6366f1);"></i> Sucursal de Preparación (Picker)
-          </label>
-          <select id="swal-bulk-set-sucursal" class="swal2-select" style="width: 100%; margin: 0 0 0.75rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-            <option value="Sucursal Virtual (Hub)">Sucursal Virtual (Hub)</option>
-            <option value="Sucursal Ñuñoa">Sucursal Ñuñoa</option>
-            <option value="Sucursal La Reina">Sucursal La Reina</option>
-            <option value="Sucursal Recoleta">Sucursal Recoleta</option>
-          </select>
-          
-          <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">
-            <i class="ri-archive-line" style="color: #059669;"></i> Bodega para Descontar Stock
-          </label>
-          <select id="swal-bulk-set-bodega-stock" class="swal2-select" style="width: 100%; margin: 0 0 0.25rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-            <option value="same_as_prep" selected>⚡ Misma que sucursal de preparación (Automático)</option>
-            <option value="414605cb-f926-43d2-8bd2-d9509f7b458a">CDD La Reina (Fernando Castillo Velasco 8146)</option>
-            <option value="973da888-8a63-4790-a08f-919e1af41a93">Matriz Ñuñoa (Campo de Deportes 405)</option>
-            <option value="1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a">CDD Recoleta (Avenida Venezuela 0952)</option>
-            <option value="ae3ee613-0c36-4ee7-8d7d-2a3ec49dfe09">Bodega Central (Hub Virtual)</option>
-          </select>
-          <div style="font-size: 0.72rem; color: var(--color-text-muted, #64748b); margin-bottom: 0.75rem; line-height: 1.25;">
-            Permite descontar stock de una bodega diferente a la sucursal física asignada para el pickeo.
+        <div class="wms-stage-form-col">
+          <div class="wms-stage-section-card">
+            <div class="wms-stage-section-title">
+              <i class="ri-store-3-line" style="color: #4f46e5;"></i> Sucursal y Bodega de Stock
+            </div>
+            <div class="wms-stage-field">
+              <label class="wms-stage-label" for="swal-bulk-set-sucursal">
+                <i class="ri-store-3-line" style="color: #4f46e5;"></i> Sucursal de Preparación (Picker)
+              </label>
+              <select id="swal-bulk-set-sucursal" class="swal2-select wms-stage-select">
+                <option value="Sucursal Virtual (Hub)">Sucursal Virtual (Hub)</option>
+                <option value="Sucursal Ñuñoa">Sucursal Ñuñoa</option>
+                <option value="Sucursal La Reina">Sucursal La Reina</option>
+                <option value="Sucursal Recoleta">Sucursal Recoleta</option>
+              </select>
+            </div>
+            <div class="wms-stage-field">
+              <label class="wms-stage-label" for="swal-bulk-set-bodega-stock">
+                <i class="ri-archive-line" style="color: #059669;"></i> Bodega para Descontar Stock
+              </label>
+              <select id="swal-bulk-set-bodega-stock" class="swal2-select wms-stage-select">
+                <option value="same_as_prep" selected>⚡ Misma que sucursal de preparación (Automático)</option>
+                <option value="414605cb-f926-43d2-8bd2-d9509f7b458a">CDD La Reina (Fernando Castillo Velasco 8146)</option>
+                <option value="973da888-8a63-4790-a08f-919e1af41a93">Matriz Ñuñoa (Campo de Deportes 405)</option>
+                <option value="1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a">CDD Recoleta (Avenida Venezuela 0952)</option>
+                <option value="ae3ee613-0c36-4ee7-8d7d-2a3ec49dfe09">Bodega Central (Hub Virtual)</option>
+              </select>
+              <span class="wms-stage-hint">Permite descontar stock de una bodega diferente a la sucursal asignada para el pickeo.</span>
+            </div>
           </div>
-          
-          <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">Agenda de Preparación</label>
-          <input id="swal-bulk-set-agenda" list="swal-bulk-set-agenda-list" class="swal2-input" type="text" placeholder="Escribe o selecciona Agenda..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'agenda')" onblur="window.validateOptionLiveInput(this, 'agenda')" style="width: 100%; margin: 0 0 0.35rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-          <datalist id="swal-bulk-set-agenda-list">
-            ${agendaDatalistHtml}
-          </datalist>
-          <div id="swal-bulk-set-agenda-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.78rem; font-weight: 600; margin-top: -0.1rem; margin-bottom: 0.65rem; text-align: left; align-items: center; gap: 4px;"></div>
 
-          <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">Operador / Courier</label>
-          <input id="swal-bulk-set-operador" list="swal-bulk-set-operador-list" class="swal2-input" type="text" placeholder="Escribe o selecciona Operador..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'operador')" onblur="window.validateOptionLiveInput(this, 'operador')" style="width: 100%; margin: 0 0 0.35rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-          <datalist id="swal-bulk-set-operador-list">
-            ${operadorDatalistHtml}
-          </datalist>
-          <div id="swal-bulk-set-operador-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.78rem; font-weight: 600; margin-top: -0.1rem; margin-bottom: 0.65rem; text-align: left; align-items: center; gap: 4px;"></div>
-
-          <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">Fecha de Procesamiento</label>
-          <input id="swal-bulk-set-fechaproc" class="swal2-input" type="text" placeholder="DD-MM (ej: 14-07)" style="width: 100%; margin: 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;" maxlength="5">
+          <div class="wms-stage-section-card">
+            <div class="wms-stage-section-title">
+              <i class="ri-calendar-check-line" style="color: #4f46e5;"></i> Planificación Logística
+            </div>
+            <div class="wms-stage-row-2col">
+              <div class="wms-stage-field">
+                <label class="wms-stage-label" for="swal-bulk-set-agenda">Agenda de Preparación</label>
+                <input id="swal-bulk-set-agenda" list="swal-bulk-set-agenda-list" class="swal2-input wms-stage-input" type="text" placeholder="Escribe o selecciona Agenda..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'agenda')" onblur="window.validateOptionLiveInput(this, 'agenda')">
+                <datalist id="swal-bulk-set-agenda-list">${agendaDatalistHtml}</datalist>
+                <div id="swal-bulk-set-agenda-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.72rem; font-weight: 600; text-align: left; align-items: center; gap: 4px;"></div>
+              </div>
+              <div class="wms-stage-field">
+                <label class="wms-stage-label" for="swal-bulk-set-fechaproc">Fecha Proc. (DD-MM)</label>
+                <input id="swal-bulk-set-fechaproc" class="swal2-input wms-stage-input" type="text" placeholder="DD-MM (ej: 14-07)" maxlength="5">
+              </div>
+            </div>
+            <div class="wms-stage-field">
+              <label class="wms-stage-label" for="swal-bulk-set-operador">Operador / Courier</label>
+              <input id="swal-bulk-set-operador" list="swal-bulk-set-operador-list" class="swal2-input wms-stage-input" type="text" placeholder="Escribe o selecciona Operador..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'operador')" onblur="window.validateOptionLiveInput(this, 'operador')">
+              <datalist id="swal-bulk-set-operador-list">${operadorDatalistHtml}</datalist>
+              <div id="swal-bulk-set-operador-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.72rem; font-weight: 600; text-align: left; align-items: center; gap: 4px;"></div>
+            </div>
+          </div>
         </div>
 
         <!-- Columna Derecha: Resumen de Pedidos Seleccionados -->
-        <div style="flex: 1 1 340px; min-width: 290px; background: var(--color-bg, #f8fafc); border: 1px solid var(--color-border, #e2e8f0); border-radius: var(--radius-md, 8px); padding: 0.75rem; display: flex; flex-direction: column;">
-          ${window.renderBulkOrdersSummaryListHtml(selectedOrders)}
+        <div class="wms-stage-list-col">
+          <div class="wms-stage-list-inner">
+            ${window.renderBulkOrdersSummaryListHtml(selectedOrders)}
+          </div>
         </div>
       </div>
     `,
@@ -111321,7 +112832,7 @@ window.bulkSetWmsOrderPickingInfo = async function() {
     },
     focusConfirm: false,
     showCancelButton: true,
-    confirmButtonText: 'Guardar',
+    confirmButtonText: '<i class="ri-save-line"></i> Guardar Cambios',
     cancelButtonText: 'Cancelar',
     preConfirm: () => {
       const agendaInput = document.getElementById('swal-bulk-set-agenda').value;
@@ -111477,55 +112988,60 @@ window.openChangeStockWarehouseModal = async function(orderIds) {
     : 'same_as_prep';
 
   const { value: formValues } = await Swal.fire({
-    title: `<div style="display: flex; align-items: center; justify-content: center; gap: 0.5rem; color: #059669; font-size: 1.25rem;">
-      <i class="ri-archive-line"></i> <span>Cambiar Bodega de Stock</span>
-    </div>`,
-    width: orders.length > 1 ? '780px' : '540px',
+    width: orders.length > 1 ? '900px' : '580px',
+    showCloseButton: true,
+    customClass: { popup: 'wms-stage-swal-popup wms-stage-theme-despachado' },
     html: `
-      <div style="display: flex; gap: 1.25rem; text-align: left; font-size: 0.9rem; flex-wrap: wrap; align-items: stretch;">
-        <div style="flex: 1 1 290px; min-width: 270px; display: flex; flex-direction: column;">
-          <p style="margin-bottom: 0.75rem; color: var(--color-text-muted); font-size: 0.85rem; line-height: 1.45;">
-            ${isSingle 
-              ? `Pedido <strong>${window.escapeHtml(singleOrder.external_order_number || singleOrder.id.split('-')[0])}</strong> (${window.escapeHtml(singleOrder.comercio || 'Comercio')}).<br>Sucursal actual: <b>${window.escapeHtml(singleOrder.sucursal_pickeo || 'Sin asignar')}</b>.` 
-              : `Has seleccionado <strong>${orders.length} pedidos</strong>.<br><span style="font-size:0.8rem;">Distribución actual: ${summaryText || 'Por definir'}.</span>`}
-          </p>
+      ${window.renderWmsStageModalHeaderHtml('bodega_stock', orders, {
+        subtitle: isSingle
+          ? `Sucursal actual: ${window.escapeHtml(singleOrder.sucursal_pickeo || 'Sin asignar')} · Ajusta bodega con cuadratura automática.`
+          : `Distribución actual: ${summaryText || 'Por definir'}.`
+      })}
+      <div class="wms-stage-body ${orders.length > 1 ? '' : 'is-single-col'}">
+        <div class="wms-stage-form-col">
+          <div class="wms-stage-section-card">
+            <div class="wms-stage-section-title">
+              <i class="ri-archive-line" style="color: #059669;"></i> Bodega Destino
+            </div>
+            <div class="wms-stage-field">
+              <label class="wms-stage-label" for="swal-change-bodega-stock">Bodega de Descuento de Stock</label>
+              <select id="swal-change-bodega-stock" class="swal2-select wms-stage-select">
+                <option value="same_as_prep" ${currentWhForSingle === 'same_as_prep' ? 'selected' : ''}>⚡ Alinear automáticamente con Sucursal de cada pedido (Recomendado)</option>
+                <option value="973da888-8a63-4790-a08f-919e1af41a93" ${currentWhForSingle === '973da888-8a63-4790-a08f-919e1af41a93' ? 'selected' : ''}>Matriz Ñuñoa (Campo de Deportes 405)</option>
+                <option value="414605cb-f926-43d2-8bd2-d9509f7b458a" ${currentWhForSingle === '414605cb-f926-43d2-8bd2-d9509f7b458a' ? 'selected' : ''}>CDD La Reina (Fernando Castillo Velasco 8146)</option>
+                <option value="1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a" ${currentWhForSingle === '1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a' ? 'selected' : ''}>CDD Recoleta (Avenida Venezuela 0952)</option>
+                <option value="ae3ee613-0c36-4ee7-8d7d-2a3ec49dfe09" ${currentWhForSingle === 'ae3ee613-0c36-4ee7-8d7d-2a3ec49dfe09' ? 'selected' : ''}>Bodega Central (Hub Virtual)</option>
+              </select>
+            </div>
 
-          <label style="font-weight: 600; display: block; margin-bottom: 0.35rem; font-size: 0.85rem;">
-            <i class="ri-archive-line" style="color: #059669;"></i> Bodega de Descuento de Stock:
-          </label>
-          <select id="swal-change-bodega-stock" class="swal2-select" style="width: 100%; margin: 0 0 0.65rem 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-            <option value="same_as_prep" ${currentWhForSingle === 'same_as_prep' ? 'selected' : ''}>⚡ Alinear automáticamente con Sucursal de cada pedido (Recomendado)</option>
-            <option value="973da888-8a63-4790-a08f-919e1af41a93" ${currentWhForSingle === '973da888-8a63-4790-a08f-919e1af41a93' ? 'selected' : ''}>Matriz Ñuñoa (Campo de Deportes 405)</option>
-            <option value="414605cb-f926-43d2-8bd2-d9509f7b458a" ${currentWhForSingle === '414605cb-f926-43d2-8bd2-d9509f7b458a' ? 'selected' : ''}>CDD La Reina (Fernando Castillo Velasco 8146)</option>
-            <option value="1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a" ${currentWhForSingle === '1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a' ? 'selected' : ''}>CDD Recoleta (Avenida Venezuela 0952)</option>
-            <option value="ae3ee613-0c36-4ee7-8d7d-2a3ec49dfe09" ${currentWhForSingle === 'ae3ee613-0c36-4ee7-8d7d-2a3ec49dfe09' ? 'selected' : ''}>Bodega Central (Hub Virtual)</option>
-          </select>
-
-          <div id="swal-sync-sucursal-wrapper" style="margin-bottom: 0.75rem;">
-            <label style="display: flex; align-items: center; gap: 0.45rem; font-size: 0.82rem; color: var(--color-text-main); cursor: pointer; user-select: none;">
-              <input type="checkbox" id="swal-sync-sucursal-cb" style="accent-color: #059669; width: 16px; height: 16px; cursor: pointer;">
-              <span>Sincronizar también la <strong>Sucursal de Pickeo</strong> del pedido</span>
-            </label>
-            <span style="font-size: 0.72rem; color: var(--color-text-muted); display: block; margin-left: 1.45rem; margin-top: 0.15rem; line-height: 1.3;">
-              Cambia la sucursal de preparación para que coincida con la bodega seleccionada.
-            </span>
+            <div id="swal-sync-sucursal-wrapper" style="padding-top: 0.2rem;">
+              <label style="display: flex; align-items: flex-start; gap: 0.48rem; font-size: 0.8rem; color: var(--color-text-main); cursor: pointer; user-select: none;">
+                <input type="checkbox" id="swal-sync-sucursal-cb" style="margin-top: 0.14rem; accent-color: #059669; width: 16px; height: 16px; cursor: pointer;">
+                <div>
+                  <span style="font-weight: 700; display: block;">Sincronizar también la Sucursal de Pickeo</span>
+                  <span class="wms-stage-hint">Cambia la sucursal de preparación para que coincida con la bodega seleccionada.</span>
+                </div>
+              </label>
+            </div>
           </div>
 
-          <div style="background: rgba(5, 150, 105, 0.08); border: 1px solid rgba(5, 150, 105, 0.25); border-radius: 6px; padding: 0.65rem 0.85rem; font-size: 0.78rem; color: #065f46; line-height: 1.45;">
-            <div style="font-weight: 700; margin-bottom: 0.3rem; display: flex; align-items: center; gap: 0.35rem;">
-              <i class="ri-shield-check-line" style="font-size: 1rem; color: #059669;"></i> Cuadratura Automática de Kardex e Inventario:
+          <div class="wms-stage-info-box">
+            <div style="font-weight: 800; margin-bottom: 0.3rem; display: flex; align-items: center; gap: 0.35rem; color: #059669;">
+              <i class="ri-shield-check-line" style="font-size: 1rem;"></i> Cuadratura Automática de Kardex e Inventario
             </div>
-            <div style="display: flex; flex-direction: column; gap: 0.25rem;">
-              <div>• <b>En proceso / preparación:</b> Reasigna el stock reservado y comprometido a la nueva bodega.</div>
-              <div>• <b>Ya despachados:</b> Repone el stock en la bodega anterior, descuenta en la nueva bodega y actualiza el documento de salida en Kardex (<code>movements</code>) para cuadrar saldos históricos.</div>
+            <div style="display: flex; flex-direction: column; gap: 0.22rem; font-size: 0.76rem; color: var(--color-text-muted);">
+              <div>• <b>En proceso / preparación:</b> Reasigna stock reservado y comprometido a la nueva bodega.</div>
+              <div>• <b>Ya despachados:</b> Repone en bodega anterior, descuenta en la nueva y cuadra Kardex (<code>movements</code>).</div>
               <div>• <b>Sincronización global:</b> Recalcula el stock comprometido en todo el WMS.</div>
             </div>
           </div>
         </div>
 
         ${orders.length > 1 ? `
-          <div style="flex: 1 1 310px; min-width: 270px; max-height: 320px; overflow-y: auto; background: var(--color-bg, #f8fafc); border: 1px solid var(--color-border, #e2e8f0); border-radius: var(--radius-md, 8px); padding: 0.65rem; display: flex; flex-direction: column;">
-            ${typeof window.renderBulkOrdersSummaryListHtml === 'function' ? window.renderBulkOrdersSummaryListHtml(orders) : ''}
+          <div class="wms-stage-list-col">
+            <div class="wms-stage-list-inner">
+              ${typeof window.renderBulkOrdersSummaryListHtml === 'function' ? window.renderBulkOrdersSummaryListHtml(orders) : ''}
+            </div>
           </div>
         ` : ''}
       </div>
@@ -111546,7 +113062,6 @@ window.openChangeStockWarehouseModal = async function(orderIds) {
     focusConfirm: false,
     showCancelButton: true,
     confirmButtonText: '<i class="ri-check-line"></i> Guardar y Cuadrar',
-    confirmButtonColor: '#059669',
     cancelButtonText: 'Cancelar',
     preConfirm: () => {
       const targetWh = document.getElementById('swal-change-bodega-stock')?.value || 'same_as_prep';
@@ -111816,22 +113331,31 @@ window.bulkSetWmsOrderAgenda = async function() {
   const defaultAgenda = agendas.length === 1 ? agendas[0] : '';
 
   const { value: formValues } = await Swal.fire({
-    title: 'Asignación Masiva: Agenda',
-    width: '780px',
+    width: '860px',
+    showCloseButton: true,
+    customClass: { popup: 'wms-stage-swal-popup wms-stage-theme-warning' },
     html: `
-      <div style="display: flex; gap: 1.25rem; text-align: left; font-size: 0.9rem; flex-wrap: wrap; align-items: stretch;">
-        <div style="flex: 1 1 280px; min-width: 250px; display: flex; flex-direction: column;">
-          <p style="margin-bottom: 0.75rem; color: var(--color-text-muted); font-size: 0.85rem;">Selecciona o escribe la Agenda de preparación para los <strong>${ids.length}</strong> pedidos seleccionados.</p>
-          <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">Agenda</label>
-          <input id="swal-bulk-set-agenda-only" list="swal-bulk-set-agenda-only-list" class="swal2-input" type="text" value="${defaultAgenda}" placeholder="Escribe o selecciona Agenda..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'agenda')" onblur="window.validateOptionLiveInput(this, 'agenda')" style="width: 100%; margin: 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-          <datalist id="swal-bulk-set-agenda-only-list">
-            ${agendaDatalistHtml}
-          </datalist>
-          <div id="swal-bulk-set-agenda-only-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.78rem; font-weight: 600; margin-top: 0.25rem; margin-bottom: 0.75rem; text-align: left; align-items: center; gap: 4px;"></div>
+      ${window.renderWmsStageModalHeaderHtml('agenda', selectedOrders)}
+      <div class="wms-stage-body">
+        <div class="wms-stage-form-col">
+          <div class="wms-stage-section-card">
+            <div class="wms-stage-section-title">
+              <i class="ri-calendar-check-line" style="color: #d97706;"></i> Selección de Agenda
+            </div>
+            <div class="wms-stage-field">
+              <label class="wms-stage-label" for="swal-bulk-set-agenda-only">Agenda de Preparación</label>
+              <input id="swal-bulk-set-agenda-only" list="swal-bulk-set-agenda-only-list" class="swal2-input wms-stage-input" type="text" value="${window.escapeHtml(defaultAgenda)}" placeholder="Escribe o selecciona Agenda..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'agenda')" onblur="window.validateOptionLiveInput(this, 'agenda')">
+              <datalist id="swal-bulk-set-agenda-only-list">${agendaDatalistHtml}</datalist>
+              <div id="swal-bulk-set-agenda-only-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.72rem; font-weight: 600; text-align: left; align-items: center; gap: 4px;"></div>
+              <span class="wms-stage-hint">Los pedidos que ya estén en <em>En preparación</em> se sincronizarán automáticamente en el Picker.</span>
+            </div>
+          </div>
         </div>
 
-        <div style="flex: 1 1 340px; min-width: 290px; background: var(--color-bg, #f8fafc); border: 1px solid var(--color-border, #e2e8f0); border-radius: var(--radius-md, 8px); padding: 0.75rem; display: flex; flex-direction: column;">
-          ${window.renderBulkOrdersSummaryListHtml(selectedOrders)}
+        <div class="wms-stage-list-col">
+          <div class="wms-stage-list-inner">
+            ${window.renderBulkOrdersSummaryListHtml(selectedOrders)}
+          </div>
         </div>
       </div>
     `,
@@ -111841,9 +113365,8 @@ window.bulkSetWmsOrderAgenda = async function() {
     },
     focusConfirm: false,
     showCancelButton: true,
-    confirmButtonText: 'Guardar',
+    confirmButtonText: '<i class="ri-check-line"></i> Guardar Agenda',
     cancelButtonText: 'Cancelar',
-    confirmButtonColor: '#ff9800',
     preConfirm: () => {
       const agendaInput = document.getElementById('swal-bulk-set-agenda-only').value;
       let matchAgenda = '';
@@ -111932,22 +113455,31 @@ window.bulkSetWmsOrderOperador = async function() {
   const selectedOrders = (window.loadedOrders || []).filter(o => ids.includes(o.id));
 
   const { value: formValues } = await Swal.fire({
-    title: 'Asignación Masiva: Operador',
-    width: '780px',
+    width: '860px',
+    showCloseButton: true,
+    customClass: { popup: 'wms-stage-swal-popup wms-stage-theme-procesamiento' },
     html: `
-      <div style="display: flex; gap: 1.25rem; text-align: left; font-size: 0.9rem; flex-wrap: wrap; align-items: stretch;">
-        <div style="flex: 1 1 280px; min-width: 250px; display: flex; flex-direction: column;">
-          <p style="margin-bottom: 0.75rem; color: var(--color-text-muted); font-size: 0.85rem;">Selecciona o escribe el operador logístico (transportista) para los <strong>${ids.length}</strong> pedidos seleccionados.</p>
-          <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">Operador</label>
-          <input id="swal-bulk-set-operador" list="swal-bulk-set-operador-list" class="swal2-input" type="text" placeholder="Escribe o selecciona Operador..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'operador')" onblur="window.validateOptionLiveInput(this, 'operador')" style="width: 100%; margin: 0; box-sizing: border-box; font-size: 0.85rem; height: 38px;">
-          <datalist id="swal-bulk-set-operador-list">
-            ${operadorDatalistHtml}
-          </datalist>
-          <div id="swal-bulk-set-operador-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.78rem; font-weight: 600; margin-top: 0.25rem; margin-bottom: 0.75rem; text-align: left; align-items: center; gap: 4px;"></div>
+      ${window.renderWmsStageModalHeaderHtml('operador', selectedOrders)}
+      <div class="wms-stage-body">
+        <div class="wms-stage-form-col">
+          <div class="wms-stage-section-card">
+            <div class="wms-stage-section-title">
+              <i class="ri-truck-line" style="color: #0284c7;"></i> Operador Logístico
+            </div>
+            <div class="wms-stage-field">
+              <label class="wms-stage-label" for="swal-bulk-set-operador">Operador / Courier</label>
+              <input id="swal-bulk-set-operador" list="swal-bulk-set-operador-list" class="swal2-input wms-stage-input" type="text" placeholder="Escribe o selecciona Operador..." autocomplete="off" onfocus="this.select()" oninput="window.validateOptionLiveInput(this, 'operador')" onblur="window.validateOptionLiveInput(this, 'operador')">
+              <datalist id="swal-bulk-set-operador-list">${operadorDatalistHtml}</datalist>
+              <div id="swal-bulk-set-operador-warning" class="wms-input-warning" style="display: none; color: #ef4444; font-size: 0.72rem; font-weight: 600; text-align: left; align-items: center; gap: 4px;"></div>
+              <span class="wms-stage-hint">Se actualizará el operador asignado en WMS y en el Picker si el pedido está en preparación.</span>
+            </div>
+          </div>
         </div>
 
-        <div style="flex: 1 1 340px; min-width: 290px; background: var(--color-bg, #f8fafc); border: 1px solid var(--color-border, #e2e8f0); border-radius: var(--radius-md, 8px); padding: 0.75rem; display: flex; flex-direction: column;">
-          ${window.renderBulkOrdersSummaryListHtml(selectedOrders)}
+        <div class="wms-stage-list-col">
+          <div class="wms-stage-list-inner">
+            ${window.renderBulkOrdersSummaryListHtml(selectedOrders)}
+          </div>
         </div>
       </div>
     `,
@@ -111957,7 +113489,7 @@ window.bulkSetWmsOrderOperador = async function() {
     },
     focusConfirm: false,
     showCancelButton: true,
-    confirmButtonText: 'Guardar',
+    confirmButtonText: '<i class="ri-check-line"></i> Guardar Operador',
     cancelButtonText: 'Cancelar',
     preConfirm: () => {
       const operadorInput = document.getElementById('swal-bulk-set-operador').value;
@@ -112047,33 +113579,43 @@ window.bulkSetWmsOrderCategoria = async function() {
   const selectedOrders = (window.loadedOrders || []).filter(o => ids.includes(o.id));
 
   const { value: formValues } = await Swal.fire({
-    title: 'Asignación Masiva: Categoría de Entrega',
-    width: '780px',
+    width: '860px',
+    showCloseButton: true,
+    customClass: { popup: 'wms-stage-swal-popup wms-stage-theme-retiro' },
     html: `
-      <div style="display: flex; gap: 1.25rem; text-align: left; font-size: 0.9rem; flex-wrap: wrap; align-items: stretch;">
-        <div style="flex: 1 1 280px; min-width: 250px; display: flex; flex-direction: column;">
-          <p style="margin-bottom: 0.75rem; color: var(--color-text-muted); font-size: 0.85rem;">Selecciona la categoría de entrega para los <strong>${ids.length}</strong> pedidos seleccionados.</p>
-          <label style="font-weight: 600; display: block; margin-bottom: 0.25rem; font-size: 0.85rem;">Categoría de Entrega</label>
-          <select id="swal-bulk-set-categoria" class="swal2-select" style="width: 100%; margin: 0; box-sizing: border-box; font-size: 0.9rem; height: 42px; border: 1px solid var(--color-border, #cbd5e1); border-radius: var(--radius-sm, 6px); padding: 0.35rem 0.5rem; background: var(--color-card-bg, #ffffff); color: var(--color-text, #1e293b);">
-            <option value="DISTRIBUCIÓN">🚚 DISTRIBUCIÓN</option>
-            <option value="RETIRO">🏬 RETIRO</option>
-            <option value="LOGÍSTICA INVERSA">🔄 LOGÍSTICA INVERSA</option>
-            <option value="SHOP POINT (POS)">🛒 SHOP POINT (POS)</option>
-          </select>
-          <div style="margin-top: 0.75rem; padding: 0.65rem; background: rgba(126, 34, 206, 0.05); border: 1px solid rgba(126, 34, 206, 0.2); border-radius: 6px; font-size: 0.8rem; color: var(--color-text-muted);">
-            <i class="ri-information-line" style="color: #7e22ce;"></i> 
+      ${window.renderWmsStageModalHeaderHtml('categoria', selectedOrders)}
+      <div class="wms-stage-body">
+        <div class="wms-stage-form-col">
+          <div class="wms-stage-section-card">
+            <div class="wms-stage-section-title">
+              <i class="ri-arrow-left-right-line" style="color: #7c3aed;"></i> Clasificación de Entrega
+            </div>
+            <div class="wms-stage-field">
+              <label class="wms-stage-label" for="swal-bulk-set-categoria">Categoría de Entrega</label>
+              <select id="swal-bulk-set-categoria" class="swal2-select wms-stage-select">
+                <option value="DISTRIBUCIÓN">🚚 DISTRIBUCIÓN</option>
+                <option value="RETIRO">🏬 RETIRO</option>
+                <option value="LOGÍSTICA INVERSA">🔄 LOGÍSTICA INVERSA</option>
+                <option value="SHOP POINT (POS)">🛒 SHOP POINT (POS)</option>
+              </select>
+            </div>
+          </div>
+          <div class="wms-stage-info-box">
+            <i class="ri-information-line" style="color: #7c3aed;"></i>
             Si seleccionas <strong>RETIRO</strong> o <strong>SHOP POINT (POS)</strong>, la agenda y operador se configurarán automáticamente para entrega presencial en sucursal si aún no lo están.
           </div>
         </div>
 
-        <div style="flex: 1 1 340px; min-width: 290px; background: var(--color-bg, #f8fafc); border: 1px solid var(--color-border, #e2e8f0); border-radius: var(--radius-md, 8px); padding: 0.75rem; display: flex; flex-direction: column;">
-          ${window.renderBulkOrdersSummaryListHtml(selectedOrders)}
+        <div class="wms-stage-list-col">
+          <div class="wms-stage-list-inner">
+            ${window.renderBulkOrdersSummaryListHtml(selectedOrders)}
+          </div>
         </div>
       </div>
     `,
     focusConfirm: false,
     showCancelButton: true,
-    confirmButtonText: 'Guardar',
+    confirmButtonText: '<i class="ri-check-line"></i> Guardar Categoría',
     cancelButtonText: 'Cancelar',
     preConfirm: () => {
       const categoriaInput = document.getElementById('swal-bulk-set-categoria')?.value;
