@@ -2480,10 +2480,23 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     if (sidebar) {
-      const opsObs = new MutationObserver(syncOperationalRadar);
+      let opsRafId = null;
+      const scheduleOpsRadarSync = () => {
+        if (document.hidden || opsRafId) return;
+        opsRafId = requestAnimationFrame(() => {
+          opsRafId = null;
+          syncOperationalRadar();
+        });
+      };
+      const opsObs = new MutationObserver(scheduleOpsRadarSync);
       opsObs.observe(sidebar, { attributes: true, childList: true, characterData: true, subtree: true });
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) scheduleOpsRadarSync();
+      });
     }
-    setInterval(syncOperationalRadar, 4000);
+    setInterval(() => {
+      if (!document.hidden) syncOperationalRadar();
+    }, 15000);
     setTimeout(syncOperationalRadar, 1200);
 
     // 8. Menú de Perfil Admin Interactivo + Iniciales Dinámicas
@@ -3014,10 +3027,23 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     if (sidebar) {
-      const opsObs = new MutationObserver(syncClientOperationalRadar);
+      let clientOpsRafId = null;
+      const scheduleClientOpsRadarSync = () => {
+        if (document.hidden || clientOpsRafId) return;
+        clientOpsRafId = requestAnimationFrame(() => {
+          clientOpsRafId = null;
+          syncClientOperationalRadar();
+        });
+      };
+      const opsObs = new MutationObserver(scheduleClientOpsRadarSync);
       opsObs.observe(sidebar, { attributes: true, childList: true, characterData: true, subtree: true });
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) scheduleClientOpsRadarSync();
+      });
     }
-    setInterval(syncClientOperationalRadar, 4000);
+    setInterval(() => {
+      if (!document.hidden) syncClientOperationalRadar();
+    }, 15000);
     setTimeout(syncClientOperationalRadar, 1200);
 
     // 7. Menú de Cuenta del Comercio Interactivo + Iniciales Dinámicas

@@ -15,13 +15,27 @@
 
 const WMS_SUPABASE_URL = 'https://ejtjfaucnxbikrwjwwdu.supabase.co';
 const WMS_SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVqdGpmYXVjbnhiaWtyd2p3d2R1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk4MzExODUsImV4cCI6MjA5NTQwNzE4NX0.cnuyxOpbqr-182Q3MJFJu0prtFSvwk1RgbiVBhjYUak';
+const PICKING_REQ_PICKER_URL = 'https://hpomymtecmxujbjxqawu.supabase.co';
+const PICKING_REQ_PICKER_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhwb215bXRlY214dWpianhxYXd1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk5OTE1NzAsImV4cCI6MjA5NTU2NzU3MH0.HD7Fbt7k95N9lB6NBGM87k3eFeZFDGLJK_Tp3EHT6JQ';
 
 function getPickingSupabase() {
   if (window.supabaseClient) return window.supabaseClient;
-  if (window.supabase && typeof window.supabase.createClient === 'function') {
-    return window.supabase.createClient(WMS_SUPABASE_URL, WMS_SUPABASE_ANON_KEY);
+  if (!window._pickingWmsSupabase && window.supabase && typeof window.supabase.createClient === 'function') {
+    window._pickingWmsSupabase = window.supabase.createClient(WMS_SUPABASE_URL, WMS_SUPABASE_ANON_KEY);
   }
-  return null;
+  return window._pickingWmsSupabase || null;
+}
+
+function getPickingPickerSupabase() {
+  if (typeof window.getPickerSupabaseClient === 'function') {
+    return window.getPickerSupabaseClient();
+  }
+  if (!window.pickerSupabase && window.supabase && typeof window.supabase.createClient === 'function') {
+    window.pickerSupabase = window.supabase.createClient(PICKING_REQ_PICKER_URL, PICKING_REQ_PICKER_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
+    });
+  }
+  return window.pickerSupabase || null;
 }
 
 // Caché en memoria de solicitudes indexadas por order_id
@@ -203,9 +217,7 @@ window.fetchOrderPickingRequest = async function(orderId) {
           if (consInfo?.primaryFolio) addNumVariants(consInfo.primaryFolio);
           if (primaryOrd?.external_order_number) addNumVariants(primaryOrd.external_order_number);
 
-          const PICKER_URL = 'https://hpomymtecmxujbjxqawu.supabase.co';
-          const PICKER_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhwb215bXRlY214dWpianhxYXd1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk5OTE1NzAsImV4cCI6MjA5NTU2NzU3MH0.HD7Fbt7k95N9lB6NBGM87k3eFeZFDGLJK_Tp3EHT6JQ';
-          const pClient = window.pickerSupabase || (window.supabase && typeof window.supabase.createClient === 'function' ? window.supabase.createClient(PICKER_URL, PICKER_KEY) : null);
+          const pClient = getPickingPickerSupabase();
 
           let act = null;
           if (pClient && searchOrderNums.size > 0) {
@@ -2260,10 +2272,7 @@ window.togglePickingRequestItemCheck = async function(orderId, itemIndex) {
  */
 window.syncPickingRequestToPicker = async function(orderId, request) {
   try {
-    const PICKER_URL = 'https://hpomymtecmxujbjxqawu.supabase.co';
-    const PICKER_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhwb215bXRlY214dWpianhxYXd1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk5OTE1NzAsImV4cCI6MjA5NTU2NzU3MH0.HD7Fbt7k95N9lB6NBGM87k3eFeZFDGLJK_Tp3EHT6JQ';
-
-    const pClient = window.pickerSupabase || (window.supabase && typeof window.supabase.createClient === 'function' ? window.supabase.createClient(PICKER_URL, PICKER_KEY) : null);
+    const pClient = getPickingPickerSupabase();
     if (!pClient) return;
 
     // Buscar información de la orden
@@ -2540,15 +2549,44 @@ window.initPickingRequestsRealtimeListener = function() {
  * un operario marca como listo o descartado un punto de la solicitud de picking.
  */
 window.initPickerActiveOrdersRealtimeListener = function() {
-  const PICKER_URL = 'https://hpomymtecmxujbjxqawu.supabase.co';
-  const PICKER_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhwb215bXRlY214dWpianhxYXd1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk5OTE1NzAsImV4cCI6MjA5NTU2NzU3MH0.HD7Fbt7k95N9lB6NBGM87k3eFeZFDGLJK_Tp3EHT6JQ';
-
-  const pClient = window.pickerSupabase || (window.supabase && typeof window.supabase.createClient === 'function' ? window.supabase.createClient(PICKER_URL, PICKER_KEY) : null);
+  const pClient = getPickingPickerSupabase();
   if (!pClient || typeof pClient.channel !== 'function') return;
 
   try {
     if (window._pickerActiveOrdersReqChannel) {
       try { pClient.removeChannel(window._pickerActiveOrdersReqChannel); } catch (_) {}
+    }
+
+    let pickerRenderTimer = null;
+    let pickerRenderDirty = false;
+    const flushPickerWmsRender = () => {
+      pickerRenderTimer = null;
+      if (document.hidden) {
+        pickerRenderDirty = true;
+        return;
+      }
+      pickerRenderDirty = false;
+      if (typeof window.requestSafeWmsTableRender === 'function') {
+        window.requestSafeWmsTableRender();
+      } else if (typeof window.applyWmsFiltersAndRender === 'function') {
+        window.applyWmsFiltersAndRender();
+      }
+    };
+    const schedulePickerWmsRender = () => {
+      if (document.hidden) {
+        pickerRenderDirty = true;
+        return;
+      }
+      if (pickerRenderTimer) clearTimeout(pickerRenderTimer);
+      pickerRenderTimer = setTimeout(flushPickerWmsRender, 1000);
+    };
+    if (!window._pickerReqVisListenerBound) {
+      window._pickerReqVisListenerBound = true;
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && pickerRenderDirty) {
+          schedulePickerWmsRender();
+        }
+      });
     }
 
     const channel = pClient
@@ -2592,10 +2630,8 @@ window.initPickerActiveOrdersRealtimeListener = function() {
             }
           }
 
+          const changedOrders = [];
           for (const targetOrd of targetOrdersToUpdate) {
-            targetOrd.has_picking_request = true;
-            targetOrd.picking_request_status = newStatus;
-
             const existingCached = window.pickingRequestsCache.get(targetOrd.id) || {};
             const targetItems = (targetOrd === foundOrder || !Array.isArray(existingCached.items) || existingCached.items.length === 0)
               ? items
@@ -2606,6 +2642,20 @@ window.initPickerActiveOrdersRealtimeListener = function() {
                   checked_at: it.checked_at || newRow.picking_requests_confirmed_at || new Date().toISOString()
                 }) : it);
 
+            const prevStatus = existingCached.status || targetOrd.picking_request_status || null;
+            let itemsChanged = true;
+            try {
+              itemsChanged = JSON.stringify(existingCached.items || []) !== JSON.stringify(targetItems || []);
+            } catch (_) {}
+            const statusChanged = prevStatus !== newStatus;
+
+            if (!statusChanged && !itemsChanged && targetOrd.has_picking_request) {
+              continue;
+            }
+
+            targetOrd.has_picking_request = true;
+            targetOrd.picking_request_status = newStatus;
+
             existingCached.order_id = targetOrd.id;
             existingCached.external_order_number = targetOrd.external_order_number || orderNum;
             existingCached.items = targetItems;
@@ -2614,6 +2664,7 @@ window.initPickerActiveOrdersRealtimeListener = function() {
             existingCached.completed_at = newRow.picking_requests_confirmed_at || existingCached.completed_at;
             existingCached.updated_at = new Date().toISOString();
             window.pickingRequestsCache.set(targetOrd.id, existingCached);
+            changedOrders.push({ targetOrd, statusChanged });
 
             const cardEl = document.getElementById(`picking-req-card-${targetOrd.id}`);
             if (cardEl) {
@@ -2621,16 +2672,16 @@ window.initPickerActiveOrdersRealtimeListener = function() {
             }
           }
 
-          if (targetOrdersToUpdate.length > 0 && typeof window.applyWmsFiltersAndRender === 'function') {
-            window.applyWmsFiltersAndRender();
+          if (changedOrders.length > 0) {
+            schedulePickerWmsRender();
           }
 
-          // Persistir en order_picking_requests de WMS si el usuario actual tiene sesión
+          // Persistir en order_picking_requests de WMS solo si hubo cambio real
           const wmsSupa = getPickingSupabase();
-          if (wmsSupa) {
+          if (wmsSupa && (changedOrders.length > 0 || targetOrdersToUpdate.length === 0)) {
             try {
-              if (targetOrdersToUpdate.length > 0) {
-                for (const targetOrd of targetOrdersToUpdate) {
+              if (changedOrders.length > 0) {
+                for (const { targetOrd, statusChanged } of changedOrders) {
                   const cachedForTarget = window.pickingRequestsCache.get(targetOrd.id);
                   await wmsSupa.from('order_picking_requests').update({
                     items: cachedForTarget ? cachedForTarget.items : items,
@@ -2640,11 +2691,13 @@ window.initPickerActiveOrdersRealtimeListener = function() {
                     updated_at: new Date().toISOString()
                   }).eq('order_id', targetOrd.id);
 
-                  await wmsSupa.from('orders').update({
-                    picking_request_status: newStatus
-                  }).eq('id', targetOrd.id);
+                  if (statusChanged) {
+                    await wmsSupa.from('orders').update({
+                      picking_request_status: newStatus
+                    }).eq('id', targetOrd.id);
+                  }
                 }
-              } else {
+              } else if (targetOrdersToUpdate.length === 0) {
                 await wmsSupa.from('order_picking_requests').update({
                   items: items,
                   status: newStatus,

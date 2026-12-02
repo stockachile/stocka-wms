@@ -11610,13 +11610,37 @@ async function fetchEnviosUnificadosByRefs(allRefs) {
   const map = new Map();
   allResults.forEach(item => {
     if (item && item.id) {
-      map.set(item.id, item);
+      map.set(item.id, typeof window.compactWmsShipmentForMemory === 'function' ? window.compactWmsShipmentForMemory(item) : item);
     }
   });
   const uniqueShipments = Array.from(map.values());
   window.buildWmsShipmentsByRefMap(uniqueShipments);
   return uniqueShipments;
 }
+
+// Compactar raw_data de envios_unificados en RAM (conserva solo los campos realmente leídos por la UI y ahorra ~85% de memoria)
+window.compactWmsShipmentForMemory = function(ship) {
+  if (!ship || typeof ship !== 'object') return ship;
+  const rd = ship.raw_data;
+  if (!rd || typeof rd !== 'object') return ship;
+  let slimRaw = null;
+  if (Array.isArray(rd)) {
+    slimRaw = {};
+    if (rd[0] !== undefined) slimRaw[0] = rd[0];
+    if (rd[1] !== undefined) slimRaw[1] = rd[1];
+    if (rd[2] !== undefined) slimRaw[2] = rd[2];
+    if (rd[23] !== undefined) slimRaw[23] = rd[23];
+    if (rd[31] !== undefined) slimRaw[31] = rd[31];
+  } else {
+    slimRaw = {};
+    const keepKeys = ['tracking_url', 'links', 'deadline_at', 'uuid', 'status_wms_normalized', 'status_display', 'status', 'label', 'label_url', 'identifier', 'pod_url', 'proof_image', 'pictures', '0', '1', '2', '23', '31'];
+    for (let i = 0; i < keepKeys.length; i++) {
+      const k = keepKeys[i];
+      if (rd[k] !== undefined) slimRaw[k] = rd[k];
+    }
+  }
+  return { ...ship, raw_data: slimRaw };
+};
 
 // Construir mapa de búsqueda O(1) por referencias normalizadas para evitar scans O(N^2)
 window.buildWmsShipmentsByRefMap = function(shipments) {
@@ -11755,6 +11779,21 @@ window.wmsDbCache = {
             // Permitir hasta 24 horas de antigüedad para hidratación instantánea Stale-While-Revalidate
             const ageMs = Date.now() - new Date(res.cachedAt).getTime();
             if (isNaN(ageMs) || ageMs < 24 * 60 * 60 * 1000) {
+              // Migrar en lectura entradas antiguas (pre-v2) que contenían raw_data completo o propiedades _wms*
+              if (res.cacheSchemaVersion !== 2) {
+                for (let i = 0; i < res.orders.length; i++) {
+                  const o = res.orders[i];
+                  if (!o || typeof o !== 'object') continue;
+                  const keys = Object.keys(o);
+                  for (let j = 0; j < keys.length; j++) {
+                    const k = keys[j];
+                    if (k.startsWith('_wms') || k === 'label_base64') delete o[k];
+                  }
+                }
+                if (Array.isArray(res.shipments) && typeof window.compactWmsShipmentForMemory === 'function') {
+                  res.shipments = res.shipments.map(s => window.compactWmsShipmentForMemory(s));
+                }
+              }
               resolve(res);
             } else {
               resolve(null);
@@ -11773,17 +11812,37 @@ window.wmsDbCache = {
 
   async setWindowCache(dateFrom, dateTo, orders, shipments = [], inventoryMap = {}) {
     try {
+      if (this._isWriting) return false;
       const db = await this.openDb();
       if (!db || !Array.isArray(orders) || orders.length === 0) return false;
-      return new Promise((resolve) => {
+      this._isWriting = true;
+      const cacheKey = `${dateFrom || ''}_${dateTo || ''}`;
+      // Limpiar propiedades de caché runtime (_wms*) y label_base64 antes de clonar hacia IndexedDB
+      const cleanOrders = orders.map(o => {
+        if (!o || typeof o !== 'object') return o;
+        const copy = {};
+        const keys = Object.keys(o);
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i];
+          if (!k.startsWith('_wms') && k !== 'label_base64') copy[k] = o[k];
+        }
+        return copy;
+      });
+      const cleanShipments = Array.isArray(shipments)
+        ? shipments.map(s => (typeof window.compactWmsShipmentForMemory === 'function' ? window.compactWmsShipmentForMemory(s) : s))
+        : [];
+      return await new Promise((resolve) => {
         const tx = db.transaction(this.storeName, 'readwrite');
         const store = tx.objectStore(this.storeName);
+        // Conservar únicamente la ventana activa para evitar acumulación de cientos de MB en IndexedDB
+        store.clear();
         store.put({
-          cacheKey: `${dateFrom || ''}_${dateTo || ''}`,
+          cacheKey,
+          cacheSchemaVersion: 2,
           dateFrom,
           dateTo,
-          orders,
-          shipments: Array.isArray(shipments) ? shipments : [],
+          orders: cleanOrders,
+          shipments: cleanShipments,
           inventoryMap: (inventoryMap && typeof inventoryMap === 'object') ? inventoryMap : {},
           pickerStatusMap: (window.pickerStatusMap && typeof window.pickerStatusMap === 'object') ? window.pickerStatusMap : {},
           pickerOperatorsMap: (window.pickerOperatorsMap && typeof window.pickerOperatorsMap === 'object') ? window.pickerOperatorsMap : {},
@@ -11791,10 +11850,13 @@ window.wmsDbCache = {
         });
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
       });
     } catch (err) {
       console.warn('[WMS Cache] Write error:', err);
       return false;
+    } finally {
+      this._isWriting = false;
     }
   },
 
@@ -12473,22 +12535,50 @@ window.initWmsOrdersRealtimeSync = function() {
   if (!client || typeof client.channel !== 'function') return;
 
   try {
-    const scheduleWmsCachePersist = () => {
-      if (window._wmsSaveCacheDebounceTimer) {
-        clearTimeout(window._wmsSaveCacheDebounceTimer);
+    let pendingCachePersistDirty = false;
+    let pendingRealtimeRenderDirty = false;
+
+    const runPersistNow = () => {
+      if (document.hidden) {
+        pendingCachePersistDirty = true;
+        return;
       }
-      window._wmsSaveCacheDebounceTimer = setTimeout(() => {
+      pendingCachePersistDirty = false;
+      const doWrite = () => {
         if (!window.lastFetchedMerchant && window.wmsDbCache && window.lastFetchedDateFrom && window.lastFetchedDateTo && Array.isArray(window.loadedOrders)) {
           window.wmsDbCache.setWindowCache(window.lastFetchedDateFrom, window.lastFetchedDateTo, window.loadedOrders, window.loadedShipments || [], window.loadedOrdersInventoryMap || {}).catch(() => {});
         }
-      }, 2000);
+      };
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(doWrite, { timeout: 5000 });
+      } else {
+        setTimeout(doWrite, 50);
+      }
+    };
+
+    const scheduleWmsCachePersist = () => {
+      pendingCachePersistDirty = true;
+      if (window._wmsSaveCacheDebounceTimer) {
+        clearTimeout(window._wmsSaveCacheDebounceTimer);
+      }
+      // Debounce de 30s (en lugar de 2s) para evitar structuredClone continuo de miles de pedidos durante syncs
+      window._wmsSaveCacheDebounceTimer = setTimeout(runPersistNow, 30000);
     };
 
     const scheduleRealtimeControlTowerRender = () => {
+      if (document.hidden) {
+        pendingRealtimeRenderDirty = true;
+        return;
+      }
       if (window._wmsRealtimeRenderDebounceTimer) {
         clearTimeout(window._wmsRealtimeRenderDebounceTimer);
       }
       window._wmsRealtimeRenderDebounceTimer = setTimeout(() => {
+        if (document.hidden) {
+          pendingRealtimeRenderDirty = true;
+          return;
+        }
+        pendingRealtimeRenderDirty = false;
         if (typeof window.applyWmsFiltersAndRender !== 'function') return;
         const controlTowerMounted = Boolean(document.getElementById('filter-order-tag') || document.querySelector('.wms-status-select'));
         if (!controlTowerMounted) return;
@@ -12509,7 +12599,115 @@ window.initWmsOrdersRealtimeSync = function() {
         const scrollY = window.scrollY;
         window.applyWmsFiltersAndRender();
         window.scrollTo(0, scrollY);
-      }, 1500);
+      }, 2500);
+    };
+
+    if (!window._wmsRealtimeVisibilityBound) {
+      window._wmsRealtimeVisibilityBound = true;
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+          if (pendingRealtimeRenderDirty) {
+            pendingRealtimeRenderDirty = false;
+            scheduleRealtimeControlTowerRender();
+          }
+          if (pendingCachePersistDirty) {
+            scheduleWmsCachePersist();
+          }
+        }
+      });
+    }
+
+    // Cola agrupada (batch) para eventos Realtime de envios_unificados (evita 1.400 escaneos completos en ráfagas de sync)
+    const pendingShipmentsById = new Map();
+    let shipBatchFlushTimer = null;
+    const normRtKey = (v) => String(v || '').trim().replace(/^#/, '').toUpperCase();
+
+    const flushPendingShipmentEvents = () => {
+      shipBatchFlushTimer = null;
+      if (pendingShipmentsById.size === 0) return;
+      const batch = Array.from(pendingShipmentsById.values());
+      pendingShipmentsById.clear();
+
+      if (!Array.isArray(window.loadedOrders) || window.loadedOrders.length === 0) return;
+      if (!Array.isArray(window.loadedShipments)) window.loadedShipments = [];
+
+      // Índice O(1) de pedidos por referencia/id/tracking/enviame construido UNA SOLA VEZ para todo el lote
+      const orderRefIndex = new Map();
+      const addOrderRef = (k, ord) => {
+        if (!k || k === 'NO INFORMADO') return;
+        let arr = orderRefIndex.get(k);
+        if (!arr) {
+          arr = [];
+          orderRefIndex.set(k, arr);
+        }
+        arr.push(ord);
+      };
+      for (let i = 0; i < window.loadedOrders.length; i++) {
+        const o = window.loadedOrders[i];
+        if (!o) continue;
+        addOrderRef(normRtKey(o.external_order_number), o);
+        addOrderRef(normRtKey(o.id), o);
+        addOrderRef(normRtKey(o.tracking_number), o);
+        addOrderRef(normRtKey(o.enviame_delivery_id), o);
+      }
+
+      const shipIdxById = new Map();
+      for (let i = 0; i < window.loadedShipments.length; i++) {
+        const s = window.loadedShipments[i];
+        if (s && s.id) shipIdxById.set(s.id, i);
+      }
+
+      let anyUpdated = false;
+      const touchedOrders = new Set();
+
+      for (let i = 0; i < batch.length; i++) {
+        const ship = batch[i];
+        const shipRefNorm = normRtKey(ship.pedido_referencia);
+        const shipTrkNorm = normRtKey(ship.tracking);
+        const shipSrcNorm = normRtKey(ship.source_id);
+
+        const matchedSet = new Set();
+        const collect = (k) => {
+          if (!k || k === 'NO INFORMADO') return;
+          const list = orderRefIndex.get(k);
+          if (list) {
+            for (let j = 0; j < list.length; j++) matchedSet.add(list[j]);
+          }
+        };
+        collect(shipRefNorm);
+        collect(shipTrkNorm);
+        collect(shipSrcNorm);
+
+        const existingIdx = shipIdxById.has(ship.id) ? shipIdxById.get(ship.id) : -1;
+        if (existingIdx === -1 && matchedSet.size === 0) {
+          continue; // Envío fuera de la ventana cargada actualmente
+        }
+
+        if (existingIdx !== -1) {
+          window.loadedShipments[existingIdx] = { ...window.loadedShipments[existingIdx], ...ship };
+        } else {
+          shipIdxById.set(ship.id, window.loadedShipments.length);
+          window.loadedShipments.push(ship);
+        }
+        anyUpdated = true;
+        matchedSet.forEach(mo => touchedOrders.add(mo));
+      }
+
+      if (!anyUpdated) return;
+
+      if (typeof window.buildWmsShipmentsByRefMap === 'function') {
+        window.buildWmsShipmentsByRefMap(window.loadedShipments);
+      }
+      touchedOrders.forEach(mo => {
+        if (typeof window.clearSingleOrderWmsCache === 'function') {
+          window.clearSingleOrderWmsCache(mo);
+        } else {
+          delete mo._wmsShipmentGlobalStatus;
+          delete mo._wmsTags;
+        }
+      });
+      scheduleWmsCachePersist();
+      scheduleRealtimeControlTowerRender();
     };
 
     const channel = client.channel('wms-orders-realtime-sync')
@@ -12518,7 +12716,8 @@ window.initWmsOrdersRealtimeSync = function() {
         { event: 'INSERT', schema: 'public', table: 'orders' },
         (payload) => {
           if (!payload || !payload.new || !payload.new.id) return;
-          const inserted = payload.new;
+          const inserted = { ...payload.new };
+          delete inserted.label_base64;
           if (
             window.lastFetchedMerchant &&
             inserted.comercio &&
@@ -12534,8 +12733,8 @@ window.initWmsOrdersRealtimeSync = function() {
               } else {
                 window.loadedOrders.unshift(inserted);
               }
-              if (typeof window.clearWmsTagsCache === 'function') {
-                window.clearWmsTagsCache();
+              if (typeof window.clearSingleOrderWmsCache === 'function') {
+                window.clearSingleOrderWmsCache(inserted);
               }
               scheduleWmsCachePersist();
               scheduleRealtimeControlTowerRender();
@@ -12551,30 +12750,39 @@ window.initWmsOrdersRealtimeSync = function() {
         { event: 'UPDATE', schema: 'public', table: 'orders' },
         (payload) => {
           if (!payload || !payload.new) return;
-          const updated = payload.new;
+          const updated = { ...payload.new };
+          delete updated.label_base64;
           if (!updated.id) return;
 
           let shouldRefreshRowUi = false;
+          let shouldPersistCache = false;
 
           // 1. Sincronizar en memoria local loadedOrders
           if (Array.isArray(window.loadedOrders)) {
-            const current = window.loadedOrders.find(o => String(o.id) === String(updated.id));
+            const current = window.loadedOrders.find(o => o && String(o.id) === String(updated.id));
             if (current) {
               const watchedFields = [
                 'tracking_number', 'tracking_url', 'label_url', 'courier', 'operador',
                 'enviame_delivery_id', 'enviame_status', 'starken_status', 'bluex_status',
                 'lightdata_status', 'estado_wms', 'status', 'shopify_fulfillment_status'
               ];
+              const cacheFields = [
+                'agenda', 'sucursal_pickeo', 'periodo_facturacion', 'wms_on_hold',
+                'admin_notes', 'picker_status', 'picker_operator', 'categoria_entrega'
+              ];
               shouldRefreshRowUi = watchedFields.some(k => updated[k] !== undefined && current[k] !== updated[k]);
+              shouldPersistCache = shouldRefreshRowUi || cacheFields.some(k => updated[k] !== undefined && current[k] !== updated[k]);
 
               Object.assign(current, updated);
-              if (typeof window.clearSingleOrderWmsCache === 'function') {
-                window.clearSingleOrderWmsCache(current);
-              } else {
-                delete current._wmsTags;
-                delete current._wmsShipmentGlobalStatus;
+              if (shouldPersistCache) {
+                if (typeof window.clearSingleOrderWmsCache === 'function') {
+                  window.clearSingleOrderWmsCache(current);
+                } else {
+                  delete current._wmsTags;
+                  delete current._wmsShipmentGlobalStatus;
+                }
+                scheduleWmsCachePersist();
               }
-              scheduleWmsCachePersist();
             }
           }
 
@@ -12620,52 +12828,14 @@ window.initWmsOrdersRealtimeSync = function() {
           if (!payload || (payload.eventType !== 'INSERT' && payload.eventType !== 'UPDATE') || !payload.new || !payload.new.id) {
             return;
           }
-          const ship = payload.new;
           if (!Array.isArray(window.loadedOrders) || window.loadedOrders.length === 0) return;
-
-          const normKey = (v) => String(v || '').trim().replace(/^#/, '').toUpperCase();
-          const shipRefNorm = normKey(ship.pedido_referencia);
-          const shipTrkNorm = normKey(ship.tracking);
-          const shipSrcNorm = normKey(ship.source_id);
-
-          const matchingOrders = window.loadedOrders.filter(o => {
-            if (!o) return false;
-            const oExt = normKey(o.external_order_number);
-            const oId = normKey(o.id);
-            const oTrk = normKey(o.tracking_number);
-            const oEnv = normKey(o.enviame_delivery_id);
-            return Boolean(
-              (shipRefNorm && (shipRefNorm === oExt || shipRefNorm === oId)) ||
-              (shipTrkNorm && shipTrkNorm !== 'NO INFORMADO' && (shipTrkNorm === oTrk || shipTrkNorm === oExt)) ||
-              (shipSrcNorm && (shipSrcNorm === oEnv || shipSrcNorm === oTrk))
-            );
-          });
-
-          if (!Array.isArray(window.loadedShipments)) window.loadedShipments = [];
-          const existingIdx = window.loadedShipments.findIndex(s => s && s.id === ship.id);
-          if (existingIdx === -1 && matchingOrders.length === 0) {
-            return; // Envío fuera de la ventana cargada actualmente
+          const compactShip = typeof window.compactWmsShipmentForMemory === 'function'
+            ? window.compactWmsShipmentForMemory(payload.new)
+            : payload.new;
+          pendingShipmentsById.set(compactShip.id, compactShip);
+          if (!shipBatchFlushTimer) {
+            shipBatchFlushTimer = setTimeout(flushPendingShipmentEvents, 1500);
           }
-
-          if (existingIdx !== -1) {
-            window.loadedShipments[existingIdx] = { ...window.loadedShipments[existingIdx], ...ship };
-          } else {
-            window.loadedShipments.unshift(ship);
-          }
-
-          if (typeof window.buildWmsShipmentsByRefMap === 'function') {
-            window.buildWmsShipmentsByRefMap(window.loadedShipments);
-          }
-          for (const mo of matchingOrders) {
-            if (typeof window.clearSingleOrderWmsCache === 'function') {
-              window.clearSingleOrderWmsCache(mo);
-            } else {
-              delete mo._wmsShipmentGlobalStatus;
-              delete mo._wmsTags;
-            }
-          }
-          scheduleWmsCachePersist();
-          scheduleRealtimeControlTowerRender();
         }
       )
       .subscribe((status) => {
@@ -13786,9 +13956,16 @@ async function renderAdminOrders() {
       if (!order) return new Map();
       if (order._wmsPacksMap) return order._wmsPacksMap;
       const masterProducts = window.currentMasterProducts || [];
-      let packSkus = new Set(window.currentPackSkusList || []);
-      if (packSkus.size === 0 && masterProducts.length > 0) {
-        packSkus = new Set(masterProducts.filter(p => p.is_pack).map(p => (p.sku || '').toLowerCase()));
+      const packListRef = window.currentPackSkusList;
+      let packSkus = window._cachedPackSkusSet;
+      if (!packSkus || window._cachedPackSkusSrc !== packListRef || (packSkus.size === 0 && masterProducts.length > 0 && window._cachedPackMasterLen !== masterProducts.length)) {
+        packSkus = new Set(packListRef || []);
+        if (packSkus.size === 0 && masterProducts.length > 0) {
+          masterProducts.forEach(p => { if (p && p.is_pack && p.sku) packSkus.add(String(p.sku).toLowerCase()); });
+        }
+        window._cachedPackSkusSet = packSkus;
+        window._cachedPackSkusSrc = packListRef;
+        window._cachedPackMasterLen = masterProducts.length;
       }
       const foundPacksMap = new Map();
 
