@@ -16890,64 +16890,30 @@ async function renderAdminOrders() {
         [data-theme="dark"] .wms-admin-orders-table > tbody > tr.order-badges-row.wms-overdue-badges-row:hover > td {
           background-color: #243044 !important;
         }
-        .orders-top-header {
-          display: grid;
-          grid-template-columns: minmax(260px, 1.3fr) repeat(5, minmax(115px, 1fr));
-          gap: 0.75rem;
-          align-items: center;
-          margin-bottom: 1rem;
-        }
-        .orders-top-header .search-kpi-card {
-          background: var(--color-surface);
+        .wms-inline-search-box {
+          flex: 1 1 260px;
+          max-width: 440px;
+          min-width: 200px;
+          background: var(--color-bg);
           border: 1px solid var(--color-border);
-          border-radius: var(--radius-lg);
-          padding: 0 0.85rem;
+          border-radius: 8px;
+          padding: 0 0.7rem;
           display: flex;
           align-items: center;
-          gap: 0.6rem;
-          height: 52px;
-          box-shadow: var(--shadow-sm);
-          transition: border-color 0.2s, box-shadow 0.2s;
+          gap: 0.5rem;
+          height: 34px;
+          transition: border-color 0.2s, box-shadow 0.2s, background-color 0.2s;
         }
-        .orders-top-header .search-kpi-card:focus-within {
+        .wms-inline-search-box:focus-within {
+          background: var(--color-surface);
           border-color: var(--color-primary);
           box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12);
         }
-        .orders-top-header .kpi-card-compact {
-          background: var(--color-surface);
-          border: 1px solid var(--color-border);
-          border-radius: var(--radius-lg);
-          padding: 0.4rem 0.75rem;
-          display: flex;
-          align-items: center;
-          gap: 0.65rem;
-          height: 52px;
-          box-shadow: var(--shadow-sm);
-        }
-        .orders-top-header .kpi-card-compact.kpi-clickable {
-          cursor: pointer;
-          transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
-        }
-        .orders-top-header .kpi-card-compact.kpi-clickable:hover {
-          transform: translateY(-1px);
-          box-shadow: var(--shadow-md);
-        }
-        @media (max-width: 1400px) and (min-width: 1024px) {
-          .orders-top-header {
-            grid-template-columns: minmax(220px, 1.2fr) repeat(5, minmax(100px, 1fr));
-          }
-        }
-        @media (max-width: 1023px) {
-          .orders-top-header {
-            grid-template-columns: repeat(2, 1fr);
-          }
-          .orders-top-header .search-kpi-card {
-            grid-column: 1 / -1;
-          }
-        }
-        @media (max-width: 640px) {
-          .orders-top-header {
-            grid-template-columns: 1fr;
+        @media (max-width: 900px) {
+          .wms-inline-search-box {
+            max-width: 100%;
+            order: 3;
+            flex-basis: 100%;
           }
         }
         .wms-sla-tag {
@@ -16981,71 +16947,6 @@ async function renderAdminOrders() {
           font-weight: 700 !important;
         }
       </style>
-      <div class="orders-top-header">
-        <!-- Buscador de Pedidos -->
-        <div class="search-kpi-card">
-          <i class="ri-search-line" style="font-size: 1.15rem; color: var(--color-primary); flex-shrink: 0;"></i>
-          <input type="text" id="search-orders" placeholder="Buscar por ID, SKU, Cliente, Tracking..." style="width: 100%; border: none; background: transparent; outline: none; font-size: 0.85rem; color: var(--color-text-main); font-weight: 500;" autocomplete="off">
-          <button type="button" id="btn-clear-search" onclick="window.clearWmsSearchOrders()" style="border: none; background: transparent; color: var(--color-text-muted); cursor: pointer; padding: 2px 4px; display: none; font-size: 1.1rem; line-height: 1; align-items: center; justify-content: center;" title="Limpiar búsqueda">
-            <i class="ri-close-circle-fill"></i>
-          </button>
-        </div>
-
-        <!-- KPI 1: Total Pedidos -->
-        <div class="kpi-card-compact">
-          <div style="background: var(--badge-info-bg); color: var(--badge-info-text); width: 34px; height: 34px; min-width: 34px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 1.15rem;">
-            <i class="ri-shopping-bag-line"></i>
-          </div>
-          <div style="min-width: 0; overflow: hidden;">
-            <span style="font-size: 0.68rem; color: var(--color-text-muted); display: block; font-weight: 600; text-transform: uppercase; letter-spacing: 0.3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Total Pedidos</span>
-            <strong id="kpi-total-orders" style="font-size: 1.15rem; color: var(--color-text-main); font-weight: 700; line-height: 1.1;">0</strong>
-          </div>
-        </div>
-
-        <!-- KPI 2: Para Procesar -->
-        <div class="kpi-card-compact">
-          <div style="background: var(--badge-warning-bg); color: var(--badge-warning-text); width: 34px; height: 34px; min-width: 34px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 1.15rem;">
-            <i class="ri-time-line"></i>
-          </div>
-          <div style="min-width: 0; overflow: hidden;">
-            <span style="font-size: 0.68rem; color: var(--color-text-muted); display: block; font-weight: 600; text-transform: uppercase; letter-spacing: 0.3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Para Procesar</span>
-            <strong id="kpi-to-process" style="font-size: 1.15rem; color: var(--color-text-main); font-weight: 700; line-height: 1.1;">0</strong>
-          </div>
-        </div>
-
-        <!-- KPI 3: En Preparación -->
-        <div class="kpi-card-compact">
-          <div style="background: var(--badge-success-bg); color: var(--badge-success-text); width: 34px; height: 34px; min-width: 34px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 1.15rem;">
-            <i class="ri-hammer-line"></i>
-          </div>
-          <div style="min-width: 0; overflow: hidden;">
-            <span style="font-size: 0.68rem; color: var(--color-text-muted); display: block; font-weight: 600; text-transform: uppercase; letter-spacing: 0.3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">En Preparación</span>
-            <strong id="kpi-in-prep" style="font-size: 1.15rem; color: var(--color-text-main); font-weight: 700; line-height: 1.1;">0</strong>
-          </div>
-        </div>
-
-        <!-- KPI 4: Ventas Totales -->
-        <div class="kpi-card-compact">
-          <div style="background: var(--badge-neutral-bg); color: var(--badge-neutral-text); width: 34px; height: 34px; min-width: 34px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 1.15rem;">
-            <i class="ri-money-dollar-circle-line"></i>
-          </div>
-          <div style="min-width: 0; overflow: hidden;">
-            <span style="font-size: 0.68rem; color: var(--color-text-muted); display: block; font-weight: 600; text-transform: uppercase; letter-spacing: 0.3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Ventas Totales</span>
-            <strong id="kpi-total-sales" style="font-size: 1.15rem; color: var(--color-text-main); font-weight: 700; line-height: 1.1;">$0</strong>
-          </div>
-        </div>
-
-        <!-- KPI 5: Shop Point (POS) -->
-        <div class="kpi-card-compact kpi-clickable" id="kpi-card-shop-point" onclick="window.filterByOrderTag('SHOP POINT (POS)', event)" title="Categoría de Entrega: Shop Point (POS) (Clic para filtrar)">
-          <div style="background: #ede9fe; color: #6d28d9; width: 34px; height: 34px; min-width: 34px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 1.15rem;">
-            <i class="ri-shopping-cart-2-line"></i>
-          </div>
-          <div style="min-width: 0; overflow: hidden;">
-            <span style="font-size: 0.68rem; color: #6d28d9; display: block; font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Shop Point</span>
-            <strong id="kpi-shop-point" style="font-size: 1.15rem; color: #6d28d9; font-weight: 700; line-height: 1.1;">0</strong>
-          </div>
-        </div>
-      </div>
 
       <!-- Panel de Filtros -->
       <style>
@@ -17076,13 +16977,22 @@ async function renderAdminOrders() {
           }
         }
       </style>
-      <div class="filters-card" style="background: var(--color-surface); padding: ${isFiltersCollapsed ? '0.55rem 1.25rem' : '1rem 1.25rem'}; border-radius: var(--radius-lg); border: 1px solid var(--color-border); margin-bottom: 1.25rem; box-shadow: var(--shadow-sm); transition: padding 0.2s ease;">
-        <!-- Cabecera de Filtros con Flecha Sutil para Ocultar/Mostrar -->
-        <div id="wms-filters-card-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: ${isFiltersCollapsed ? '0' : '0.75rem'};">
-          <span style="font-size: 0.78rem; font-weight: 700; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.04em; display: inline-flex; align-items: center; gap: 0.35rem;">
-            <i class="ri-filter-3-line" style="color: var(--color-primary); font-size: 0.9rem;"></i> Filtros de Pedidos
-          </span>
-          <div style="display: flex; align-items: center; gap: 0.45rem;">
+      <div class="filters-card" style="background: var(--color-surface); padding: ${isFiltersCollapsed ? '0.55rem 1.25rem' : '0.85rem 1.25rem 1rem'}; border-radius: var(--radius-lg); border: 1px solid var(--color-border); margin-bottom: 1rem; box-shadow: var(--shadow-sm); transition: padding 0.2s ease;">
+        <!-- Cabecera de Filtros con Buscador Integrado y Controles -->
+        <div id="wms-filters-card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: ${isFiltersCollapsed ? '0' : '0.75rem'};">
+          <div style="display: flex; align-items: center; gap: 0.85rem; flex: 1 1 320px; min-width: 0; flex-wrap: wrap;">
+            <span style="font-size: 0.78rem; font-weight: 700; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.04em; display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap;">
+              <i class="ri-filter-3-line" style="color: var(--color-primary); font-size: 0.9rem;"></i> Filtros de Pedidos
+            </span>
+            <div class="wms-inline-search-box">
+              <i class="ri-search-line" style="font-size: 1rem; color: var(--color-primary); flex-shrink: 0;"></i>
+              <input type="text" id="search-orders" placeholder="Buscar por ID, SKU, Cliente, Tracking..." style="width: 100%; border: none; background: transparent; outline: none; font-size: 0.83rem; color: var(--color-text-main); font-weight: 500;" autocomplete="off">
+              <button type="button" id="btn-clear-search" onclick="window.clearWmsSearchOrders()" style="border: none; background: transparent; color: var(--color-text-muted); cursor: pointer; padding: 2px 4px; display: none; font-size: 1.05rem; line-height: 1; align-items: center; justify-content: center;" title="Limpiar búsqueda">
+                <i class="ri-close-circle-fill"></i>
+              </button>
+            </div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
             <button type="button" id="btn-open-wms-drawer-filters" onclick="window.openWmsDrawerFilters()" style="background: rgba(79, 70, 229, 0.08); border: 1.5px solid rgba(79, 70, 229, 0.35); border-radius: 6px; padding: 0.2rem 0.65rem; font-size: 0.74rem; color: #4338ca; font-weight: 700; display: inline-flex; align-items: center; gap: 0.35rem; cursor: pointer; transition: all 0.2s;" onmouseover="this.style.background='rgba(79, 70, 229, 0.16)'; this.style.borderColor='var(--color-primary)';" onmouseout="this.style.background='rgba(79, 70, 229, 0.08)'; this.style.borderColor='rgba(79, 70, 229, 0.35)';" title="Abrir panel lateral para configurar múltiples filtros a demanda y aplicarlos en un solo paso">
               <i class="ri-sound-module-line" style="font-size: 0.9rem;"></i>
               <span>Filtros a Demanda</span>
@@ -18916,46 +18826,54 @@ window.applyWmsFiltersAndRender = function() {
     }
   });
 
-  // Actualizar KPIs de forma local con la pestaña activa en un único bucle
-  const totalOrders = filtered.length;
-  let ordersToProcess = 0;
-  let ordersInPrep = 0;
-  let totalSales = 0;
-  let shopPointOrders = 0;
-
-  for (let i = 0; i < totalOrders; i++) {
-    const o = filtered[i];
-    const ew = o.estado_wms;
-    if (ew === 'En procesamiento') ordersToProcess++;
-    else if (ew === 'En preparación') ordersInPrep++;
-
-    if (ew !== 'Incidencia' && ew !== 'Cancelado' && ew !== 'Archivado' && o.status !== 'cancelado') {
-      totalSales += (Number(o.total_value) || 0);
-    }
-
-    const cat = window.getOrderEffectiveCategoriaEntrega ? window.getOrderEffectiveCategoriaEntrega(o) : (o.categoria_entrega || 'DISTRIBUCIÓN');
-    if (cat === 'SHOP POINT (POS)' || cat === 'SHOP POINT' || cat === 'POS') {
-      shopPointOrders++;
-    }
-  }
-
-  const _kpi1 = document.getElementById('kpi-total-orders'); if (_kpi1) _kpi1.textContent = totalOrders;
-  const _kpi2 = document.getElementById('kpi-to-process'); if (_kpi2) _kpi2.textContent = ordersToProcess;
-  const _kpi3 = document.getElementById('kpi-in-prep'); if (_kpi3) _kpi3.textContent = ordersInPrep;
-  const _kpi4 = document.getElementById('kpi-total-sales'); if (_kpi4) _kpi4.textContent = window.formatCLP(totalSales);
-  const _kpiShopPoint = document.getElementById('kpi-shop-point'); if (_kpiShopPoint) _kpiShopPoint.textContent = shopPointOrders;
-
+  // Actualizar KPIs solo si existen tarjetas KPI montadas en el DOM (ahorra recorrido sobre miles de pedidos)
+  const _kpi1 = document.getElementById('kpi-total-orders');
+  const _kpi2 = document.getElementById('kpi-to-process');
+  const _kpi3 = document.getElementById('kpi-in-prep');
+  const _kpi4 = document.getElementById('kpi-total-sales');
+  const _kpiShopPoint = document.getElementById('kpi-shop-point');
   const kpiShopCard = document.getElementById('kpi-card-shop-point');
-  if (kpiShopCard) {
-    const isCatActive = selectedTag === 'SHOP POINT (POS)' || selectedCategoriaEntrega === 'SHOP POINT (POS)';
-    if (isCatActive) {
-      kpiShopCard.style.outline = '2px solid #6d28d9';
-      kpiShopCard.style.boxShadow = '0 0 8px rgba(109, 40, 217, 0.35)';
-      kpiShopCard.style.backgroundColor = '#faf5ff';
-    } else {
-      kpiShopCard.style.outline = 'none';
-      kpiShopCard.style.boxShadow = 'var(--shadow-sm)';
-      kpiShopCard.style.backgroundColor = 'var(--color-surface)';
+
+  if (_kpi1 || _kpi2 || _kpi3 || _kpi4 || _kpiShopPoint || kpiShopCard) {
+    const totalOrders = filtered.length;
+    let ordersToProcess = 0;
+    let ordersInPrep = 0;
+    let totalSales = 0;
+    let shopPointOrders = 0;
+
+    for (let i = 0; i < totalOrders; i++) {
+      const o = filtered[i];
+      const ew = o.estado_wms;
+      if (ew === 'En procesamiento') ordersToProcess++;
+      else if (ew === 'En preparación') ordersInPrep++;
+
+      if (ew !== 'Incidencia' && ew !== 'Cancelado' && ew !== 'Archivado' && o.status !== 'cancelado') {
+        totalSales += (Number(o.total_value) || 0);
+      }
+
+      const cat = window.getOrderEffectiveCategoriaEntrega ? window.getOrderEffectiveCategoriaEntrega(o) : (o.categoria_entrega || 'DISTRIBUCIÓN');
+      if (cat === 'SHOP POINT (POS)' || cat === 'SHOP POINT' || cat === 'POS') {
+        shopPointOrders++;
+      }
+    }
+
+    if (_kpi1) _kpi1.textContent = totalOrders;
+    if (_kpi2) _kpi2.textContent = ordersToProcess;
+    if (_kpi3) _kpi3.textContent = ordersInPrep;
+    if (_kpi4) _kpi4.textContent = window.formatCLP(totalSales);
+    if (_kpiShopPoint) _kpiShopPoint.textContent = shopPointOrders;
+
+    if (kpiShopCard) {
+      const isCatActive = selectedTag === 'SHOP POINT (POS)' || selectedCategoriaEntrega === 'SHOP POINT (POS)';
+      if (isCatActive) {
+        kpiShopCard.style.outline = '2px solid #6d28d9';
+        kpiShopCard.style.boxShadow = '0 0 8px rgba(109, 40, 217, 0.35)';
+        kpiShopCard.style.backgroundColor = '#faf5ff';
+      } else {
+        kpiShopCard.style.outline = 'none';
+        kpiShopCard.style.boxShadow = 'var(--shadow-sm)';
+        kpiShopCard.style.backgroundColor = 'var(--color-surface)';
+      }
     }
   }
 
