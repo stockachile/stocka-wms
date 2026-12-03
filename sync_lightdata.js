@@ -322,38 +322,127 @@ async function syncLightData() {
       }
     }
 
-    // 4.1 Primero realizar la inserción/actualización masiva en la tabla dedicada lightdata_envios (disponibilidad inmediata para el WMS)
-    if (upsertPayloads.length > 0) {
-      console.log(`🚀 Subiendo ${upsertPayloads.length} registros a la tabla lightdata_envios...`);
-      const batchSize = 100;
-      for (let i = 0; i < upsertPayloads.length; i += batchSize) {
-        const batch = upsertPayloads.slice(i, i + batchSize);
-        const { error: upsertError } = await supabase
-          .from('lightdata_envios')
-          .upsert(batch, { onConflict: 'id' });
+    // 4.1 Diff previo contra lightdata_envios para subir SOLO registros nuevos o modificados (evita Disk IO y tormentas Realtime)
+    let skippedUnchangedCount = 0;
+    const changedIds = new Set();
+    let changedPayloads = upsertPayloads;
 
-        if (upsertError) {
-          console.warn(`⚠️ Advertencia: Error al subir lote en bloque, reintentando de a uno por uno:`, upsertError.message);
-          for (const item of batch) {
-            const { error: singleError } = await supabase
-              .from('lightdata_envios')
-              .upsert([item], { onConflict: 'id' });
-            if (singleError) {
-              console.error(`❌ Error al subir envío individual ID ${item.id} (${item.tracking}):`, singleError.message);
-            } else {
-              dbUpsertCount++;
+    if (upsertPayloads.length > 0) {
+      const existingById = new Map();
+      const allIds = upsertPayloads.map(p => String(p.id));
+      let fetchFailed = false;
+
+      for (let i = 0; i < allIds.length; i += 500) {
+        const chunkIds = allIds.slice(i, i + 500);
+        const { data: exRows, error: exErr } = await supabase
+          .from('lightdata_envios')
+          .select('id, status, tracking, tracking_url, comuna_destino, fecha_actualizacion_lightdata, comercio')
+          .in('id', chunkIds);
+        if (exErr) {
+          console.warn('⚠️ No se pudo leer estado previo de lightdata_envios, se hará upsert completo:', exErr.message);
+          fetchFailed = true;
+          break;
+        }
+        (exRows || []).forEach(r => existingById.set(String(r.id), r));
+      }
+
+      if (!fetchFailed) {
+        const normStr = (v) => String(v || '').trim();
+        const normTs = (v) => {
+          if (!v) return 0;
+          const ms = Date.parse(v);
+          return Number.isNaN(ms) ? 0 : Math.floor(ms / 60000); // precisión minuto (LightData entrega DD/MM/YYYY HH:mm)
+        };
+
+        changedPayloads = upsertPayloads.filter(item => {
+          const ex = existingById.get(String(item.id));
+          if (!ex) return true;
+          const isDiff =
+            normStr(ex.status) !== normStr(item.status) ||
+            normStr(ex.tracking) !== normStr(item.tracking) ||
+            normStr(ex.tracking_url) !== normStr(item.tracking_url) ||
+            normStr(ex.comuna_destino) !== normStr(item.comuna_destino) ||
+            normStr(ex.comercio) !== normStr(item.comercio) ||
+            normTs(ex.fecha_actualizacion_lightdata) !== normTs(item.fecha_actualizacion_lightdata);
+          return isDiff;
+        });
+        skippedUnchangedCount = upsertPayloads.length - changedPayloads.length;
+      }
+
+      changedPayloads.forEach(p => changedIds.add(String(p.id)));
+      console.log(`🔎 Diff LightData: ${changedPayloads.length} nuevos/modificados | ${skippedUnchangedCount} sin cambios (omitidos).`);
+
+      if (changedPayloads.length > 0) {
+        console.log(`🚀 Subiendo ${changedPayloads.length} registros a la tabla lightdata_envios...`);
+        const batchSize = 100;
+        for (let i = 0; i < changedPayloads.length; i += batchSize) {
+          const batch = changedPayloads.slice(i, i + batchSize);
+          const { error: upsertError } = await supabase
+            .from('lightdata_envios')
+            .upsert(batch, { onConflict: 'id' });
+
+          if (upsertError) {
+            console.warn(`⚠️ Advertencia: Error al subir lote en bloque, reintentando de a uno por uno:`, upsertError.message);
+            for (const item of batch) {
+              const { error: singleError } = await supabase
+                .from('lightdata_envios')
+                .upsert([item], { onConflict: 'id' });
+              if (singleError) {
+                console.error(`❌ Error al subir envío individual ID ${item.id} (${item.tracking}):`, singleError.message);
+              } else {
+                dbUpsertCount++;
+              }
             }
+          } else {
+            dbUpsertCount += batch.length;
           }
-        } else {
-          dbUpsertCount += batch.length;
         }
       }
     }
 
-    // 4.2 Sincronizar en lotes paralelos con la tabla principal de pedidos (orders)
+    // 4.2 Sincronizar con orders SOLO para envíos nuevos/modificados o pedidos abiertos aún sin tracking Alpha vinculado
+    const openOrderRefsNeedingAlpha = new Set();
+    try {
+      const fourteenDaysAgo = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+      const { data: openOrders } = await supabase
+        .from('orders')
+        .select('external_order_number, tracking_number, lightdata_status, estado_wms')
+        .in('estado_wms', ['En procesamiento', 'En preparación', 'Pickeado'])
+        .gte('created_at', fourteenDaysAgo)
+        .limit(2000);
+
+      (openOrders || []).forEach(o => {
+        const trk = String(o.tracking_number || '').trim();
+        const needsLink =
+          !trk ||
+          trk.toLowerCase() === 'no informado' ||
+          trk.startsWith('460') ||
+          /^46\d{7,}$/.test(trk) ||
+          !o.lightdata_status;
+        if (needsLink && o.external_order_number) {
+          const ext = String(o.external_order_number).trim();
+          openOrderRefsNeedingAlpha.add(ext);
+          openOrderRefsNeedingAlpha.add(ext.toUpperCase());
+          openOrderRefsNeedingAlpha.add(ext.replace(/^#/, ''));
+          openOrderRefsNeedingAlpha.add(ext.replace(/^#/, '').toUpperCase());
+        }
+      });
+    } catch (openErr) {
+      console.warn('⚠️ Aviso consultando pedidos abiertos sin tracking Alpha:', openErr.message);
+    }
+
+    const filteredOrderSyncTasks = orderSyncTasks.filter(task => {
+      if (changedIds.has(String(task.id))) return true;
+      if (openOrderRefsNeedingAlpha.size === 0) return false;
+      return task.candidates.some(c =>
+        openOrderRefsNeedingAlpha.has(c) || openOrderRefsNeedingAlpha.has(String(c).toUpperCase())
+      );
+    });
+    console.log(`🔗 Conciliando ${filteredOrderSyncTasks.length} envíos relevantes contra public.orders (de ${orderSyncTasks.length} totales en Excel)...`);
+
     const concurrency = 15;
-    for (let i = 0; i < orderSyncTasks.length; i += concurrency) {
-      const chunk = orderSyncTasks.slice(i, i + concurrency);
+    for (let i = 0; i < filteredOrderSyncTasks.length; i += concurrency) {
+      const chunk = filteredOrderSyncTasks.slice(i, i + concurrency);
       await Promise.all(chunk.map(async ({ id, resolvedComercio, shipmentPayload, candidates }) => {
         const candidateFilters = candidates.map(c => `"${c}"`).join(',');
         let orderQuery = supabase

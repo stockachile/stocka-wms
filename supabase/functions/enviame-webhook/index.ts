@@ -365,7 +365,7 @@ async function processEnviameDelivery(
 
   let targetOrder: any = null;
   const selectCols =
-    "id, estado_wms, external_order_number, tracking_number, tracking_url, label_url, courier, operador, comercio, categoria_entrega, external_platform, raw_shopify_data";
+    "id, estado_wms, external_order_number, tracking_number, tracking_url, label_url, courier, operador, enviame_delivery_id, enviame_status, comercio, categoria_entrega, external_platform, raw_shopify_data";
 
   if (importedId) {
     let cleanNum = importedId.replace(/^#+/, "");
@@ -459,11 +459,17 @@ async function processEnviameDelivery(
         orderUpdate.label_url = null;
       }
 
-      const { error: ordErr } = await supabase.from("orders").update(orderUpdate).eq("id", targetOrder.id);
-      if (ordErr) {
-        console.error(`[enviame-webhook] Error actualizando order ${targetOrder.id}:`, ordErr.message);
-      } else {
-        orderUpdated = true;
+      const hasOrderDiff = Object.entries(orderUpdate).some(
+        ([k, v]) => (targetOrder[k] ?? null) !== (v ?? null)
+      );
+
+      if (hasOrderDiff) {
+        const { error: ordErr } = await supabase.from("orders").update(orderUpdate).eq("id", targetOrder.id);
+        if (ordErr) {
+          console.error(`[enviame-webhook] Error actualizando order ${targetOrder.id}:`, ordErr.message);
+        } else {
+          orderUpdated = true;
+        }
       }
     }
   }
@@ -599,7 +605,7 @@ async function handlePollPending(body: any) {
     await runInBatches(batchStores, 4, async (store) => {
       try {
         const res = await fetch(
-          `https://api.enviame.io/api/s2/v2/companies/${encodeURIComponent(store.compId)}/deliveries?limit=15`,
+          `https://api.enviame.io/api/s2/v2/companies/${encodeURIComponent(store.compId)}/deliveries?limit=50`,
           { headers: { Accept: "application/json", "api-key": ENVIAME_API_KEY } }
         );
         if (!res.ok) return;
@@ -658,6 +664,404 @@ async function handlePollPending(body: any) {
   };
 }
 
+function buildOrderRefVariants(orderNum: string, sigla?: string | null): Set<string> {
+  const variants = new Set<string>();
+  const raw = String(orderNum || "").trim();
+  if (!raw) return variants;
+  const upper = raw.toUpperCase();
+  variants.add(upper);
+  const noHash = upper.replace(/^#+/, "");
+  if (noHash) {
+    variants.add(noHash);
+    variants.add(`#${noHash}`);
+  }
+  let cleanNum = noHash;
+  if (sigla) {
+    cleanNum = cleanNum.replace(new RegExp(`^${sigla.trim().toUpperCase()}[#\\-_]?`, "i"), "");
+  }
+  cleanNum = cleanNum.replace(/^[A-Z]{2,5}[#\-_]?/, "");
+  if (cleanNum) {
+    variants.add(cleanNum);
+    variants.add(`#${cleanNum}`);
+    if (sigla) {
+      const s = sigla.trim().toUpperCase();
+      variants.add(`${s}${cleanNum}`);
+      variants.add(`${s}#${cleanNum}`);
+    }
+  }
+  return variants;
+}
+
+// Modo 3: Poller inteligente focalizado en comercios con pedidos en "En procesamiento" sin tracking (todas las plataformas)
+async function handlePollProcessing(body: any) {
+  const startedAt = Date.now();
+  const cache = await loadCommerceCache();
+  const maxStores = Math.min(Math.max(Number(body?.max_stores) || 30, 1), 40);
+  const limitPerStore = Math.min(Math.max(Number(body?.limit_per_store) || 80, 10), 100);
+  const maxPages = Math.min(Math.max(Number(body?.max_pages) || 2, 1), 3);
+
+  const fourteenDaysAgo = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+  const { data: openOrders, error: openErr } = await supabase
+    .from("orders")
+    .select("comercio, external_platform, categoria_entrega, tracking_number")
+    .eq("estado_wms", "En procesamiento")
+    .gte("created_at", fourteenDaysAgo)
+    .limit(2000);
+
+  if (openErr) {
+    throw new Error(`Error consultando orders en procesamiento: ${openErr.message}`);
+  }
+
+  const excludedPlatforms = new Set(["MercadoLibre", "Falabella", "Paris", "Ripley", "Walmart"]);
+  const activeComerciosNeedingTrack = new Set<string>();
+  for (const o of (openOrders || []) as any[]) {
+    const trk = String(o.tracking_number || "").trim();
+    const hasValidTrack = Boolean(trk && !INVALID_TRACK_REGEX.test(trk) && !/^46\d{6,}$/.test(trk));
+    if (hasValidTrack) continue;
+    if (String(o.categoria_entrega || "").toUpperCase().trim() === "RETIRO") continue;
+    if (excludedPlatforms.has(String(o.external_platform || ""))) continue;
+    const comUpper = String(o.comercio || "").trim().toUpperCase();
+    if (comUpper) activeComerciosNeedingTrack.add(comUpper);
+  }
+
+  const targetStores = cache.activeCompanyEntries
+    .filter((entry) => activeComerciosNeedingTrack.has(entry.comercio))
+    .slice(0, maxStores);
+
+  let storesPolled = 0;
+  let deliveriesScanned = 0;
+  let storeChangesApplied = 0;
+  let trackingsDiscovered = 0;
+
+  await runInBatches(targetStores, 5, async (store) => {
+    try {
+      let polledThisStore = false;
+      for (let page = 1; page <= maxPages; page++) {
+        const res = await fetch(
+          `https://api.enviame.io/api/s2/v2/companies/${encodeURIComponent(store.compId)}/deliveries?limit=${limitPerStore}&page=${page}`,
+          { headers: { Accept: "application/json", "api-key": ENVIAME_API_KEY } }
+        );
+        if (!res.ok) break;
+        if (!polledThisStore) {
+          storesPolled++;
+          polledThisStore = true;
+        }
+        const json = await res.json();
+        const deliveries: any[] = Array.isArray(json?.data) ? json.data : [];
+        if (deliveries.length === 0) break;
+        deliveriesScanned += deliveries.length;
+
+        const ids = deliveries.map((d) => String(d.identifier || d.id || "").trim()).filter(Boolean);
+        const { data: existingRows } = await supabase
+          .from("enviame_shipments")
+          .select("id, tracking_number, status, label_url")
+          .in("id", ids);
+        const existingMap = new Map<string, any>((existingRows || []).map((r: any) => [String(r.id), r]));
+
+        let unseenOnPage = 0;
+        for (const d of deliveries) {
+          const id = String(d.identifier || d.id || "").trim();
+          if (!id) continue;
+
+          const existing = existingMap.get(id);
+          if (!existing) unseenOnPage++;
+          const liveTrk = cleanValue(d.tracking_number || d.carrier_tracking_number || d.barcodes) || "No informado";
+          const liveStatus = (typeof d.status === "object" ? d.status?.name : d.status) || "Creado";
+          const liveLabel = extractLabelUrl(d.label);
+
+          const needsSync =
+            !existing ||
+            liveTrk !== (existing.tracking_number || "No informado") ||
+            liveStatus !== (existing.status || "") ||
+            (liveLabel && liveLabel !== existing.label_url) ||
+            (existing.label_url && !isValidHttpUrl(existing.label_url));
+
+          if (needsSync) {
+            if (!d.company) d.company = { id: store.compId, name: store.comercio };
+            const dbHadNoTrack = !existing || !cleanValue(existing.tracking_number);
+            const liveHasTrack = Boolean(cleanValue(liveTrk));
+            await processEnviameDelivery(d, { comercio: store.comercio, enviameId: store.compId }, cache);
+            storeChangesApplied++;
+            if (dbHadNoTrack && liveHasTrack) trackingsDiscovered++;
+          }
+        }
+
+        // Solo paginar a la siguiente página si hubo un lote masivo nuevo que llenó casi toda esta página
+        const lastId = ids[ids.length - 1];
+        const lastWasUnseen = Boolean(lastId && !existingMap.has(lastId));
+        if (deliveries.length < limitPerStore || (!lastWasUnseen && unseenOnPage < Math.floor(limitPerStore * 0.6))) {
+          break;
+        }
+      }
+    } catch (err: any) {
+      console.warn(`[enviame-webhook] Error poll_processing ${store.comercio}:`, err?.message || err);
+    }
+  });
+
+  return {
+    success: true,
+    mode: "poll_processing",
+    durationMs: Date.now() - startedAt,
+    pendingComerciosFound: activeComerciosNeedingTrack.size,
+    storesTargeted: targetStores.length,
+    storesPolled,
+    deliveriesScanned,
+    storeChangesApplied,
+    trackingsDiscovered,
+  };
+}
+
+// Modo 5: Sincronización directa en vivo por comercios específicos (invocada desde el modal Pre-Picker en WMS)
+async function handleSyncStores(body: any) {
+  const startedAt = Date.now();
+  const cache = await loadCommerceCache();
+  const rawComercios: string[] = Array.isArray(body?.comercios)
+    ? body.comercios
+    : body?.comercio
+      ? [body.comercio]
+      : [];
+  const requestedSet = new Set(
+    rawComercios.map((c) => String(c || "").trim().toUpperCase()).filter(Boolean)
+  );
+  const rawOrderNums: string[] = Array.isArray(body?.order_numbers) ? body.order_numbers : [];
+  const limitPerStore = Math.min(Math.max(Number(body?.limit_per_store) || 100, 10), 100);
+  const maxPages = Math.min(Math.max(Number(body?.max_pages) || 2, 1), 3);
+
+  const targetStores = cache.activeCompanyEntries.filter((e) => requestedSet.has(e.comercio));
+  if (targetStores.length === 0) {
+    return {
+      success: true,
+      mode: "sync_stores",
+      durationMs: Date.now() - startedAt,
+      storesTargeted: 0,
+      storesPolled: 0,
+      deliveriesScanned: 0,
+      storeChangesApplied: 0,
+      trackingsDiscovered: 0,
+    };
+  }
+
+  // Variantes normalizadas de números de pedido solicitados para forzar conciliación si el pedido seguía sin tracking
+  const requestedOrderVariants = new Set<string>();
+  for (const num of rawOrderNums) {
+    for (const v of buildOrderRefVariants(num, null)) {
+      requestedOrderVariants.add(v);
+    }
+  }
+
+  let storesPolled = 0;
+  let deliveriesScanned = 0;
+  let storeChangesApplied = 0;
+  let trackingsDiscovered = 0;
+
+  await runInBatches(targetStores, 4, async (store) => {
+    try {
+      const storeSigla = cache.commerceToSigla[store.comercio] || null;
+      let polledThisStore = false;
+      for (let page = 1; page <= maxPages; page++) {
+        const res = await fetch(
+          `https://api.enviame.io/api/s2/v2/companies/${encodeURIComponent(store.compId)}/deliveries?limit=${limitPerStore}&page=${page}`,
+          { headers: { Accept: "application/json", "api-key": ENVIAME_API_KEY } }
+        );
+        if (!res.ok) break;
+        if (!polledThisStore) {
+          storesPolled++;
+          polledThisStore = true;
+        }
+        const json = await res.json();
+        const deliveries: any[] = Array.isArray(json?.data) ? json.data : [];
+        if (deliveries.length === 0) break;
+        deliveriesScanned += deliveries.length;
+
+        const ids = deliveries.map((d) => String(d.identifier || d.id || "").trim()).filter(Boolean);
+        const { data: existingRows } = await supabase
+          .from("enviame_shipments")
+          .select("id, tracking_number, status, label_url")
+          .in("id", ids);
+        const existingMap = new Map<string, any>((existingRows || []).map((r: any) => [String(r.id), r]));
+
+        const toProcess: any[] = [];
+        let unseenOnPage = 0;
+        for (const d of deliveries) {
+          const id = String(d.identifier || d.id || "").trim();
+          if (!id) continue;
+
+          const existing = existingMap.get(id);
+          if (!existing) unseenOnPage++;
+          const liveTrk = cleanValue(d.tracking_number || d.carrier_tracking_number || d.barcodes) || "No informado";
+          const liveStatus = (typeof d.status === "object" ? d.status?.name : d.status) || "Creado";
+          const liveLabel = extractLabelUrl(d.label);
+
+          let matchesRequestedOrder = false;
+          if (requestedOrderVariants.size > 0) {
+            const ref = cleanValue(d.imported_id || d.order_number);
+            if (ref) {
+              for (const v of buildOrderRefVariants(ref, storeSigla)) {
+                if (requestedOrderVariants.has(v)) {
+                  matchesRequestedOrder = true;
+                  break;
+                }
+              }
+            }
+          }
+
+          const needsSync =
+            !existing ||
+            matchesRequestedOrder ||
+            liveTrk !== (existing.tracking_number || "No informado") ||
+            liveStatus !== (existing.status || "") ||
+            (liveLabel && liveLabel !== existing.label_url) ||
+            (existing.label_url && !isValidHttpUrl(existing.label_url));
+
+          if (needsSync) {
+            toProcess.push({ d, existing, liveTrk });
+          }
+        }
+
+        // Procesar en paralelo controlado (concurrencia 8) para bajar un lote de 77 pedidos a ~2 segundos
+        await runInBatches(toProcess, 8, async ({ d, existing, liveTrk }) => {
+          if (!d.company) d.company = { id: store.compId, name: store.comercio };
+          const dbHadNoTrack = !existing || !cleanValue(existing.tracking_number);
+          const liveHasTrack = Boolean(cleanValue(liveTrk));
+          const procRes = await processEnviameDelivery(
+            d,
+            { comercio: store.comercio, enviameId: store.compId },
+            cache
+          );
+          storeChangesApplied++;
+          if ((dbHadNoTrack && liveHasTrack) || procRes?.orderUpdated) trackingsDiscovered++;
+        });
+
+        const lastId = ids[ids.length - 1];
+        const lastWasUnseen = Boolean(lastId && !existingMap.has(lastId));
+        if (deliveries.length < limitPerStore || (!lastWasUnseen && unseenOnPage === 0 && rawOrderNums.length === 0)) {
+          break;
+        }
+      }
+    } catch (err: any) {
+      console.warn(`[enviame-webhook] Error sync_stores ${store.comercio}:`, err?.message || err);
+    }
+  });
+
+  return {
+    success: true,
+    mode: "sync_stores",
+    durationMs: Date.now() - startedAt,
+    storesTargeted: targetStores.length,
+    storesPolled,
+    deliveriesScanned,
+    storeChangesApplied,
+    trackingsDiscovered,
+  };
+}
+
+// Modo 4: Sincronización reactiva instantánea de un pedido específico (disparada desde webhooks Shopify/Woo/Jumpseller)
+async function handleSyncSingleOrder(body: any) {
+  const startedAt = Date.now();
+  const rawComercio = String(body?.comercio || "").trim();
+  const rawOrderNum = String(body?.external_order_number || body?.order_number || "").trim();
+  const delayMs = Math.min(Math.max(Number(body?.delay_ms) || 0, 0), 10000);
+  const retryDelayMs = Math.min(Math.max(Number(body?.retry_delay_ms) || 8000, 0), 12000);
+
+  if (!rawComercio || !rawOrderNum) {
+    return { ok: false, reason: "missing_comercio_or_order_number" };
+  }
+
+  const cache = await loadCommerceCache();
+  const comUpper = rawComercio.toUpperCase();
+  const compIds = cache.commerceToEnviameIds[comUpper] || [];
+  if (compIds.length === 0) {
+    return { ok: true, skipped: true, reason: "commerce_without_enviame_id", comercio: comUpper };
+  }
+
+  const sigla = cache.commerceToSigla[comUpper] || null;
+  const targetVariants = buildOrderRefVariants(rawOrderNum, sigla);
+
+  if (delayMs > 0) {
+    await new Promise((r) => setTimeout(r, delayMs));
+  }
+
+  const findDeliveryAcrossCompanyIds = async () => {
+    for (const compId of compIds) {
+      try {
+        const res = await fetch(
+          `https://api.enviame.io/api/s2/v2/companies/${encodeURIComponent(compId)}/deliveries?limit=25`,
+          { headers: { Accept: "application/json", "api-key": ENVIAME_API_KEY } }
+        );
+        if (!res.ok) continue;
+        const json = await res.json();
+        const deliveries: any[] = Array.isArray(json?.data) ? json.data : [];
+        // Priorizar couriers reales (no RECIBELO/WELIVERY)
+        let fallbackMatch: { delivery: any; compId: string } | null = null;
+        for (const d of deliveries) {
+          const ref = cleanValue(d.imported_id || d.order_number);
+          if (!ref) continue;
+          const refVariants = buildOrderRefVariants(ref, sigla);
+          let matched = false;
+          for (const v of refVariants) {
+            if (targetVariants.has(v)) {
+              matched = true;
+              break;
+            }
+          }
+          if (!matched) continue;
+          const courier = cleanValue(d.carrier || d.courier?.name);
+          if (!isIgnoredCourier(courier)) {
+            return { delivery: d, compId };
+          }
+          if (!fallbackMatch) fallbackMatch = { delivery: d, compId };
+        }
+        if (fallbackMatch) return fallbackMatch;
+      } catch (err: any) {
+        console.warn(`[enviame-webhook] sync_order error company ${compId}:`, err?.message || err);
+      }
+    }
+    return null;
+  };
+
+  let found = await findDeliveryAcrossCompanyIds();
+  const foundTrack1 = found
+    ? cleanValue(found.delivery.tracking_number || found.delivery.carrier_tracking_number || found.delivery.barcodes)
+    : null;
+
+  // Si aún no aparece o todavía no tiene tracking asignado, reintentar una vez tras retryDelayMs
+  if ((!found || !foundTrack1) && retryDelayMs > 0) {
+    await new Promise((r) => setTimeout(r, retryDelayMs));
+    if (found && found.delivery?.identifier) {
+      const fresh = await fetchEnviameDelivery(String(found.delivery.identifier));
+      if (fresh) found = { delivery: fresh, compId: found.compId };
+    } else {
+      found = await findDeliveryAcrossCompanyIds();
+    }
+  }
+
+  if (!found) {
+    return {
+      ok: true,
+      found: false,
+      comercio: comUpper,
+      externalOrderNumber: rawOrderNum,
+      durationMs: Date.now() - startedAt,
+    };
+  }
+
+  if (!found.delivery.company) {
+    found.delivery.company = { id: found.compId, name: comUpper };
+  }
+  const result = await processEnviameDelivery(
+    found.delivery,
+    { comercio: comUpper, enviameId: found.compId },
+    cache
+  );
+
+  return {
+    ok: true,
+    found: true,
+    durationMs: Date.now() - startedAt,
+    result,
+  };
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -707,6 +1111,54 @@ serve(async (req) => {
         });
       }
       const summary = await handlePollPending(body);
+      return new Response(JSON.stringify(summary), {
+        status: 200,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // Modo 3: Poller focalizado cada 1 min en comercios con pedidos en "En procesamiento" sin tracking
+    if (body.mode === "poll_processing") {
+      const authorized = await isAuthorizedPoller(req);
+      if (!authorized) {
+        return new Response(JSON.stringify({ error: "No autorizado para poll_processing" }), {
+          status: 401,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const summary = await handlePollProcessing(body);
+      return new Response(JSON.stringify(summary), {
+        status: 200,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // Modo 4: Sincronización reactiva de un pedido específico (disparada desde Shopify/Woo/Jumpseller webhooks)
+    if (body.mode === "sync_order") {
+      const authorized = await isAuthorizedPoller(req);
+      if (!authorized) {
+        return new Response(JSON.stringify({ error: "No autorizado para sync_order" }), {
+          status: 401,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const summary = await handleSyncSingleOrder(body);
+      return new Response(JSON.stringify(summary), {
+        status: 200,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // Modo 5: Sincronización directa en vivo por comercios (usada desde el modal Pre-Picker en Torre de Control)
+    if (body.mode === "sync_stores") {
+      const authorized = await isAuthorizedPoller(req);
+      if (!authorized) {
+        return new Response(JSON.stringify({ error: "No autorizado para sync_stores" }), {
+          status: 401,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const summary = await handleSyncStores(body);
       return new Response(JSON.stringify(summary), {
         status: 200,
         headers: { ...corsHeaders, "Content-Type": "application/json" },

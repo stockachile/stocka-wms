@@ -12,6 +12,37 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS"
 };
 
+function scheduleReactiveEnviameSync(comercio: string, externalOrderNumber: string, orderId?: string | null) {
+  if (!supabaseUrl || !supabaseServiceKey || !comercio || !externalOrderNumber) return;
+  const task = fetch(`${supabaseUrl}/functions/v1/enviame-webhook`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${supabaseServiceKey}`,
+    },
+    body: JSON.stringify({
+      mode: "sync_order",
+      comercio,
+      external_order_number: externalOrderNumber,
+      order_id: orderId || null,
+      delay_ms: 6000,
+      retry_delay_ms: 8000,
+    }),
+  })
+    .then(async (res) => {
+      const txt = await res.text().catch(() => "");
+      console.log(`[Woo -> Envíame Sync] ${comercio} ${externalOrderNumber} -> HTTP ${res.status} ${txt.slice(0, 180)}`);
+    })
+    .catch((err) => {
+      console.warn(`[Woo -> Envíame Sync] Error invocando enviame-webhook para ${externalOrderNumber}:`, err?.message || err);
+    });
+
+  const edgeRuntime = (globalThis as any).EdgeRuntime;
+  if (edgeRuntime && typeof edgeRuntime.waitUntil === "function") {
+    edgeRuntime.waitUntil(task);
+  }
+}
+
 serve(async (req) => {
   // Manejo de pre-flight CORS
   if (req.method === "OPTIONS") {
@@ -1258,7 +1289,7 @@ async function handleWooOrderUpdate(merchantId: string, comercio: string, order:
     baseNumber,
     resolvedNumber,
     order.order_key,
-    "id, external_order_number, status, estado_wms, operador, tracking_number, fecha_procesamiento, stock_descontado, raw_woocommerce_data, total_value, sku, item, cantidad, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement"
+    "id, external_order_number, status, estado_wms, operador, tracking_number, categoria_entrega, fecha_procesamiento, stock_descontado, raw_woocommerce_data, total_value, sku, item, cantidad, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement"
   );
 
   const existingOrder = resolved.existingOrder;
@@ -1423,6 +1454,15 @@ async function handleWooOrderUpdate(merchantId: string, comercio: string, order:
     .from("orders")
     .update(updatedData)
     .eq("id", existingOrder.id);
+
+  // Disparo reactivo a Envíame si WooCommerce pasa a 'completed' y el pedido WMS aún no tiene tracking
+  const wooExistingTrack = String((existingOrder as any).tracking_number || "").trim();
+  const wooHasNoValidTrack = !wooExistingTrack || /^(no informado|noinformado|null|undefined|n\/a|-|46\d{6,})$/i.test(wooExistingTrack);
+  const wooIsNotRetiro = String((existingOrder as any).categoria_entrega || "").toUpperCase().trim() !== "RETIRO";
+  const wooEligibleState = currentWmsState === "" || currentWmsState === "en procesamiento" || currentWmsState === "en preparación";
+  if (isDelivered && lastRecordedWooStatus !== "completed" && wooHasNoValidTrack && wooIsNotRetiro && wooEligibleState) {
+    scheduleReactiveEnviameSync(comercio, (existingOrder as any).external_order_number || finalOrderNumber, existingOrder.id);
+  }
 
   if (wasReactivated || updatedData.status === "cancelado") {
     try {

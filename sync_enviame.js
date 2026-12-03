@@ -586,7 +586,7 @@ async function runSync(options = {}) {
     for (const compId of compIds) {
       try {
         console.log(`Sincronizando entregas recientes para [${c.comercio}] (Company ID: ${compId})...`);
-        const url = `https://api.enviame.io/api/s2/v2/companies/${compId}/deliveries?limit=30`;
+        const url = `https://api.enviame.io/api/s2/v2/companies/${compId}/deliveries?limit=100`;
         const res = await fetch(url, {
           headers: { 'Accept': 'application/json', 'api-key': API_KEY }
         });

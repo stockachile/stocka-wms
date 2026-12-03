@@ -35,6 +35,37 @@ async function notifyWhatsAppGestion(message: string) {
   }
 }
 
+function scheduleReactiveEnviameSync(comercio: string, externalOrderNumber: string, orderId?: string | null) {
+  if (!supabaseUrl || !supabaseServiceKey || !comercio || !externalOrderNumber) return;
+  const task = fetch(`${supabaseUrl}/functions/v1/enviame-webhook`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${supabaseServiceKey}`,
+    },
+    body: JSON.stringify({
+      mode: "sync_order",
+      comercio,
+      external_order_number: externalOrderNumber,
+      order_id: orderId || null,
+      delay_ms: 6000,
+      retry_delay_ms: 8000,
+    }),
+  })
+    .then(async (res) => {
+      const txt = await res.text().catch(() => "");
+      console.log(`[Shopify -> Envíame Sync] ${comercio} ${externalOrderNumber} -> HTTP ${res.status} ${txt.slice(0, 180)}`);
+    })
+    .catch((err) => {
+      console.warn(`[Shopify -> Envíame Sync] Error invocando enviame-webhook para ${externalOrderNumber}:`, err?.message || err);
+    });
+
+  const edgeRuntime = (globalThis as any).EdgeRuntime;
+  if (edgeRuntime && typeof edgeRuntime.waitUntil === "function") {
+    edgeRuntime.waitUntil(task);
+  }
+}
+
 serve(async (req) => {
   // Solo aceptamos POST
   if (req.method !== "POST") {
@@ -189,7 +220,7 @@ serve(async (req) => {
     if (topic === "orders/create") {
       await handleOrderCreate(effectiveMerchantId, effectiveComercio, payload);
     } 
-    else if (topic === "orders/updated" || topic === "orders/cancelled") {
+    else if (topic === "orders/updated" || topic === "orders/cancelled" || topic === "orders/fulfilled") {
       await handleOrderUpdate(effectiveMerchantId, effectiveComercio, payload, topic, webhookId);
     }
     else if (topic === "products/create" || topic === "products/update") {
@@ -700,7 +731,7 @@ async function handleOrderUpdate(merchantId, comercio, order, topic, webhookId =
   const shopifyOrderIdStr = (order.id || "").toString();
   const { data: existingOrder, error: findErr } = await supabase
     .from("orders")
-    .select("id, external_order_number, status, estado_wms, raw_shopify_data, shopify_order_status, shopify_fulfillment_id, total_value, sku, item, cantidad, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement, categoria_entrega, origen, external_platform, agenda, operador, courier")
+    .select("id, external_order_number, status, estado_wms, tracking_number, raw_shopify_data, shopify_order_status, shopify_fulfillment_id, total_value, sku, item, cantidad, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement, categoria_entrega, origen, external_platform, agenda, operador, courier")
     .eq("comercio", comercio)
     .in("external_platform", ["Shopify", "Punto de Venta"])
     .or(`raw_shopify_data->>id.eq.${shopifyOrderIdStr},external_order_number.eq.${order.name},external_order_number.eq.${finalOrderNumber}`)
@@ -884,6 +915,21 @@ async function handleOrderUpdate(merchantId, comercio, order, topic, webhookId =
   if (upErr) {
     console.error("Error actualizando pedido:", upErr);
     return;
+  }
+
+  // Disparo reactivo inmediato a Envíame cuando Shopify marca preparación/fulfillment y el pedido aún no tiene tracking
+  const isFulfilledNow = derivedShopify.status === "fulfilled" || derivedShopify.status === "partial";
+  const wasFulfilledBefore = ["fulfilled", "partial"].includes(String((existingOrder as any).shopify_order_status || "").toLowerCase().trim());
+  const fulfillmentChanged =
+    !wasFulfilledBefore ||
+    topic === "orders/fulfilled" ||
+    Boolean(derivedShopify.fulfillmentId && derivedShopify.fulfillmentId !== (existingOrder as any).shopify_fulfillment_id);
+  const existingTrackStr = String((existingOrder as any).tracking_number || "").trim();
+  const hasNoValidTrack = !existingTrackStr || /^(no informado|noinformado|null|undefined|n\/a|-|46\d{6,})$/i.test(existingTrackStr);
+  const isNotRetiro = String((existingOrder as any).categoria_entrega || "").toUpperCase().trim() !== "RETIRO";
+  const isEligibleForTrack = rawWmsStatus === "" || rawWmsStatus === "en procesamiento" || rawWmsStatus === "en preparación";
+  if (isFulfilledNow && fulfillmentChanged && hasNoValidTrack && isNotRetiro && isEligibleForTrack && topic !== "orders/cancelled" && !order.cancelled_at) {
+    scheduleReactiveEnviameSync(comercio, (existingOrder as any).external_order_number || finalOrderNumber, existingOrder.id);
   }
 
   const isClosedOrDispatched = ['listo para retiro', 'despachado', 'entregado', 'retirado', 'cancelado'].includes(rawStatus) ||

@@ -13884,7 +13884,7 @@ async function renderAdminOrders() {
     try {
       const { data: configData } = await supabase
         .from('comercios_adicional_config')
-        .select('comercio, inventario_seguimiento, inventario_inicio_pedidos, default_warehouse_id');
+        .select('comercio, inventario_seguimiento, inventario_inicio_pedidos, default_warehouse_id, enviame_id');
       if (configData) {
         configData.forEach(cfg => {
           commerceConfigMap[cfg.comercio] = cfg;
@@ -23619,59 +23619,118 @@ window.syncMissingTrackingsBeforePicker = async function(missingOrders, onProgre
     }
   }
 
-  // Paso 3: Consultar API en vivo de Envíame para pedidos aún faltantes que tengan delivery_id o pertenezcan a comercios con Envíame
+  // Paso 3: Consultar API en vivo de Envíame por comercio (1 llamada batch rápida en enviame-webhook mode=sync_stores)
   pendingOrders = targets.filter(o => !syncedMap.has(String(o.id)));
   if (pendingOrders.length > 0) {
     const enviameEligible = pendingOrders.filter(o => {
       if (o.enviame_delivery_id || enviameCandidateDeliveries.has(String(o.id))) return true;
       const cfg = window.loadedCommerceConfigsMap ? window.loadedCommerceConfigsMap[o.comercio] : null;
-      return Boolean(cfg && cfg.enviame_id);
+      if (!cfg) return Boolean(o.comercio);
+      return cfg.enviame_id === undefined ? Boolean(o.comercio) : Boolean(cfg.enviame_id);
     });
 
     if (enviameEligible.length > 0) {
-      report(72, `Consultando API Envíame en vivo para ${enviameEligible.length} pedido(s)...`);
+      const targetComercios = [...new Set(enviameEligible.map(o => String(o.comercio || '').trim()).filter(Boolean))];
+      const targetOrderNums = [...new Set(enviameEligible.map(o => String(o.external_order_number || '').trim()).filter(Boolean))];
+      report(72, `Consultando API Envíame en vivo para ${targetComercios.length} comercio(s) (${enviameEligible.length} pedidos)...`);
       try {
         const { data: { session } } = await supabase.auth.getSession();
         const token = session?.access_token || '';
-        const CONCURRENCY = 4;
 
-        for (let i = 0; i < enviameEligible.length; i += CONCURRENCY) {
-          const batch = enviameEligible.slice(i, i + CONCURRENCY);
-          await Promise.all(batch.map(async (order) => {
-            try {
-              const deliveryId = order.enviame_delivery_id || enviameCandidateDeliveries.get(String(order.id)) || undefined;
-              const resp = await fetch('https://ejtjfaucnxbikrwjwwdu.supabase.co/functions/v1/resync-enviame-order', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-                },
-                body: JSON.stringify({
-                  order_id: order.id,
-                  delivery_id: deliveryId,
-                  comercio: order.comercio
-                })
-              });
-              if (!resp.ok) return;
-              const resJson = await resp.json().catch(() => ({}));
-              if (resJson && resJson.success && !isBlankTrack(resJson.trackingNumber)) {
+        // 3A. Sincronización masiva en vivo por comercio (trae hasta 200 envíos recientes por tienda en ~2-4s)
+        if (targetComercios.length > 0) {
+          const batchResp = await fetch('https://ejtjfaucnxbikrwjwwdu.supabase.co/functions/v1/enviame-webhook', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+            },
+            body: JSON.stringify({
+              mode: 'sync_stores',
+              comercios: targetComercios,
+              order_numbers: targetOrderNums,
+              limit_per_store: 100,
+              max_pages: 2
+            })
+          });
+
+          if (batchResp.ok) {
+            report(84, 'Verificando trackings recuperados desde Envíame...');
+            const eligibleIds = enviameEligible.map(o => o.id).filter(Boolean);
+            for (let i = 0; i < eligibleIds.length; i += 100) {
+              const idChunk = eligibleIds.slice(i, i + 100);
+              const { data: refreshedRows } = await supabase
+                .from('orders')
+                .select('id, tracking_number, tracking_url, courier, operador, enviame_delivery_id, enviame_status, label_url')
+                .in('id', idChunk);
+              (refreshedRows || []).forEach(r => {
+                if (!r || isBlankTrack(r.tracking_number)) return;
+                const ord = enviameEligible.find(o => String(o.id) === String(r.id));
+                if (!ord || syncedMap.has(String(ord.id))) return;
                 const upd = {
-                  tracking_number: String(resJson.trackingNumber).trim(),
-                  enviame_delivery_id: String(resJson.deliveryId || deliveryId || order.enviame_delivery_id || ''),
-                  enviame_status: resJson.status || order.enviame_status,
-                  courier: resJson.courier || order.courier,
-                  operador: resJson.operador || order.operador
+                  tracking_number: String(r.tracking_number).trim(),
+                  enviame_delivery_id: r.enviame_delivery_id || ord.enviame_delivery_id,
+                  enviame_status: r.enviame_status || ord.enviame_status,
+                  courier: r.courier || ord.courier,
+                  operador: r.operador || ord.operador,
+                  ...(r.tracking_url ? { tracking_url: r.tracking_url } : {}),
+                  ...(r.label_url ? { label_url: r.label_url } : {})
                 };
-                if (resJson.trackingUrl) upd.tracking_url = resJson.trackingUrl;
-                if (resJson.labelUrl) upd.label_url = resJson.labelUrl;
-                Object.assign(order, upd);
-                const loadedRef = (window.loadedOrders || []).find(o => String(o.id) === String(order.id));
-                if (loadedRef && loadedRef !== order) Object.assign(loadedRef, upd);
-                if (typeof window.clearSingleOrderWmsCache === 'function') window.clearSingleOrderWmsCache(order);
-                markSynced(order, upd.tracking_number, 'API Envíame (En vivo)', upd.operador || upd.courier);
-              }
-            } catch (_) {}
-          }));
+                Object.assign(ord, upd);
+                const loadedRef = (window.loadedOrders || []).find(o => String(o.id) === String(ord.id));
+                if (loadedRef && loadedRef !== ord) Object.assign(loadedRef, upd);
+                if (typeof window.clearSingleOrderWmsCache === 'function') window.clearSingleOrderWmsCache(ord);
+                markSynced(ord, upd.tracking_number, 'API Envíame (En vivo)', upd.operador || upd.courier);
+              });
+            }
+          }
+        }
+
+        // 3B. Fallback individual solo para pedidos que aún falten pero ya tengan delivery_id conocido
+        const fallbackWithDeliveryId = enviameEligible.filter(
+          o => !syncedMap.has(String(o.id)) && (o.enviame_delivery_id || enviameCandidateDeliveries.has(String(o.id)))
+        );
+        if (fallbackWithDeliveryId.length > 0) {
+          report(89, `Verificando ${fallbackWithDeliveryId.length} delivery(s) específicos en Envíame...`);
+          const CONCURRENCY = 4;
+          for (let i = 0; i < fallbackWithDeliveryId.length; i += CONCURRENCY) {
+            const batch = fallbackWithDeliveryId.slice(i, i + CONCURRENCY);
+            await Promise.all(batch.map(async (order) => {
+              try {
+                const deliveryId = order.enviame_delivery_id || enviameCandidateDeliveries.get(String(order.id)) || undefined;
+                const resp = await fetch('https://ejtjfaucnxbikrwjwwdu.supabase.co/functions/v1/resync-enviame-order', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+                  },
+                  body: JSON.stringify({
+                    order_id: order.id,
+                    delivery_id: deliveryId,
+                    comercio: order.comercio
+                  })
+                });
+                if (!resp.ok) return;
+                const resJson = await resp.json().catch(() => ({}));
+                if (resJson && resJson.success && !isBlankTrack(resJson.trackingNumber)) {
+                  const upd = {
+                    tracking_number: String(resJson.trackingNumber).trim(),
+                    enviame_delivery_id: String(resJson.deliveryId || deliveryId || order.enviame_delivery_id || ''),
+                    enviame_status: resJson.status || order.enviame_status,
+                    courier: resJson.courier || order.courier,
+                    operador: resJson.operador || order.operador
+                  };
+                  if (resJson.trackingUrl) upd.tracking_url = resJson.trackingUrl;
+                  if (resJson.labelUrl) upd.label_url = resJson.labelUrl;
+                  Object.assign(order, upd);
+                  const loadedRef = (window.loadedOrders || []).find(o => String(o.id) === String(order.id));
+                  if (loadedRef && loadedRef !== order) Object.assign(loadedRef, upd);
+                  if (typeof window.clearSingleOrderWmsCache === 'function') window.clearSingleOrderWmsCache(order);
+                  markSynced(order, upd.tracking_number, 'API Envíame (En vivo)', upd.operador || upd.courier);
+                }
+              } catch (_) {}
+            }));
+          }
         }
       } catch (apiErr) {
         console.warn('[syncMissingTrackingsBeforePicker] Error consultando API Envíame:', apiErr);
@@ -23778,41 +23837,80 @@ window.triggerLivePortalSyncAndRecheck = async function(stillMissingOrders, plat
     }
   });
 
-  // Disparar workflows en paralelo (sin fallar si alguno no está configurado)
-  await Promise.allSettled(
-    targetPlatforms.map(platform =>
+  // Separar Envíame (API directa en ~3s) de workflows GitHub Actions (LightData / BlueExpress / Starken)
+  const isEnviamePlat = (p) => /^env[ií]ame$/i.test(String(p || '').trim());
+  const wantsEnviameDirect = targetPlatforms.some(isEnviamePlat) || stillMissingOrders.some(o => {
+    const cfg = window.loadedCommerceConfigsMap ? window.loadedCommerceConfigsMap[o.comercio] : null;
+    return Boolean(o.enviame_delivery_id || (cfg && cfg.enviame_id));
+  });
+  const ghWorkflowPlatforms = targetPlatforms.filter(p => !isEnviamePlat(p));
+
+  const liveTasks = [];
+  if (wantsEnviameDirect) {
+    const targetComercios = [...new Set(stillMissingOrders.map(o => String(o.comercio || '').trim()).filter(Boolean))];
+    const targetOrderNums = [...new Set(stillMissingOrders.map(o => String(o.external_order_number || '').trim()).filter(Boolean))];
+    if (targetComercios.length > 0) {
+      liveTasks.push((async () => {
+        const { data: { session } } = await supabase.auth.getSession();
+        const token = session?.access_token || '';
+        const msgEl0 = document.getElementById('wms-portal-sync-live-msg');
+        if (msgEl0) msgEl0.textContent = `Consultando Envíame API en vivo para ${targetComercios.join(', ')} (hasta 300 envíos)...`;
+        await fetch('https://ejtjfaucnxbikrwjwwdu.supabase.co/functions/v1/enviame-webhook', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+          },
+          body: JSON.stringify({
+            mode: 'sync_stores',
+            comercios: targetComercios,
+            order_numbers: targetOrderNums,
+            limit_per_store: 100,
+            max_pages: 3
+          })
+        });
+      })());
+    }
+  }
+
+  ghWorkflowPlatforms.forEach(platform => {
+    liveTasks.push(
       window.fetchWmsEdgeFunction('sync-integrations', {
         method: 'POST',
         body: JSON.stringify({ platform })
       })
-    )
-  );
+    );
+  });
 
-  // Sondeo controlado hasta 30 segundos (5 ciclos de 6s, con respuesta inmediata al botón "Revisar ahora")
-  for (let i = 1; i <= 5; i++) {
-    if (skipWait || !Swal.isVisible()) break;
-    const msgEl = document.getElementById('wms-portal-sync-live-msg');
-    if (msgEl) {
-      msgEl.innerHTML = `Esperando respuesta de <strong>${esc(platLabels)}</strong> y verificando nuevos trackings... (${i * 6}s)`;
-    }
-    for (let tick = 0; tick < 12; tick++) {
+  await Promise.allSettled(liveTasks);
+
+  // Solo esperar sondeo de 30s cuando se gatillaron workflows externos de GitHub Actions (ej: LightData)
+  if (ghWorkflowPlatforms.length > 0) {
+    for (let i = 1; i <= 5; i++) {
       if (skipWait || !Swal.isVisible()) break;
-      await new Promise(r => setTimeout(r, 500));
-    }
-    if (skipWait || !Swal.isVisible()) break;
+      const msgEl = document.getElementById('wms-portal-sync-live-msg');
+      if (msgEl) {
+        msgEl.innerHTML = `Esperando respuesta de <strong>${esc(ghWorkflowPlatforms.join(', '))}</strong> y verificando nuevos trackings... (${i * 6}s)`;
+      }
+      for (let tick = 0; tick < 12; tick++) {
+        if (skipWait || !Swal.isVisible()) break;
+        await new Promise(r => setTimeout(r, 500));
+      }
+      if (skipWait || !Swal.isVisible()) break;
 
-    if (baselineLdTs > 0) {
-      try {
-        const { data: chk } = await supabase
-          .from('lightdata_envios')
-          .select('updated_at')
-          .order('updated_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        if (chk?.updated_at && new Date(chk.updated_at).getTime() > baselineLdTs + 1000) {
-          break;
-        }
-      } catch (_) {}
+      if (baselineLdTs > 0) {
+        try {
+          const { data: chk } = await supabase
+            .from('lightdata_envios')
+            .select('updated_at')
+            .order('updated_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (chk?.updated_at && new Date(chk.updated_at).getTime() > baselineLdTs + 1000) {
+            break;
+          }
+        } catch (_) {}
+      }
     }
   }
 

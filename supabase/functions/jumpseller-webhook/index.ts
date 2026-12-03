@@ -22,6 +22,37 @@ function parseDateSafe(val: any): string {
   return new Date().toISOString();
 }
 
+function scheduleReactiveEnviameSync(comercio: string, externalOrderNumber: string, orderId?: string | null) {
+  if (!supabaseUrl || !supabaseServiceKey || !comercio || !externalOrderNumber) return;
+  const task = fetch(`${supabaseUrl}/functions/v1/enviame-webhook`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${supabaseServiceKey}`,
+    },
+    body: JSON.stringify({
+      mode: "sync_order",
+      comercio,
+      external_order_number: externalOrderNumber,
+      order_id: orderId || null,
+      delay_ms: 6000,
+      retry_delay_ms: 8000,
+    }),
+  })
+    .then(async (res) => {
+      const txt = await res.text().catch(() => "");
+      console.log(`[Jumpseller -> Envíame Sync] ${comercio} ${externalOrderNumber} -> HTTP ${res.status} ${txt.slice(0, 180)}`);
+    })
+    .catch((err) => {
+      console.warn(`[Jumpseller -> Envíame Sync] Error invocando enviame-webhook para ${externalOrderNumber}:`, err?.message || err);
+    });
+
+  const edgeRuntime = (globalThis as any).EdgeRuntime;
+  if (edgeRuntime && typeof edgeRuntime.waitUntil === "function") {
+    edgeRuntime.waitUntil(task);
+  }
+}
+
 serve(async (req) => {
   // Solo aceptamos POST
   if (req.method !== "POST") {
@@ -327,7 +358,7 @@ async function handleOrderSave(merchantId: string, comercio: string, order: any)
   // Verificar si existe el pedido (tolerante a cambios de prefijo)
   const { data: existingOrder } = await supabase
     .from('orders')
-    .select('id, status, estado_wms, raw_jumpseller_data, total_value, sku, item, cantidad, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement')
+    .select('id, external_order_number, status, estado_wms, tracking_number, categoria_entrega, raw_jumpseller_data, total_value, sku, item, cantidad, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement')
     .eq('comercio', comercio)
     .in('external_order_number', [orderNumber, finalOrderNumber])
     .eq('external_platform', 'Jumpseller')
@@ -477,6 +508,17 @@ async function handleOrderSave(merchantId: string, comercio: string, order: any)
     // Si ya existe, actualizamos cabecera
     await supabase.from('orders').update(orderDataToUpdate).eq('id', existingOrder.id);
     localOrderId = existingOrder.id;
+
+    // Disparo reactivo a Envíame si Jumpseller marca despacho y el pedido WMS aún no tiene tracking
+    const prevJsShip = String(existingRaw.shipment_status_enum || existingRaw.shipment_status || '').toLowerCase().trim();
+    const wasJsDelivered = ['shipped', 'delivered', 'entregado', 'despachado'].includes(prevJsShip);
+    const jsTrack = String((existingOrder as any).tracking_number || '').trim();
+    const jsNoValidTrack = !jsTrack || /^(no informado|noinformado|null|undefined|n\/a|-|46\d{6,})$/i.test(jsTrack);
+    const jsNotRetiro = String((existingOrder as any).categoria_entrega || '').toUpperCase().trim() !== 'RETIRO';
+    const jsWmsLow = String(existingOrder.estado_wms || '').toLowerCase().trim();
+    if (isDelivered && !wasJsDelivered && jsNoValidTrack && jsNotRetiro && (jsWmsLow === '' || jsWmsLow === 'en procesamiento' || jsWmsLow === 'en preparación')) {
+      scheduleReactiveEnviameSync(comercio, (existingOrder as any).external_order_number || finalOrderNumber, existingOrder.id);
+    }
 
     // Alertas críticas si el pedido ya está siendo preparado o protección si ya está cerrado
     const rawStatus = (existingOrder.status || '').toLowerCase();
