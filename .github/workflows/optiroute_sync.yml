@@ -2,9 +2,13 @@ name: Optiroute Sync
 
 on:
   schedule:
-    # Se ejecuta automáticamente cada 30 minutos
+    # Respaldo (programación principal migrada a Supabase pg_cron: sync-optiroute-30m -> workflow_dispatch)
     - cron: '1,31 * * * *'
-  workflow_dispatch: # Permite ejecutarlo manualmente desde GitHub
+  workflow_dispatch: # Permite ejecutarlo manualmente o desde pg_cron
+
+concurrency:
+  group: sync-optiroute-to-supabase
+  cancel-in-progress: false
 
 jobs:
   sync:

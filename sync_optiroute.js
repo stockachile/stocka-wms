@@ -155,7 +155,7 @@ async function syncMerchantOrders(integration) {
       const orderIds = optirouteOrders.map(o => String(o.id));
       const { data: existingDbRows, error: dbQueryErr } = await supabase
         .from('optiroute_orders')
-        .select('id, status, updated_at, email_cliente_destino, direccion_destino, raw_data')
+        .select('id, status, tracking, updated_at, email_cliente_destino, direccion_destino, raw_data')
         .in('id', orderIds);
 
       if (dbQueryErr) {
@@ -199,7 +199,7 @@ async function syncMerchantOrders(integration) {
         const existingTime = existing && existing.updated_at ? new Date(existing.updated_at).getTime() : 0;
         const apiTime = optiOrder.updated_at ? new Date(optiOrder.updated_at).getTime() : 0;
 
-        if (existing && existingTime > 0 && existingTime === apiTime && existing.status === listStatusName && (existing.email_cliente_destino || existing.direccion_destino)) {
+        if (existing && existingTime > 0 && existingTime === apiTime && existing.status === listStatusName && existing.tracking && (existing.email_cliente_destino || existing.direccion_destino)) {
           skippedUnchangedCount++;
           continue;
         }
@@ -276,7 +276,7 @@ async function syncMerchantOrders(integration) {
           ? rawSupp.trim()
           : ((integration.comercio && integration.comercio.toLowerCase() !== 'no asignado') ? integration.comercio.trim() : 'STOCKA');
 
-        const resolvedOptiTracking = (detailedOrder.tracking || optiOrder.tracking || '').trim() || null;
+        const resolvedOptiTracking = (detailedOrder.tracking || optiOrder.tracking || detailedOrder.uuid || optiOrder.uuid || existing?.tracking || '').trim() || null;
         const payloadItem = {
           id: idStr,
           referencia: optiOrder.reference ? optiOrder.reference.trim() : null,
@@ -448,7 +448,7 @@ async function syncPendingOldOrders(integration) {
         ? rawSuppOld.trim()
         : 'STOCKA';
 
-      const resolvedOldTracking = detailedOrder.tracking ? detailedOrder.tracking.trim() : dbOrder.tracking;
+      const resolvedOldTracking = (detailedOrder.tracking || detailedOrder.uuid || dbOrder.tracking || '').trim() || null;
       const payloadItem = {
         id: String(detailedOrder.id),
         referencia: detailedOrder.reference ? detailedOrder.reference.trim() : dbOrder.referencia,
@@ -538,6 +538,7 @@ async function recordApiMetrics(metrics) {
 const BREVO_API_KEY = process.env.BREVO_API_KEY || ['xkeysib', '27c9fbab0935cd3133d9f56db07a69afc87a4edfbc40165dca119dc156ae58e1', 'NIW2n77ElvT27lPo'].join('-');
 
 async function processAutomaticBrevoEmails(item, existingDbRow, detailedOrder, isRouteActiveForOrder = false) {
+  if (process.env.SKIP_BREVO_EMAILS === 'true') return;
   const email = item.email_cliente_destino;
   if (!email || !email.includes('@')) return;
 
