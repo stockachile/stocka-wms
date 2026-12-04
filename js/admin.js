@@ -5078,6 +5078,8 @@ window.isOrderEditAuditAction = function(action) {
     act.includes('cambio automatico') ||
     act.includes('nota interna') ||
     act.includes('espera wms') ||
+    act.includes('prioridad de preparación') ||
+    act.includes('prioridad de preparacion') ||
     act.includes('whatsapp') ||
     act.includes('creación') ||
     act.includes('creacion') ||
@@ -5876,6 +5878,638 @@ window.openBulkWmsHoldModal = async function() {
   });
 };
 
+// =========================================================================
+// PRIORIDAD DE PREPARACIÓN EN TORRE DE CONTROL -> LISTA DESTACADA EN PICKER
+// =========================================================================
+window.orderPrepPriorityMap = window.orderPrepPriorityMap || {};
+
+window.getOrderPrepPriorityInfo = function(order) {
+  if (!order) return { active: false, reason: '', setAt: null, setBy: null };
+
+  // 0. Mapa en memoria (prioridad inmediata tras edición en sesión)
+  if (window.orderPrepPriorityMap) {
+    const memById = order.id ? window.orderPrepPriorityMap[order.id] : null;
+    if (memById && typeof memById === 'object') {
+      return {
+        active: Boolean(memById.active),
+        reason: String(memById.reason || '').trim(),
+        setAt: memById.setAt || memById.set_at || null,
+        setBy: memById.setBy || memById.set_by || null
+      };
+    }
+  }
+
+  // 1. Columnas dedicadas en public.orders
+  if (typeof order.preparation_priority === 'boolean') {
+    if (order.preparation_priority) {
+      return {
+        active: true,
+        reason: String(order.preparation_priority_reason || '').trim(),
+        setAt: order.preparation_priority_at || null,
+        setBy: order.preparation_priority_by || null
+      };
+    }
+    if (order._prepPriorityInfo && typeof order._prepPriorityInfo === 'object') {
+      return {
+        active: Boolean(order._prepPriorityInfo.active),
+        reason: String(order._prepPriorityInfo.reason || '').trim(),
+        setAt: order._prepPriorityInfo.setAt || null,
+        setBy: order._prepPriorityInfo.setBy || null
+      };
+    }
+  }
+
+  // 2. Fallback en JSONB raw_*_data
+  const rawPayloads = [
+    order.raw_shopify_data,
+    order.raw_woocommerce_data,
+    order.raw_meli_data,
+    order.raw_falabella_data,
+    order.raw_paris_data,
+    order.raw_ripley_data,
+    order.raw_jumpseller_data,
+    order.raw_tiendanube_data,
+    order.raw_walmart_data,
+    order.raw_lightdata_data
+  ];
+  for (const raw of rawPayloads) {
+    if (raw && typeof raw === 'object' && raw.preparation_priority !== undefined) {
+      if (typeof raw.preparation_priority === 'object' && raw.preparation_priority !== null) {
+        return {
+          active: Boolean(raw.preparation_priority.active),
+          reason: String(raw.preparation_priority.reason || '').trim(),
+          setAt: raw.preparation_priority.set_at || raw.preparation_priority.setAt || null,
+          setBy: raw.preparation_priority.set_by || raw.preparation_priority.setBy || null
+        };
+      }
+      if (typeof raw.preparation_priority === 'boolean') {
+        return {
+          active: raw.preparation_priority,
+          reason: String(raw.preparation_priority_reason || '').trim(),
+          setAt: null,
+          setBy: null
+        };
+      }
+    }
+  }
+
+  // 3. Fallback en memoria sobre el objeto
+  if (order._prepPriorityInfo && typeof order._prepPriorityInfo === 'object') {
+    return {
+      active: Boolean(order._prepPriorityInfo.active),
+      reason: String(order._prepPriorityInfo.reason || '').trim(),
+      setAt: order._prepPriorityInfo.setAt || null,
+      setBy: order._prepPriorityInfo.setBy || null
+    };
+  }
+
+  return { active: false, reason: '', setAt: null, setBy: null };
+};
+
+window.isOrderPrepPriorityEligibleStatus = function(estadoWms) {
+  const ew = String(estadoWms || 'En procesamiento').trim();
+  return ew === 'En procesamiento' || ew === 'En preparación' || ew === 'Incidencia';
+};
+
+window.isOrderPrepPriority = function(order) {
+  if (!order) return false;
+  if (!window.isOrderPrepPriorityEligibleStatus(order.estado_wms)) return false;
+  const info = window.getOrderPrepPriorityInfo(order);
+  return Boolean(info && info.active);
+};
+
+window.togglePrepPriorityFilter = function(event, preferredTab = null) {
+  if (event) {
+    event.stopPropagation();
+    event.preventDefault();
+  }
+  const tagSelect = document.getElementById('filter-order-tag');
+  const isCurrentlyActive = tagSelect && tagSelect.value === 'PRIORIDAD PREPARACIÓN';
+  if (preferredTab && !isCurrentlyActive) {
+    window.wmsActiveTab = preferredTab;
+  }
+  window.wmsCurrentPage = 1;
+  if (tagSelect) {
+    if (isCurrentlyActive) {
+      tagSelect.value = '';
+    } else {
+      if (!Array.from(tagSelect.options).some(o => o.value === 'PRIORIDAD PREPARACIÓN')) {
+        const opt = document.createElement('option');
+        opt.value = 'PRIORIDAD PREPARACIÓN';
+        opt.textContent = '🔥 PRIORIDAD PREPARACIÓN (Urgente en Picker)';
+        tagSelect.appendChild(opt);
+      }
+      tagSelect.value = 'PRIORIDAD PREPARACIÓN';
+    }
+  }
+  if (typeof window.applyWmsFiltersAndRender === 'function') {
+    window.applyWmsFiltersAndRender();
+  }
+};
+
+window.syncOrderPrepPriorityToPicker = async function(order, priorityMeta = null) {
+  if (typeof pickerSupabase === 'undefined' || !pickerSupabase || !order) {
+    return { synced: false, rowCount: 0 };
+  }
+  try {
+    let targetOrder = order;
+    if (typeof window.resolveConsolidatedGroupForPicker === 'function') {
+      try {
+        const consGroup = await window.resolveConsolidatedGroupForPicker(order, supabase);
+        if (consGroup && consGroup.isConsolidated && consGroup.role === 'secondary' && consGroup.primaryOrder) {
+          targetOrder = consGroup.primaryOrder;
+        }
+      } catch (_) {}
+    }
+
+    const orderNumber = String(targetOrder.external_order_number || targetOrder.id || '').trim();
+    if (!orderNumber) return { synced: false, rowCount: 0 };
+
+    const variants = typeof window._getPickerOrderNumberVariants === 'function'
+      ? window._getPickerOrderNumberVariants(orderNumber)
+      : Array.from(new Set([orderNumber, '#' + orderNumber.replace(/^#/, ''), orderNumber.replace(/^#/, '')]));
+
+    const { data: rowsRaw, error: fetchErr } = await pickerSupabase
+      .from('active_orders')
+      .select('id, comercio, order_tags, sheet_status')
+      .in('order_number', variants);
+
+    if (fetchErr || !rowsRaw || rowsRaw.length === 0) {
+      return { synced: false, rowCount: 0 };
+    }
+
+    const matchedRows = typeof window._filterPickerRowsByCommerce === 'function'
+      ? window._filterPickerRowsByCommerce(rowsRaw, targetOrder.comercio || order.comercio)
+      : rowsRaw;
+
+    if (!matchedRows || matchedRows.length === 0) {
+      return { synced: false, rowCount: 0 };
+    }
+
+    const info = priorityMeta || window.getOrderPrepPriorityInfo(order);
+    const active = Boolean(info && info.active);
+    const cleanReason = active ? String(info.reason || '').trim().slice(0, 500) : null;
+    const setAt = active ? (info.setAt || info.set_at || new Date().toISOString()) : null;
+    const setBy = active ? String(info.setBy || info.set_by || '').trim().slice(0, 150) || null : null;
+
+    const existingTags = Array.isArray(matchedRows[0].order_tags) ? matchedRows[0].order_tags : [];
+    const cleanedTags = existingTags.filter(t => String(t || '').trim().toUpperCase() !== 'PRIORIDAD');
+    const nextTags = active ? ['PRIORIDAD', ...cleanedTags] : cleanedTags;
+
+    const matchedIds = matchedRows.map(r => r.id).filter(Boolean);
+    const fullPatch = {
+      is_priority: active,
+      priority_reason: cleanReason,
+      priority_at: setAt,
+      priority_by: setBy,
+      order_tags: nextTags
+    };
+
+    let { error: updErr } = await pickerSupabase
+      .from('active_orders')
+      .update(fullPatch)
+      .in('id', matchedIds);
+
+    if (updErr && (updErr.code === '42703' || String(updErr.message || '').includes('is_priority') || String(updErr.message || '').includes('priority_'))) {
+      const fbRes = await pickerSupabase
+        .from('active_orders')
+        .update({ order_tags: nextTags })
+        .in('id', matchedIds);
+      updErr = fbRes.error;
+    }
+
+    if (updErr) {
+      console.warn('⚠️ [PRIORIDAD PICKER] Error sincronizando prioridad a active_orders:', updErr.message || updErr);
+      return { synced: false, rowCount: 0, error: updErr };
+    }
+
+    return { synced: true, rowCount: matchedIds.length };
+  } catch (err) {
+    console.warn('⚠️ [PRIORIDAD PICKER] Excepción sincronizando con Picker:', err);
+    return { synced: false, rowCount: 0, error: err };
+  }
+};
+
+window.saveOrderPrepPriority = async function(orderId, { active, reason = '' } = {}, opts = {}) {
+  const silent = Boolean(opts.silent);
+  const skipRender = Boolean(opts.skipRender);
+  try {
+    let order = (window.loadedOrders || []).find(o => String(o.id) === String(orderId))
+      || (window.agendasGridState?.filteredOrders || []).find(o => String(o.id) === String(orderId));
+
+    if (!order && window.supabase) {
+      const { data: dbOrd } = await supabase.from('orders').select('*').eq('id', orderId).maybeSingle();
+      if (dbOrd) order = dbOrd;
+    }
+
+    if (!order) return { ok: false, pickerSynced: false };
+
+    const currentWms = String(order.estado_wms || 'En procesamiento').trim();
+    if (active && !window.isOrderPrepPriorityEligibleStatus(currentWms)) {
+      if (!silent && window.Swal) {
+        Swal.fire({
+          icon: 'info',
+          title: 'Pedido ya preparado o cerrado',
+          html: `La <strong>Prioridad de Preparación</strong> aplica para pedidos en <strong>"En procesamiento"</strong> o <strong>"En preparación"</strong>.<br><br>Este pedido ya se encuentra en estado <strong>"${window.escapeHtml ? window.escapeHtml(currentWms) : currentWms}"</strong>.`,
+          confirmButtonColor: '#dc2626'
+        });
+      }
+      return { ok: false, pickerSynced: false };
+    }
+
+    const cleanReason = active ? String(reason || '').trim() : '';
+    const nowIso = new Date().toISOString();
+    let userEmail = 'admin@stocka.cl';
+    let userId = null;
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.user) {
+        userEmail = session.user.email || userEmail;
+        userId = session.user.id || null;
+      }
+    } catch (_) {}
+
+    const rawKey = order?.raw_shopify_data ? 'raw_shopify_data' :
+                   (order?.raw_woocommerce_data ? 'raw_woocommerce_data' :
+                   (order?.raw_falabella_data ? 'raw_falabella_data' :
+                   (order?.raw_paris_data ? 'raw_paris_data' :
+                   (order?.raw_ripley_data ? 'raw_ripley_data' :
+                   (order?.raw_jumpseller_data ? 'raw_jumpseller_data' :
+                   (order?.raw_tiendanube_data ? 'raw_tiendanube_data' :
+                   (order?.raw_meli_data ? 'raw_meli_data' :
+                   (order?.raw_walmart_data ? 'raw_walmart_data' : 'raw_shopify_data'))))))));
+
+    const priorityMeta = active
+      ? { active: true, reason: cleanReason, set_at: nowIso, set_by: userEmail }
+      : { active: false, reason: '', cleared_at: nowIso, cleared_by: userEmail };
+
+    const existingRaw = (order && order[rawKey] && typeof order[rawKey] === 'object') ? { ...order[rawKey] } : {};
+    existingRaw.preparation_priority = priorityMeta;
+
+    const updatePayload = {
+      [rawKey]: existingRaw,
+      preparation_priority: Boolean(active),
+      preparation_priority_reason: active ? (cleanReason || null) : null,
+      preparation_priority_at: active ? nowIso : null,
+      preparation_priority_by: active ? userEmail : null
+    };
+
+    let { error: updateErr } = await supabase
+      .from('orders')
+      .update(updatePayload)
+      .eq('id', orderId);
+
+    if (updateErr && (updateErr.code === '42703' || String(updateErr.message || '').includes('preparation_priority'))) {
+      const retryRes = await supabase
+        .from('orders')
+        .update({ [rawKey]: existingRaw })
+        .eq('id', orderId);
+      updateErr = retryRes.error;
+    }
+
+    if (updateErr) throw updateErr;
+
+    const memPriorityObj = {
+      active: Boolean(active),
+      reason: cleanReason,
+      setAt: active ? nowIso : null,
+      setBy: active ? userEmail : null
+    };
+
+    window.orderPrepPriorityMap = window.orderPrepPriorityMap || {};
+    window.orderPrepPriorityMap[orderId] = memPriorityObj;
+
+    order[rawKey] = existingRaw;
+    order.preparation_priority = Boolean(active);
+    order.preparation_priority_reason = active ? (cleanReason || null) : null;
+    order.preparation_priority_at = active ? nowIso : null;
+    order.preparation_priority_by = active ? userEmail : null;
+    order._prepPriorityInfo = memPriorityObj;
+    delete order._wmsTags;
+    delete order._wmsSearchIndex;
+
+    // Sincronizar de inmediato en el Sistema Picker si el pedido está en active_orders (especialmente en "En preparación")
+    const pickerSyncRes = await window.syncOrderPrepPriorityToPicker(order, memPriorityObj);
+
+    // Registrar auditoría
+    try {
+      await supabase.from('order_audit_logs').insert({
+        order_id: orderId,
+        user_id: userId,
+        user_email: userEmail,
+        action: active ? 'Prioridad de Preparación Activada (Urgente en Picker)' : 'Prioridad de Preparación Removida',
+        details: {
+          comment: active
+            ? (cleanReason ? `🔥 Pedido marcado con PRIORIDAD DE PREPARACIÓN (Lista destacada en Picker). Motivo: ${cleanReason}` : '🔥 Pedido marcado con PRIORIDAD DE PREPARACIÓN (Lista destacada en Picker)')
+            : 'Prioridad de preparación removida (vuelve a cola normal en Picker)',
+          preparation_priority: Boolean(active),
+          reason: cleanReason,
+          set_at: active ? nowIso : null,
+          set_by: active ? userEmail : null,
+          picker_synced: Boolean(pickerSyncRes.synced)
+        }
+      });
+      if (!skipRender && typeof window.loadOrderAuditLogs === 'function' && window.wmsExpandedOrderIds?.has(orderId)) {
+        window.loadOrderAuditLogs(orderId);
+      }
+    } catch (auditErr) {
+      console.warn('Aviso registrando auditoría de Prioridad de Preparación:', auditErr);
+    }
+
+    if (!skipRender) {
+      if (window.wmsDbCache && typeof window.wmsDbCache.clearCache === 'function') {
+        window.wmsDbCache.clearCache().catch(() => {});
+      }
+      if (typeof window.updateOrderTagFilterOptions === 'function') {
+        window.updateOrderTagFilterOptions();
+      }
+      if (typeof window.applyWmsFiltersAndRender === 'function') {
+        window.applyWmsFiltersAndRender();
+      }
+      if (typeof window.refreshAgendasOrderCell === 'function') {
+        window.refreshAgendasOrderCell(orderId, 'preparation_priority', Boolean(active));
+      }
+      if (window._activeSingleOrderPageId && String(window._activeSingleOrderPageId) === String(orderId) && typeof window.renderSingleOrderPage === 'function') {
+        window.renderSingleOrderPage(orderId, { isAdmin: true });
+      }
+    }
+
+    if (!silent) {
+      const msg = active
+        ? (pickerSyncRes.synced
+            ? '🔥 Prioridad activada y destacada al instante en el Sistema Picker'
+            : '🔥 Prioridad activada (se destacará en Picker al pasar a En preparación)')
+        : (pickerSyncRes.synced
+            ? 'Prioridad removida en Torre de Control y en Sistema Picker'
+            : 'Prioridad de preparación removida');
+      if (window.showToast) {
+        window.showToast(msg, 'success');
+      } else if (window.Swal) {
+        Swal.fire({
+          toast: true,
+          position: 'top-end',
+          icon: 'success',
+          title: msg,
+          showConfirmButton: false,
+          timer: 2500
+        });
+      }
+    }
+
+    return { ok: true, pickerSynced: Boolean(pickerSyncRes.synced) };
+  } catch (err) {
+    console.error('Error guardando Prioridad de Preparación:', err);
+    if (!silent && window.Swal) {
+      Swal.fire('Error', 'No se pudo actualizar la prioridad de preparación: ' + (err.message || err), 'error');
+    }
+    return { ok: false, pickerSynced: false };
+  }
+};
+
+window.openOrderPrepPriorityModal = async function(orderId) {
+  if (!orderId) return;
+  let order = (window.loadedOrders || []).find(o => String(o.id) === String(orderId))
+    || (window.agendasGridState?.filteredOrders || []).find(o => String(o.id) === String(orderId));
+
+  if (!order && window.supabase) {
+    try {
+      const { data: dbOrd } = await supabase.from('orders').select('*').eq('id', orderId).maybeSingle();
+      if (dbOrd) order = dbOrd;
+    } catch (_) {}
+  }
+
+  if (!order) return;
+
+  const esc = (s) => (window.escapeHtml ? window.escapeHtml(String(s ?? '')) : String(s ?? ''));
+  const currentWms = String(order.estado_wms || 'En procesamiento').trim();
+  const orderNum = order.external_order_number || String(order.id).slice(0, 8);
+  const comercio = order.comercio ? ` · ${order.comercio}` : '';
+  const prioInfo = window.getOrderPrepPriorityInfo(order);
+  const isCurrentlyPriority = window.isOrderPrepPriority(order);
+
+  if (!isCurrentlyPriority && !window.isOrderPrepPriorityEligibleStatus(currentWms)) {
+    await Swal.fire({
+      icon: 'info',
+      title: 'Pedido fuera de preparación',
+      html: `
+        <div style="text-align: left; font-size: 0.88rem; line-height: 1.45;">
+          <p>El pedido <strong>#${esc(orderNum)}${esc(comercio)}</strong> se encuentra actualmente en estado <strong>"${esc(currentWms)}"</strong>.</p>
+          <p style="margin-top: 0.5rem; color: var(--color-text-muted);">La <strong>Prioridad de Preparación</strong> aplica para pedidos en <strong>"En procesamiento"</strong> o <strong>"En preparación"</strong> que deban resolverse a la brevedad en el Sistema Picker.</p>
+        </div>
+      `,
+      confirmButtonColor: '#dc2626'
+    });
+    return;
+  }
+
+  const presetReasons = [
+    'Retiro urgente hoy',
+    'Corte de courier próximo',
+    'Cliente esperando / reclamo',
+    'Pedido atrasado / SLA crítico',
+    'Reposición por incidencia',
+    'Instrucción urgente del comercio'
+  ];
+
+  const setAtText = prioInfo.setAt ? new Date(prioInfo.setAt).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' }) : '';
+  const isInPrepNow = currentWms === 'En preparación';
+
+  const modalRes = await Swal.fire({
+    title: `<div style="display:flex; align-items:center; gap:0.5rem; justify-content:center; color:#b91c1c; font-size:1.15rem; font-weight:800;">
+              <i class="${isCurrentlyPriority ? 'ri-fire-fill' : 'ri-flashlight-fill'}" style="font-size:1.4rem; color:#ef4444;"></i>
+              <span>${isCurrentlyPriority ? 'Prioridad de Preparación Activa' : 'Dar Prioridad de Preparación'}</span>
+            </div>`,
+    width: '560px',
+    html: `
+      <div style="text-align: left; font-size: 0.86rem; line-height: 1.42;">
+        <div style="background: ${isCurrentlyPriority ? '#fef2f2' : '#fff7ed'}; border: 1.5px solid ${isCurrentlyPriority ? '#fca5a5' : '#fdba74'}; border-left: 4px solid #dc2626; padding: 0.65rem 0.85rem; border-radius: 6px; margin-bottom: 0.9rem;">
+          <div style="font-weight: 800; color: #991b1b; font-size: 0.9rem;">
+            Pedido #${esc(orderNum)}${esc(comercio)} <span style="font-size: 0.74rem; font-weight: 700; color: #b45309; margin-left: 0.3rem;">(${esc(currentWms)})</span>
+          </div>
+          <div style="font-size: 0.78rem; color: #7f1d1d; margin-top: 0.2rem;">
+            ${isCurrentlyPriority
+              ? `🔥 Este pedido figura como <strong>URGENTE</strong> en la lista destacada del <strong>Sistema Picker</strong>.${(prioInfo.setBy || setAtText) ? `<br><span style="font-size:0.72rem; opacity:0.88;">Activado por ${esc(prioInfo.setBy || 'Admin')}${setAtText ? ' el ' + esc(setAtText) : ''}</span>` : ''}`
+              : (isInPrepNow
+                  ? `Al activar la prioridad, el pedido aparecerá <strong>de inmediato</strong> en la <strong>Lista Destacada de Prioridad</strong> del Sistema Picker (Desktop y Mobile) con alerta visual para los operarios.`
+                  : `El pedido quedará marcado con <strong>Prioridad de Preparación</strong> y entrará automáticamente a la <strong>Lista Destacada de Urgentes</strong> del Sistema Picker en cuanto pase a <strong>"En preparación"</strong>.`)}
+          </div>
+        </div>
+
+        <label style="display: block; font-weight: 700; font-size: 0.8rem; color: var(--color-text-main, #1e293b); margin-bottom: 0.35rem;">
+          Motivo o instrucción para el operario Picker <span style="font-weight: 500; color: var(--color-text-muted);">(opcional, visible en Picker)</span>:
+        </label>
+        <div style="display: flex; flex-wrap: wrap; gap: 0.3rem; margin-bottom: 0.5rem;">
+          ${presetReasons.map(r => `
+            <button type="button" class="wms-prio-preset-chip" data-reason="${esc(r)}" style="background: var(--color-bg, #f1f5f9); border: 1px solid var(--color-border, #cbd5e1); color: var(--color-text-main, #334155); border-radius: 99px; padding: 0.18rem 0.55rem; font-size: 0.72rem; font-weight: 600; cursor: pointer; transition: all 0.15s;">
+              + ${esc(r)}
+            </button>
+          `).join('')}
+        </div>
+        <textarea id="swal-wms-prio-reason" class="wms-input-ctrl" style="width: 100%; min-height: 78px; padding: 0.5rem 0.65rem; font-size: 0.84rem; border-radius: 6px; border: 1.5px solid #ef4444; box-sizing: border-box; resize: vertical; font-family: inherit;" placeholder="Ej: Cliente viene a retirar a las 15:00 hrs / Despachar en primera salida de hoy...">${esc(prioInfo.reason || '')}</textarea>
+      </div>
+    `,
+    showCancelButton: true,
+    showDenyButton: isCurrentlyPriority,
+    confirmButtonText: isCurrentlyPriority
+      ? '<i class="ri-close-circle-line"></i> Quitar Prioridad'
+      : '<i class="ri-fire-fill"></i> Activar Prioridad (Urgente en Picker)',
+    denyButtonText: '<i class="ri-save-line"></i> Actualizar Motivo',
+    cancelButtonText: 'Cancelar',
+    confirmButtonColor: isCurrentlyPriority ? '#475569' : '#dc2626',
+    denyButtonColor: '#ea580c',
+    cancelButtonColor: '#94a3b8',
+    focusConfirm: false,
+    didOpen: () => {
+      const textarea = document.getElementById('swal-wms-prio-reason');
+      document.querySelectorAll('.wms-prio-preset-chip').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const r = btn.getAttribute('data-reason') || '';
+          if (textarea) {
+            textarea.value = r;
+            textarea.focus();
+          }
+        });
+      });
+      if (textarea && !isCurrentlyPriority) {
+        textarea.focus();
+      }
+    },
+    preConfirm: () => {
+      const reasonVal = document.getElementById('swal-wms-prio-reason')?.value?.trim() || '';
+      if (isCurrentlyPriority) {
+        return { action: 'clear', reason: '' };
+      }
+      return { action: 'activate', reason: reasonVal };
+    },
+    preDeny: () => {
+      const reasonVal = document.getElementById('swal-wms-prio-reason')?.value?.trim() || '';
+      return { action: 'update_reason', reason: reasonVal };
+    }
+  });
+
+  if (modalRes.isConfirmed && modalRes.value) {
+    if (modalRes.value.action === 'clear') {
+      await window.saveOrderPrepPriority(orderId, { active: false, reason: '' });
+    } else {
+      await window.saveOrderPrepPriority(orderId, { active: true, reason: modalRes.value.reason });
+    }
+  } else if (modalRes.isDenied && modalRes.value) {
+    await window.saveOrderPrepPriority(orderId, { active: true, reason: modalRes.value.reason });
+  }
+};
+
+window.openBulkPrepPriorityModal = async function() {
+  const ids = Array.from(window.wmsSelectedOrderIds || []);
+  if (ids.length === 0) {
+    if (window.Swal) Swal.fire('Sin selección', 'Selecciona al menos un pedido en la Torre de Control.', 'info');
+    return;
+  }
+
+  const selectedOrders = (window.loadedOrders || []).filter(o => ids.includes(o.id));
+  const eligibleOrders = selectedOrders.filter(o => window.isOrderPrepPriorityEligibleStatus(o.estado_wms));
+  const prioritizedOrders = eligibleOrders.filter(o => window.isOrderPrepPriority(o));
+  const skippedCount = selectedOrders.length - eligibleOrders.length;
+
+  if (eligibleOrders.length === 0) {
+    Swal.fire({
+      icon: 'warning',
+      title: 'Sin pedidos elegibles',
+      html: `Ninguno de los <strong>${selectedOrders.length}</strong> pedidos seleccionados está en <strong>"En procesamiento"</strong> o <strong>"En preparación"</strong>.`,
+      confirmButtonColor: '#dc2626'
+    });
+    return;
+  }
+
+  const allAlreadyPrio = prioritizedOrders.length === eligibleOrders.length && prioritizedOrders.length > 0;
+  const inPrepCount = eligibleOrders.filter(o => String(o.estado_wms || '').trim() === 'En preparación').length;
+
+  const modalRes = await Swal.fire({
+    title: `<div style="display:flex; align-items:center; gap:0.5rem; justify-content:center; color:#b91c1c; font-size:1.12rem; font-weight:800;">
+              <i class="ri-fire-fill" style="color:#ef4444; font-size:1.35rem;"></i>
+              <span>Prioridad de Preparación Masiva (${eligibleOrders.length})</span>
+            </div>`,
+    width: '560px',
+    html: `
+      <div style="text-align: left; font-size: 0.86rem; line-height: 1.42;">
+        <div style="background: #fef2f2; border: 1px solid #fca5a5; border-left: 4px solid #dc2626; padding: 0.65rem 0.85rem; border-radius: 6px; margin-bottom: 0.85rem; color: #7f1d1d;">
+          <div><strong>${eligibleOrders.length}</strong> pedido(s) elegible(s) seleccionados (${prioritizedOrders.length} ya prioritarios · ${inPrepCount} actualmente en Picker).</div>
+          ${skippedCount > 0 ? `<div style="margin-top: 0.25rem; font-size: 0.76rem; color: #991b1b;">* Se omitirán ${skippedCount} pedido(s) ya preparados o cerrados.</div>` : ''}
+        </div>
+        <label style="display: block; font-weight: 700; font-size: 0.8rem; margin-bottom: 0.3rem;">
+          Motivo / instrucción para el Picker (opcional):
+        </label>
+        <input id="swal-bulk-wms-prio-reason" type="text" class="wms-input-ctrl" style="width: 100%; padding: 0.5rem 0.65rem; font-size: 0.84rem; border-radius: 6px; border: 1.5px solid #ef4444; box-sizing: border-box;" placeholder="Ej: Salida urgente / Corte courier / Retiro hoy..." value="" />
+      </div>
+    `,
+    showCancelButton: true,
+    showDenyButton: prioritizedOrders.length > 0 && !allAlreadyPrio,
+    confirmButtonText: allAlreadyPrio
+      ? `<i class="ri-close-circle-line"></i> Quitar Prioridad (${prioritizedOrders.length})`
+      : `<i class="ri-fire-fill"></i> Dar Prioridad (${eligibleOrders.length})`,
+    denyButtonText: `<i class="ri-close-circle-line"></i> Quitar a los ${prioritizedOrders.length} prioritarios`,
+    cancelButtonText: 'Cancelar',
+    confirmButtonColor: allAlreadyPrio ? '#475569' : '#dc2626',
+    denyButtonColor: '#475569',
+    cancelButtonColor: '#94a3b8',
+    preConfirm: () => ({
+      mode: allAlreadyPrio ? 'clear' : 'activate',
+      reason: document.getElementById('swal-bulk-wms-prio-reason')?.value?.trim() || ''
+    }),
+    preDeny: () => ({
+      mode: 'clear',
+      reason: ''
+    })
+  });
+
+  const chosen = modalRes.isConfirmed ? modalRes.value : (modalRes.isDenied ? modalRes.value : null);
+  if (!chosen) return;
+
+  const targets = chosen.mode === 'clear' ? prioritizedOrders : eligibleOrders;
+  if (targets.length === 0) return;
+
+  Swal.fire({
+    title: chosen.mode === 'clear' ? 'Removiendo prioridad...' : 'Activando prioridad en Picker...',
+    html: `<div style="font-size: 0.86rem; color: var(--color-text-muted);">Procesando ${targets.length} pedido(s)...</div>`,
+    allowOutsideClick: false,
+    showConfirmButton: false,
+    didOpen: () => Swal.showLoading()
+  });
+
+  let okCount = 0;
+  let pickerSyncedCount = 0;
+  for (const ord of targets) {
+    const res = await window.saveOrderPrepPriority(
+      ord.id,
+      { active: chosen.mode === 'activate', reason: chosen.reason },
+      { silent: true, skipRender: true }
+    );
+    if (res && res.ok) {
+      okCount++;
+      if (res.pickerSynced) pickerSyncedCount++;
+    }
+  }
+
+  if (window.wmsDbCache && typeof window.wmsDbCache.clearCache === 'function') {
+    window.wmsDbCache.clearCache().catch(() => {});
+  }
+  if (typeof window.updateOrderTagFilterOptions === 'function') {
+    window.updateOrderTagFilterOptions();
+  }
+  if (typeof window.applyWmsFiltersAndRender === 'function') {
+    window.applyWmsFiltersAndRender();
+  }
+
+  Swal.fire({
+    icon: 'success',
+    title: chosen.mode === 'activate' ? '🔥 Prioridad Activada' : 'Prioridad Removida',
+    text: chosen.mode === 'activate'
+      ? `Se marcaron ${okCount} pedido(s) con prioridad de preparación${pickerSyncedCount > 0 ? ` (${pickerSyncedCount} destacados de inmediato en Picker)` : ''}.`
+      : `Se removió la prioridad de ${okCount} pedido(s)${pickerSyncedCount > 0 ? ` (${pickerSyncedCount} actualizados en Picker)` : ''}.`,
+    timer: 2600,
+    showConfirmButton: false
+  });
+};
+
 // Helper para obtener la lista limpia de códigos de barra alternativos (multi-código) de un producto
 window.getProductAlternateBarcodes = function(prod) {
   if (!prod) return [];
@@ -6403,6 +7037,10 @@ window.buildOrderTagsForPicker = function(order) {
     if (t && !tags.includes(t)) tags.push(t);
   };
 
+  if (typeof window.isOrderPrepPriority === 'function' && window.isOrderPrepPriority(order)) {
+    addTag('PRIORIDAD');
+  }
+
   const { platform } = window.resolveOrderPlatformForPicker(order);
   const shipMethod = window.resolveCustomerShippingMethodForPicker(order);
   const shipUpper = shipMethod.toUpperCase();
@@ -6639,6 +7277,10 @@ window.buildPickerOrderMeta = function(order) {
   const coverage = window.resolveOrderCoverageForPicker(order);
   const orderTags = window.buildOrderTagsForPicker(order);
   const { orderSla, hasSla } = window.resolveOrderSlaForPicker(order);
+  const prioInfo = (typeof window.getOrderPrepPriorityInfo === 'function')
+    ? window.getOrderPrepPriorityInfo(order)
+    : { active: Boolean(order?.preparation_priority), reason: order?.preparation_priority_reason || '', setAt: order?.preparation_priority_at || null, setBy: order?.preparation_priority_by || null };
+  const isPrio = Boolean(prioInfo && prioInfo.active);
   return {
     platform: String(platform || 'Manual').slice(0, 100),
     platform_logo: String(platformLogo || 'img/stocka.cap.png').slice(0, 500),
@@ -6647,6 +7289,10 @@ window.buildPickerOrderMeta = function(order) {
     coverage: coverage ? String(coverage).slice(0, 50) : null,
     order_tags: orderTags,
     order_sla: String(orderSla || 'Sin info').slice(0, 120),
+    is_priority: isPrio,
+    priority_reason: isPrio && prioInfo.reason ? String(prioInfo.reason).trim().slice(0, 500) : null,
+    priority_at: isPrio ? (prioInfo.setAt || null) : null,
+    priority_by: isPrio && prioInfo.setBy ? String(prioInfo.setBy).trim().slice(0, 150) : null,
     hasSla,
     isPorPagar
   };
@@ -12161,6 +12807,10 @@ window.fetchWmsOrdersData = async function(dateFrom, dateTo, options = {}) {
         wms_on_hold_reason,
         wms_on_hold_at,
         wms_on_hold_by,
+        preparation_priority,
+        preparation_priority_reason,
+        preparation_priority_at,
+        preparation_priority_by,
         order_items (quantity, product_id, warehouse_id, warehouses (id, name), tag, is_gift, campaign_id, is_picking_request, products (id, sku, name, is_virtual, price, image_url, barcode, barcode_wms, length, width, height, volumen, weight))
       `.replace(/\s+/g, ' ').trim();
 
@@ -12209,7 +12859,15 @@ window.fetchWmsOrdersData = async function(dateFrom, dateTo, options = {}) {
 
         if (res.error) {
           const errMsg = String(res.error.message || '');
-          if (res.error.code === '42703' || errMsg.includes('wms_on_hold') || errMsg.includes('ready_for_pickup_at') || errMsg.includes('closed_snapshot') || errMsg.includes('transport_status_normalized') || errMsg.includes('estado_ruta_optiroute') || errMsg.includes('picker_')) {
+          if (res.error.code === '42703' || errMsg.includes('wms_on_hold') || errMsg.includes('preparation_priority') || errMsg.includes('ready_for_pickup_at') || errMsg.includes('closed_snapshot') || errMsg.includes('transport_status_normalized') || errMsg.includes('estado_ruta_optiroute') || errMsg.includes('picker_')) {
+            if (errMsg.includes('preparation_priority')) {
+              selectStr = selectStr
+                .replace(/,?\s*preparation_priority_reason/g, '')
+                .replace(/,?\s*preparation_priority_at/g, '')
+                .replace(/,?\s*preparation_priority_by/g, '')
+                .replace(/,?\s*preparation_priority/g, '');
+              continue;
+            }
             if (errMsg.includes('wms_on_hold')) {
               selectStr = selectStr
                 .replace(/,?\s*wms_on_hold_reason/g, '')
@@ -12764,10 +13422,12 @@ window.initWmsOrdersRealtimeSync = function() {
               const watchedFields = [
                 'tracking_number', 'tracking_url', 'label_url', 'courier', 'operador',
                 'enviame_delivery_id', 'enviame_status', 'starken_status', 'bluex_status',
-                'lightdata_status', 'estado_wms', 'status', 'shopify_fulfillment_status'
+                'lightdata_status', 'estado_wms', 'status', 'shopify_fulfillment_status',
+                'preparation_priority', 'preparation_priority_reason'
               ];
               const cacheFields = [
                 'agenda', 'sucursal_pickeo', 'periodo_facturacion', 'wms_on_hold',
+                'preparation_priority', 'preparation_priority_reason',
                 'admin_notes', 'picker_status', 'picker_operator', 'categoria_entrega'
               ];
               shouldRefreshRowUi = watchedFields.some(k => updated[k] !== undefined && current[k] !== updated[k]);
@@ -15838,6 +16498,11 @@ async function renderAdminOrders() {
         tags.add('EN ESPERA (BLOQUEADO)');
       }
 
+      // 8d. Prioridad de Preparación en Torre de Control (Urgente en Picker)
+      if (typeof window.isOrderPrepPriority === 'function' && window.isOrderPrepPriority(order)) {
+        tags.add('PRIORIDAD PREPARACIÓN');
+      }
+
       // 9. Sin Stock y Sobredemanda de Stock (Físico < Comprometido + En Mesa)
       const stockAlert = window.checkOrderStockAlert(order);
       if (stockAlert && stockAlert.hasStockAlert) {
@@ -16009,6 +16674,7 @@ async function renderAdminOrders() {
       });
 
       const orderPillTags = [
+        { key: 'PRIORIDAD PREPARACIÓN', label: 'PRIORIDAD PREPARACIÓN (Urgente en Picker)', icon: '🔥' },
         { key: 'EN ESPERA (BLOQUEADO)', label: 'EN ESPERA (No avanzar a preparación)', icon: '⏸️' },
         { key: 'CONSOLIDABLE (<24H)', label: 'CONSOLIDABLE (<24H · Correo + Dirección)', icon: '🔗' },
         { key: 'CONSOLIDADO', label: 'CONSOLIDADO (Envío Unificado)', icon: '📦' },
@@ -16400,13 +17066,13 @@ async function renderAdminOrders() {
         <style>
         /* Estilos para Corte de Tabla y Filas de Pedidos Rezagados (> Rango de Fechas) */
         /* Contraste visual para la barra de tags debajo de cada pedido */
-        .wms-admin-orders-table > tbody > tr.order-badges-row:not(.wms-overdue-badges-row):not(.wms-hold-badges-row) > td {
+        .wms-admin-orders-table > tbody > tr.order-badges-row:not(.wms-overdue-badges-row):not(.wms-hold-badges-row):not(.wms-priority-badges-row) > td {
           background-color: #f4f7fb !important;
           border-top: 1px dashed rgba(148, 163, 184, 0.42) !important;
           border-bottom: 1.5px solid #cbd5e1 !important;
           padding: 0.4rem 1.25rem 0.46rem 3.4rem !important;
         }
-        [data-theme="dark"] .wms-admin-orders-table > tbody > tr.order-badges-row:not(.wms-overdue-badges-row):not(.wms-hold-badges-row) > td {
+        [data-theme="dark"] .wms-admin-orders-table > tbody > tr.order-badges-row:not(.wms-overdue-badges-row):not(.wms-hold-badges-row):not(.wms-priority-badges-row) > td {
           background-color: rgba(15, 23, 42, 0.62) !important;
           border-top: 1px dashed rgba(148, 163, 184, 0.18) !important;
           border-bottom: 1.5px solid #1e293b !important;
@@ -16417,12 +17083,23 @@ async function renderAdminOrders() {
           border-bottom: 1.5px solid rgba(217, 119, 6, 0.35) !important;
           padding: 0.4rem 1.25rem 0.46rem 3.4rem !important;
         }
-        .wms-admin-orders-table > tbody > tr.order-row:hover + tr.order-badges-row:not(.wms-overdue-badges-row):not(.wms-hold-badges-row) > td,
-        .wms-admin-orders-table > tbody > tr.order-badges-row:not(.wms-overdue-badges-row):not(.wms-hold-badges-row):hover > td {
+        .wms-admin-orders-table > tbody > tr.order-badges-row.wms-priority-badges-row > td {
+          background-color: rgba(239, 68, 68, 0.09) !important;
+          border-top: 1px dashed rgba(220, 38, 38, 0.32) !important;
+          border-bottom: 1.5px solid rgba(220, 38, 38, 0.35) !important;
+          padding: 0.4rem 1.25rem 0.46rem 3.4rem !important;
+        }
+        [data-theme="dark"] .wms-admin-orders-table > tbody > tr.order-badges-row.wms-priority-badges-row > td {
+          background-color: rgba(239, 68, 68, 0.13) !important;
+          border-top: 1px dashed rgba(248, 113, 113, 0.28) !important;
+          border-bottom: 1.5px solid rgba(248, 113, 113, 0.32) !important;
+        }
+        .wms-admin-orders-table > tbody > tr.order-row:hover + tr.order-badges-row:not(.wms-overdue-badges-row):not(.wms-hold-badges-row):not(.wms-priority-badges-row) > td,
+        .wms-admin-orders-table > tbody > tr.order-badges-row:not(.wms-overdue-badges-row):not(.wms-hold-badges-row):not(.wms-priority-badges-row):hover > td {
           background-color: #e9eff7 !important;
         }
-        [data-theme="dark"] .wms-admin-orders-table > tbody > tr.order-row:hover + tr.order-badges-row:not(.wms-overdue-badges-row):not(.wms-hold-badges-row) > td,
-        [data-theme="dark"] .wms-admin-orders-table > tbody > tr.order-badges-row:not(.wms-overdue-badges-row):not(.wms-hold-badges-row):hover > td {
+        [data-theme="dark"] .wms-admin-orders-table > tbody > tr.order-row:hover + tr.order-badges-row:not(.wms-overdue-badges-row):not(.wms-hold-badges-row):not(.wms-priority-badges-row) > td,
+        [data-theme="dark"] .wms-admin-orders-table > tbody > tr.order-badges-row:not(.wms-overdue-badges-row):not(.wms-hold-badges-row):not(.wms-priority-badges-row):hover > td {
           background-color: #1b273c !important;
         }
         .wms-admin-orders-table > tbody > tr.order-badges-row .badge {
@@ -16479,7 +17156,7 @@ async function renderAdminOrders() {
           border: 1px solid rgba(249, 115, 22, 0.36) !important;
         }
         /* Red / Rose (#fef2f2, #fee2e2, #ffe4e6, #fff1f2) */
-        [data-theme="dark"] .wms-admin-orders-table :is(.badge, .wms-origin-status-pill, .wms-hold-inline-banner):is([style*="#fef2f2" i], [style*="#fee2e2" i], [style*="#ffe4e6" i], [style*="#fff1f2" i]) {
+        [data-theme="dark"] .wms-admin-orders-table :is(.badge, .wms-origin-status-pill, .wms-hold-inline-banner, .wms-priority-inline-banner):is([style*="#fef2f2" i], [style*="#fee2e2" i], [style*="#ffe4e6" i], [style*="#fff1f2" i]) {
           background: rgba(239, 68, 68, 0.15) !important;
           color: #f87171 !important;
           border: 1px solid rgba(239, 68, 68, 0.36) !important;
@@ -18488,6 +19165,8 @@ window.applyWmsFiltersAndRender = function() {
   };
   let prepMissingPickerCount = 0;
   let procOnHoldCount = 0;
+  let prepPriorityCount = 0;
+  let procPriorityCount = 0;
 
   for (let i = 0; i < baseOrders.length; i++) {
     const o = baseOrders[i];
@@ -18497,6 +19176,10 @@ window.applyWmsFiltersAndRender = function() {
     }
     if (ew === 'En procesamiento' && typeof window.isOrderWmsOnHold === 'function' && window.isOrderWmsOnHold(o)) {
       procOnHoldCount++;
+    }
+    if (typeof window.isOrderPrepPriority === 'function' && window.isOrderPrepPriority(o)) {
+      if (ew === 'En preparación') prepPriorityCount++;
+      else if (ew === 'En procesamiento') procPriorityCount++;
     }
     if (ew === 'En preparación') {
       const pSt = window.getPickerStatusForOrder ? window.getPickerStatusForOrder(o) : null;
@@ -18518,6 +19201,8 @@ window.applyWmsFiltersAndRender = function() {
 
   const isSinRegFilterActive = selectedTag === 'Picker: Sin registro';
   const isHoldFilterActive = selectedTag === 'EN ESPERA (BLOQUEADO)';
+  const isPriorityFilterActive = selectedTag === 'PRIORIDAD PREPARACIÓN';
+  const totalPriorityActiveCount = prepPriorityCount + procPriorityCount;
   const tabs = ['Todos', 'En procesamiento', 'En preparación', 'Pickeado', 'Listo para retiro', 'Despachado', 'Entregado', 'Incidencia', 'Cancelado', 'Archivado'];
   const tabsHtml = tabs.map(tab => {
     const isActive = window.wmsActiveTab === tab;
@@ -18548,6 +19233,11 @@ window.applyWmsFiltersAndRender = function() {
       ? `<span onclick="event.stopPropagation(); window.toggleWmsHoldFilter(event);" style="background: ${isHoldFilterActive ? '#d97706' : '#fffbeb'}; color: ${isHoldFilterActive ? '#ffffff' : '#b45309'}; border: 1px solid ${isHoldFilterActive ? '#b45309' : '#fcd34d'}; padding: 0.12rem 0.42rem; border-radius: 9999px; font-size: 0.68rem; font-weight: 800; display: inline-flex; align-items: center; gap: 0.2rem; box-shadow: 0 1px 3px rgba(217,119,6,0.22); cursor: pointer;" title="⏸️ ${procOnHoldCount} pedido(s) en 'En procesamiento' están EN ESPERA (avance a preparación bloqueado). Clic para filtrarlos."><i class="ri-pause-circle-fill" style="font-size: 0.76rem; color: ${isHoldFilterActive ? '#ffffff' : '#d97706'};"></i> ${procOnHoldCount} en espera</span>`
       : '';
 
+    const prepPriorityPillCount = tab === 'En preparación' ? prepPriorityCount : (tab === 'En procesamiento' ? procPriorityCount : 0);
+    const prepPriorityPillHtml = prepPriorityPillCount > 0
+      ? `<span onclick="event.stopPropagation(); window.togglePrepPriorityFilter(event, '${tab}');" style="background: ${isPriorityFilterActive ? '#dc2626' : '#fef2f2'}; color: ${isPriorityFilterActive ? '#ffffff' : '#b91c1c'}; border: 1px solid ${isPriorityFilterActive ? '#991b1b' : '#fca5a5'}; padding: 0.12rem 0.42rem; border-radius: 9999px; font-size: 0.68rem; font-weight: 800; display: inline-flex; align-items: center; gap: 0.2rem; box-shadow: 0 1px 3px rgba(220,38,38,0.24); cursor: pointer;" title="🔥 ${prepPriorityPillCount} pedido(s) en '${tab}' tienen PRIORIDAD DE PREPARACIÓN (urgentes en Picker). Clic para filtrarlos."><i class="ri-fire-fill" style="font-size: 0.76rem; color: ${isPriorityFilterActive ? '#ffffff' : '#ef4444'};"></i> ${prepPriorityPillCount} prioridad</span>`
+      : '';
+
     const prepMissingAlertPillHtml = (tab === 'En preparación' && prepMissingPickerCount > 0)
       ? `<span onclick="event.stopPropagation(); window.togglePrepMissingPickerFilter(event);" style="background: ${isSinRegFilterActive ? '#dc2626' : '#fef2f2'}; color: ${isSinRegFilterActive ? '#ffffff' : '#dc2626'}; border: 1px solid ${isSinRegFilterActive ? '#b91c1c' : '#fca5a5'}; padding: 0.12rem 0.42rem; border-radius: 9999px; font-size: 0.68rem; font-weight: 800; display: inline-flex; align-items: center; gap: 0.2rem; box-shadow: 0 1px 3px rgba(220,38,38,0.22); cursor: pointer;" title="⚠️ Alerta: ${prepMissingPickerCount} pedido(s) en 'En preparación' tienen 'Picker: Sin registro' (no existen en la bodega física asignada). Clic para filtrarlos."><i class="ri-error-warning-fill" style="font-size: 0.75rem; color: ${isSinRegFilterActive ? '#ffffff' : '#dc2626'};"></i> ${prepMissingPickerCount} sin registro</span>`
       : '';
@@ -18571,10 +19261,26 @@ window.applyWmsFiltersAndRender = function() {
       <button onclick="window.setWmsTab('${tab}')" style="background: ${isActive ? activeBgColor : 'transparent'}; color: ${isActive ? '#ffffff' : 'var(--color-text-main)'}; border: ${isActive ? 'none' : inactiveBorder}; padding: 0.5rem 1rem; border-radius: var(--radius-md); font-weight: 600; font-size: 0.825rem; cursor: pointer; display: flex; align-items: center; gap: 0.45rem; transition: all 0.2s;">
         ${tabLabelHtml}
         <span class="${isActive || tab === 'Entregado' || tab === 'Listo para retiro' ? '' : badgeClass}" style="${isActive ? activeSpanStyle : inactiveSpanStyle}">${count}</span>
-        ${procOnHoldPillHtml}${prepMissingAlertPillHtml}${olderReadyPickupsPillHtml}
+        ${procOnHoldPillHtml}${prepPriorityPillHtml}${prepMissingAlertPillHtml}${olderReadyPickupsPillHtml}
       </button>
     `;
   }).join('');
+
+  const prepPriorityAlertBarHtml = (totalPriorityActiveCount > 0 && (window.wmsActiveTab === 'En preparación' || window.wmsActiveTab === 'En procesamiento' || window.wmsActiveTab === 'Todos' || isPriorityFilterActive))
+    ? `
+      <div style="margin-top: 0.6rem; background: #fef2f2; border: 1px solid #fca5a5; border-left: 4px solid #dc2626; border-radius: var(--radius-sm); padding: 0.45rem 0.8rem; display: flex; align-items: center; justify-content: space-between; gap: 0.65rem; flex-wrap: wrap;">
+        <div style="display: flex; align-items: center; gap: 0.45rem; font-size: 0.78rem; color: #991b1b; line-height: 1.35;">
+          <i class="ri-fire-fill" style="font-size: 1.05rem; color: #dc2626; flex-shrink: 0;"></i>
+          <span><strong>Prioridad de Preparación (Urgente en Picker):</strong> Hay <strong>${totalPriorityActiveCount}</strong> pedido(s) marcados como prioritarios${prepPriorityCount > 0 ? ` (<strong>${prepPriorityCount}</strong> actualmente destacados en la lista urgente del Picker)` : ''}${procPriorityCount > 0 ? ` · ${procPriorityCount} en procesamiento` : ''}.</span>
+        </div>
+        <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+          <button type="button" onclick="window.togglePrepPriorityFilter(event)" class="btn btn-sm" style="background: ${isPriorityFilterActive ? '#dc2626' : '#ffffff'}; color: ${isPriorityFilterActive ? '#ffffff' : '#b91c1c'}; border: 1px solid #ef4444; padding: 0.2rem 0.55rem; font-size: 0.72rem; font-weight: 700; border-radius: 5px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem;">
+            <i class="${isPriorityFilterActive ? 'ri-close-circle-line' : 'ri-fire-fill'}"></i> ${isPriorityFilterActive ? 'Quitar filtro Prioridad' : `Ver los ${totalPriorityActiveCount} prioritarios`}
+          </button>
+        </div>
+      </div>
+    `
+    : '';
 
   const procOnHoldAlertBarHtml = (procOnHoldCount > 0 && (window.wmsActiveTab === 'En procesamiento' || isHoldFilterActive))
     ? `
@@ -18617,6 +19323,7 @@ window.applyWmsFiltersAndRender = function() {
       <div style="display: flex; gap: 0.5rem; border-bottom: 1px solid var(--color-border); padding-bottom: 0.75rem; flex-wrap: wrap;">
         ${tabsHtml}
       </div>
+      ${prepPriorityAlertBarHtml}
       ${procOnHoldAlertBarHtml}
       ${prepMissingAlertBarHtml}
     `;
@@ -19306,6 +20013,13 @@ window.applyWmsFiltersAndRender = function() {
       ? `<button type="button" onclick="event.stopPropagation(); window.openOrderWmsHoldModal('${order.id}')" class="btn-order-wms-hold-trigger" data-order-id="${order.id}" style="background: ${isOrderHeldNow ? '#fffbeb' : 'none'}; border: ${isOrderHeldNow ? '1px solid #f59e0b' : 'none'}; border-radius: 4px; padding: ${isOrderHeldNow ? '0 3px' : '0 2px'}; margin-left: 2px; cursor: pointer; color: ${isOrderHeldNow ? '#d97706' : '#94a3b8'}; font-size: 0.86rem; vertical-align: middle; display: inline-flex; align-items: center;" title="${isOrderHeldNow ? `⛔ EN ESPERA (No avanzar a preparación)${holdInfoForCol?.reason ? ': ' + holdInfoForCol.reason.replace(/"/g, '&quot;') : ''} — Clic para gestionar o liberar` : 'Establecer Pedido en Espera (Bloquear avance a preparación)'}"><i class="${isOrderHeldNow ? 'ri-pause-circle-fill' : 'ri-pause-circle-line'}"></i></button>`
       : '';
 
+    const isOrderPriorityNow = typeof window.isOrderPrepPriority === 'function' && window.isOrderPrepPriority(order);
+    const priorityInfoForCol = isOrderPriorityNow ? window.getOrderPrepPriorityInfo(order) : null;
+    const canShowPriorityTrigger = isOrderPriorityNow || (typeof window.isOrderPrepPriorityEligibleStatus === 'function' && window.isOrderPrepPriorityEligibleStatus(order.estado_wms));
+    const wmsPriorityTriggerBtn = canShowPriorityTrigger
+      ? `<button type="button" onclick="event.stopPropagation(); window.openOrderPrepPriorityModal('${order.id}')" class="btn-order-prep-priority-trigger" data-order-id="${order.id}" style="background: ${isOrderPriorityNow ? '#fef2f2' : 'none'}; border: ${isOrderPriorityNow ? '1px solid #ef4444' : 'none'}; border-radius: 4px; padding: ${isOrderPriorityNow ? '0 3px' : '0 2px'}; margin-left: 2px; cursor: pointer; color: ${isOrderPriorityNow ? '#dc2626' : '#94a3b8'}; font-size: 0.88rem; vertical-align: middle; display: inline-flex; align-items: center;" title="${isOrderPriorityNow ? `🔥 PRIORIDAD DE PREPARACIÓN (Destacado urgente en Picker)${priorityInfoForCol?.reason ? ': ' + priorityInfoForCol.reason.replace(/"/g, '&quot;') : ''} — Clic para gestionar o quitar` : 'Dar Prioridad de Preparación (Destacar en lista urgente del Picker)'}"><i class="${isOrderPriorityNow ? 'ri-fire-fill' : 'ri-fire-line'}"></i></button>`
+      : '';
+
     const safeCustomerRefName = (displayName && displayName !== 'No registrado' && displayName.trim() !== '')
       ? String(displayName).trim()
       : '';
@@ -19314,8 +20028,8 @@ window.applyWmsFiltersAndRender = function() {
       : '';
 
     const orderDisplayId = order.external_order_number 
-      ? `<div style="display:flex; flex-direction:column; gap:0.15rem;"><div style="display:inline-flex; align-items:center;"><span onclick="event.stopPropagation(); window.openWmsOrderModal('${order.id}');" style="font-family: monospace; font-size: 0.8rem; background: var(--color-bg); padding: 0.15rem 0.35rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); letter-spacing: 0.3px; font-weight:600; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; cursor: pointer; color: var(--color-primary);" title="Abrir Ficha Completa del Pedido (${order.external_order_number})">${order.external_order_number}</span>${window.renderCopyFieldBtn ? window.renderCopyFieldBtn(order.external_order_number, 'Número de pedido', 'Copiar número de pedido') : ''}${adminNoteLockBtn}${wmsHoldTriggerBtn}</div> <span style="font-size: 0.7rem; color: var(--color-text-muted);">(${order.id.split('-')[0]})</span>${customerRefSubHtml}</div>` 
-      : `<div style="display:flex; flex-direction:column; gap:0.15rem;"><div style="display:inline-flex; align-items:center;"><span onclick="event.stopPropagation(); window.openWmsOrderModal('${order.id}');" style="font-family: monospace; font-size: 0.8rem; background: var(--color-bg); padding: 0.15rem 0.35rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); letter-spacing: 0.3px; font-weight:600; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; cursor: pointer; color: var(--color-primary);" title="Abrir Ficha Completa del Pedido (${order.id})">${order.id.split('-')[0]}</span>${window.renderCopyFieldBtn ? window.renderCopyFieldBtn(order.id, 'ID de pedido', 'Copiar ID de pedido') : ''}${adminNoteLockBtn}${wmsHoldTriggerBtn}</div>${customerRefSubHtml}</div>`;
+      ? `<div style="display:flex; flex-direction:column; gap:0.15rem;"><div style="display:inline-flex; align-items:center;"><span onclick="event.stopPropagation(); window.openWmsOrderModal('${order.id}');" style="font-family: monospace; font-size: 0.8rem; background: var(--color-bg); padding: 0.15rem 0.35rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); letter-spacing: 0.3px; font-weight:600; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; cursor: pointer; color: var(--color-primary);" title="Abrir Ficha Completa del Pedido (${order.external_order_number})">${order.external_order_number}</span>${window.renderCopyFieldBtn ? window.renderCopyFieldBtn(order.external_order_number, 'Número de pedido', 'Copiar número de pedido') : ''}${adminNoteLockBtn}${wmsHoldTriggerBtn}${wmsPriorityTriggerBtn}</div> <span style="font-size: 0.7rem; color: var(--color-text-muted);">(${order.id.split('-')[0]})</span>${customerRefSubHtml}</div>` 
+      : `<div style="display:flex; flex-direction:column; gap:0.15rem;"><div style="display:inline-flex; align-items:center;"><span onclick="event.stopPropagation(); window.openWmsOrderModal('${order.id}');" style="font-family: monospace; font-size: 0.8rem; background: var(--color-bg); padding: 0.15rem 0.35rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); letter-spacing: 0.3px; font-weight:600; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; cursor: pointer; color: var(--color-primary);" title="Abrir Ficha Completa del Pedido (${order.id})">${order.id.split('-')[0]}</span>${window.renderCopyFieldBtn ? window.renderCopyFieldBtn(order.id, 'ID de pedido', 'Copiar ID de pedido') : ''}${adminNoteLockBtn}${wmsHoldTriggerBtn}${wmsPriorityTriggerBtn}</div>${customerRefSubHtml}</div>`;
 
     // Validar si el courier u operador guardado en el pedido es un operador ignorado (RECIBELO, WELIVERY)
     const orderCourierUpper = (order.courier || '').toUpperCase().trim();
@@ -20464,6 +21178,17 @@ window.applyWmsFiltersAndRender = function() {
       wmsHoldBadgeHtml = `<span id="wms-hold-badge-${order.id}" class="badge wms-order-tag-badge ${isHoldTagActive ? 'wms-tag-active' : ''}" onclick="window.filterByOrderTag('EN ESPERA (BLOQUEADO)', event)" style="background: linear-gradient(90deg, #fffbeb 0%, #fef3c7 100%); color: #991b1b; border: 1.5px solid #f59e0b; font-size: 0.66rem; font-weight: 800; padding: 0.16rem 0.48rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.25rem; width: fit-content; margin-top: 0.25rem; letter-spacing: 0.25px; cursor: pointer; box-shadow: 0 1px 3px rgba(217, 119, 6, 0.25); ${isHoldTagActive ? 'outline: 2px solid #d97706; box-shadow: 0 0 6px rgba(217,119,6,0.55);' : ''}" title="⛔ PEDIDO EN ESPERA — NO AVANZAR DE EN PROCESAMIENTO${safeHoldReasonAttr ? ' | Motivo: ' + safeHoldReasonAttr : ''} (Clic para filtrar todos los pedidos en espera)"><i class="ri-hand-line" style="color: #dc2626; font-size: 0.78rem;"></i> EN ESPERA · NO AVANZAR A PREPARACIÓN${escapedShortReason ? `<span style="font-weight: 700; color: #92400e; border-left: 1px solid #fbbf24; padding-left: 0.28rem; margin-left: 0.1rem;">${escapedShortReason}</span>` : ''} <i class="ri-settings-3-line" onclick="event.stopPropagation(); window.openOrderWmsHoldModal('${order.id}')" title="Gestionar o quitar espera" style="margin-left: 0.12rem; font-size: 0.75rem; color: #b45309;"></i></span>`;
     }
 
+    let wmsPriorityBadgeHtml = '';
+    if (isOrderPriorityNow) {
+      const isPrioTagActive = selectedTag === 'PRIORIDAD PREPARACIÓN';
+      const safePrioReasonAttr = (priorityInfoForCol?.reason || '').replace(/"/g, '&quot;');
+      const shortPrioReason = priorityInfoForCol?.reason
+        ? (priorityInfoForCol.reason.length > 42 ? priorityInfoForCol.reason.slice(0, 40) + '…' : priorityInfoForCol.reason)
+        : '';
+      const escapedShortPrio = window.escapeHtml ? window.escapeHtml(shortPrioReason) : shortPrioReason;
+      wmsPriorityBadgeHtml = `<span id="wms-priority-badge-${order.id}" class="badge wms-order-tag-badge ${isPrioTagActive ? 'wms-tag-active' : ''}" onclick="window.filterByOrderTag('PRIORIDAD PREPARACIÓN', event)" style="background: linear-gradient(90deg, #fef2f2 0%, #ffedd5 100%); color: #b91c1c; border: 1.5px solid #ef4444; font-size: 0.66rem; font-weight: 800; padding: 0.16rem 0.48rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.25rem; width: fit-content; margin-top: 0.25rem; letter-spacing: 0.25px; cursor: pointer; box-shadow: 0 1px 3px rgba(220, 38, 38, 0.25); ${isPrioTagActive ? 'outline: 2px solid #dc2626; box-shadow: 0 0 6px rgba(220,38,38,0.55);' : ''}" title="🔥 PRIORIDAD DE PREPARACIÓN — DESTACADO URGENTE EN PICKER${safePrioReasonAttr ? ' | Motivo: ' + safePrioReasonAttr : ''} (Clic para filtrar todos los prioritarios)"><i class="ri-fire-fill" style="color: #dc2626; font-size: 0.78rem;"></i> PRIORIDAD PREPARACIÓN${escapedShortPrio ? `<span style="font-weight: 700; color: #9a3412; border-left: 1px solid #fca5a5; padding-left: 0.28rem; margin-left: 0.1rem;">${escapedShortPrio}</span>` : ''} <i class="ri-settings-3-line" onclick="event.stopPropagation(); window.openOrderPrepPriorityModal('${order.id}')" title="Gestionar o quitar prioridad" style="margin-left: 0.12rem; font-size: 0.75rem; color: #b91c1c;"></i></span>`;
+    }
+
     const pickerBadgeHtml = window.renderPickerStatusBadge ? window.renderPickerStatusBadge(order) : '';
 
     let stockWarehouseBadgeHtml = '';
@@ -20737,6 +21462,20 @@ window.applyWmsFiltersAndRender = function() {
       const { itemsRowsHtml, rawJsonBtnHtml, rawJsonHeaderBtnHtml, origStatus, originalPlatformStatusHtml, rawStoreTags, customPlatformTagsHtml } = buildOrderDetailExtraVars();
       return `
           <div class="order-detail-container" style="display: flex; flex-direction: column; gap: 1.25rem;">
+            ${isOrderPriorityNow ? `
+              <div style="background: linear-gradient(90deg, #fef2f2 0%, #fff7ed 100%); border: 1.5px solid #ef4444; border-left: 5px solid #dc2626; border-radius: var(--radius-md); padding: 0.75rem 1rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
+                <div style="display: flex; align-items: flex-start; gap: 0.6rem; flex: 1; min-width: 240px;">
+                  <i class="ri-fire-fill" style="color: #dc2626; font-size: 1.35rem; margin-top: 1px; flex-shrink: 0;"></i>
+                  <div style="font-size: 0.84rem; color: #7f1d1d; line-height: 1.4;">
+                    <div style="font-weight: 800; color: #991b1b; font-size: 0.88rem;">🔥 PRIORIDAD DE PREPARACIÓN — DESTACADO EN LISTA URGENTE DEL PICKER</div>
+                    <div>Este pedido está priorizado para resolverse a la brevedad en bodega.${priorityInfoForCol?.reason ? ` <strong>Motivo:</strong> ${window.escapeHtml ? window.escapeHtml(priorityInfoForCol.reason) : priorityInfoForCol.reason}` : ''}</div>
+                  </div>
+                </div>
+                <button type="button" onclick="window.openOrderPrepPriorityModal('${order.id}')" class="btn btn-sm" style="background: #dc2626; color: #ffffff; border: none; padding: 0.32rem 0.75rem; font-size: 0.76rem; font-weight: 700; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem;">
+                  <i class="ri-fire-line"></i> Gestionar / Quitar Prioridad
+                </button>
+              </div>
+            ` : ''}
             ${isOrderHeldNow ? `
               <div style="background: linear-gradient(90deg, #fffbeb 0%, #fef2f2 100%); border: 1.5px solid #f59e0b; border-left: 5px solid #dc2626; border-radius: var(--radius-md); padding: 0.75rem 1rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
                 <div style="display: flex; align-items: flex-start; gap: 0.6rem; flex: 1; min-width: 240px;">
@@ -20881,6 +21620,26 @@ window.applyWmsFiltersAndRender = function() {
                     </div>
                   </div>
                 </div>
+
+                ${canShowPriorityTrigger ? `
+                  <div style="margin-top: 0.55rem; margin-bottom: 0.5rem; background: ${isOrderPriorityNow ? '#fef2f2' : 'var(--color-bg)'}; border: 1px solid ${isOrderPriorityNow ? '#ef4444' : 'var(--color-border)'}; border-left: 3px solid #dc2626; padding: 0.5rem 0.65rem; border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
+                    <div style="font-size: 0.78rem; line-height: 1.3;">
+                      <strong style="color: #b91c1c; display: flex; align-items: center; gap: 0.3rem;">
+                        <i class="${isOrderPriorityNow ? 'ri-fire-fill' : 'ri-fire-line'}"></i>
+                        ${isOrderPriorityNow ? 'Prioridad de Preparación Activa (Picker)' : 'Prioridad de Preparación (Picker)'}
+                      </strong>
+                      <span style="color: var(--color-text-muted); font-size: 0.73rem;">
+                        ${isOrderPriorityNow
+                          ? (priorityInfoForCol?.reason ? `Motivo: ${window.escapeHtml ? window.escapeHtml(priorityInfoForCol.reason) : priorityInfoForCol.reason}` : 'Destacado en la lista urgente del Sistema Picker.')
+                          : 'Destacar este pedido en la lista prioritaria del Picker para resolución inmediata.'}
+                      </span>
+                    </div>
+                    <button type="button" onclick="window.openOrderPrepPriorityModal('${order.id}')" class="btn btn-outline btn-sm" style="padding: 0.18rem 0.5rem; font-size: 0.72rem; font-weight: 700; cursor: pointer; border-color: ${isOrderPriorityNow ? '#475569' : '#dc2626'}; color: ${isOrderPriorityNow ? '#334155' : '#b91c1c'}; background: #ffffff; display: inline-flex; align-items: center; gap: 0.22rem;">
+                      <i class="${isOrderPriorityNow ? 'ri-close-circle-line' : 'ri-fire-fill'}"></i>
+                      ${isOrderPriorityNow ? 'Gestionar / Quitar' : 'Dar Prioridad'}
+                    </button>
+                  </div>
+                ` : ''}
 
                 ${canShowHoldTrigger ? `
                   <div style="margin-top: 0.55rem; margin-bottom: 0.5rem; background: ${isOrderHeldNow ? '#fffbeb' : 'var(--color-bg)'}; border: 1px solid ${isOrderHeldNow ? '#f59e0b' : 'var(--color-border)'}; border-left: 3px solid ${isOrderHeldNow ? '#dc2626' : '#d97706'}; padding: 0.5rem 0.65rem; border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
@@ -21154,7 +21913,7 @@ window.applyWmsFiltersAndRender = function() {
     window._wmsOrderDetailRenderers.set(String(order.id), buildOrderDetailsInnerHtml);
 
     rowsHtml += `
-      <tr id="row-${order.id}" class="order-row ${isOverdueItem ? 'wms-overdue-order-row' : ''} ${isInitiallyExpanded ? 'expanded' : ''}" data-order-id="${order.id}" style="transition: background-color 0.2s; ${isOrderHeldNow ? 'background-color: rgba(245, 158, 11, 0.065); box-shadow: inset 4px 0 0 #d97706;' : ''}">
+      <tr id="row-${order.id}" class="order-row ${isOverdueItem ? 'wms-overdue-order-row' : ''} ${isInitiallyExpanded ? 'expanded' : ''}" data-order-id="${order.id}" style="transition: background-color 0.2s; ${isOrderHeldNow ? 'background-color: rgba(245, 158, 11, 0.065); box-shadow: inset 4px 0 0 #d97706;' : (isOrderPriorityNow ? 'background-color: rgba(239, 68, 68, 0.055); box-shadow: inset 4px 0 0 #dc2626;' : '')}">
         <td style="text-align: center;" onclick="event.stopPropagation()">
           <input type="checkbox" class="wms-order-cb ${isOverdueItem ? 'wms-overdue-cb' : ''}" data-order-id="${order.id}" ${window.wmsSelectedOrderIds.has(order.id) ? 'checked' : ''} onclick="window.toggleWmsOrderSelect(this, '${order.id}', event)" style="width: 15px; height: 15px; accent-color: var(--color-primary); cursor: pointer;">
         </td>
@@ -21237,6 +21996,12 @@ window.applyWmsFiltersAndRender = function() {
                 </select>
               `}
             </div>
+            ${isOrderPriorityNow ? `
+              <div class="wms-priority-inline-banner" onclick="event.stopPropagation(); window.openOrderPrepPriorityModal('${order.id}')" style="display: flex; align-items: center; justify-content: space-between; gap: 0.2rem; background: #fef2f2; color: #b91c1c; border: 1.5px solid #fca5a5; border-left: 3px solid #dc2626; border-radius: 4px; padding: 0.14rem 0.36rem; font-size: 0.64rem; font-weight: 800; cursor: pointer; line-height: 1.15;" title="🔥 PRIORIDAD DE PREPARACIÓN · URGENTE EN PICKER${priorityInfoForCol?.reason ? ' · Motivo: ' + priorityInfoForCol.reason.replace(/"/g, '&quot;') : ''} — Clic para gestionar o quitar prioridad">
+                <span style="display: inline-flex; align-items: center; gap: 0.18rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"><i class="ri-fire-fill" style="color: #dc2626; font-size: 0.74rem; flex-shrink: 0;"></i> PRIORIDAD PICKER · URGENTE</span>
+                <i class="ri-settings-3-line" style="font-size: 0.68rem; color: #b91c1c; flex-shrink: 0;"></i>
+              </div>
+            ` : ''}
             ${isOrderHeldNow ? `
               <div class="wms-hold-inline-banner" onclick="event.stopPropagation(); window.openOrderWmsHoldModal('${order.id}')" style="display: flex; align-items: center; justify-content: space-between; gap: 0.2rem; background: #fef2f2; color: #991b1b; border: 1.5px solid #fca5a5; border-left: 3px solid #dc2626; border-radius: 4px; padding: 0.14rem 0.36rem; font-size: 0.64rem; font-weight: 800; cursor: pointer; line-height: 1.15;" title="⛔ NO AVANZAR DE EN PROCESAMIENTO${holdInfoForCol?.reason ? ' · Motivo: ' + holdInfoForCol.reason.replace(/"/g, '&quot;') : ''} — Clic para gestionar o liberar espera">
                 <span style="display: inline-flex; align-items: center; gap: 0.18rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"><i class="ri-hand-line" style="color: #dc2626; font-size: 0.74rem; flex-shrink: 0;"></i> EN ESPERA · NO AVANZAR</span>
@@ -21254,10 +22019,10 @@ window.applyWmsFiltersAndRender = function() {
         </td>
         <td style="text-align: center; vertical-align: middle;">${periodHtml}</td>
       </tr>
-      <tr id="badges-row-${order.id}" class="order-badges-row ${isOverdueItem ? 'wms-overdue-badges-row' : ''} ${isOrderHeldNow ? 'wms-hold-badges-row' : ''}" style="transition: background-color 0.2s; ${isOrderHeldNow ? 'box-shadow: inset 4px 0 0 #d97706;' : ''}">
+      <tr id="badges-row-${order.id}" class="order-badges-row ${isOverdueItem ? 'wms-overdue-badges-row' : ''} ${isOrderHeldNow ? 'wms-hold-badges-row' : ''} ${(!isOrderHeldNow && isOrderPriorityNow) ? 'wms-priority-badges-row' : ''}" style="transition: background-color 0.2s; ${isOrderHeldNow ? 'box-shadow: inset 4px 0 0 #d97706;' : (isOrderPriorityNow ? 'box-shadow: inset 4px 0 0 #dc2626;' : '')}">
         <td colspan="13" style="padding: 0.4rem 1.25rem 0.46rem 3.4rem; text-align: left;">
           <div style="display:flex; flex-wrap:wrap; gap:0.35rem; align-items:center;">
-            ${wmsHoldBadgeHtml}${isOrderFinalDelivered ? `<span class="badge" style="background-color: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; letter-spacing: 0.25px;" title="Seguimiento cerrado · Snapshot 360° guardado en BD sin nuevas consultas externas"><i class="ri-shield-check-fill" style="color: #059669; font-size: 0.76rem;"></i> FINALIZADO · SNAPSHOT SELLADO</span>` : ''}${overdueRowBadgeHtml}${categoryBadgeHtml}${(window.getConsolidationBadgeHtml ? window.getConsolidationBadgeHtml(order) : '')}${optirouteBadgesHtml}${exportBadgeHtml}${slaBadgeHtml}${packBadgeHtml}${(window.renderOrderCartpaperBoxBadgeHtml ? window.renderOrderCartpaperBoxBadgeHtml(order) : '')}${qtyMismatchBadgeHtml}${editedBadgeHtml}${shipmentBadgeHtml}${pickerBadgeHtml}${stockWarehouseBadgeHtml}${overdemandBadgeHtml}${stockAlertBadgeHtml}${paymentBadgeHtml}${fulfillmentBadgeHtml}${cancelBadgeHtml}${noteBadgeHtml}${adminNoteBadgeHtml}${(window.renderOrderStoxContactBadgeHtml ? window.renderOrderStoxContactBadgeHtml(order) : '')}${(window.getSplitBadgeHtml ? window.getSplitBadgeHtml(order) : '')}${(window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(order) : '')}
+            ${wmsPriorityBadgeHtml}${wmsHoldBadgeHtml}${isOrderFinalDelivered ? `<span class="badge" style="background-color: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; letter-spacing: 0.25px;" title="Seguimiento cerrado · Snapshot 360° guardado en BD sin nuevas consultas externas"><i class="ri-shield-check-fill" style="color: #059669; font-size: 0.76rem;"></i> FINALIZADO · SNAPSHOT SELLADO</span>` : ''}${overdueRowBadgeHtml}${categoryBadgeHtml}${(window.getConsolidationBadgeHtml ? window.getConsolidationBadgeHtml(order) : '')}${optirouteBadgesHtml}${exportBadgeHtml}${slaBadgeHtml}${packBadgeHtml}${(window.renderOrderCartpaperBoxBadgeHtml ? window.renderOrderCartpaperBoxBadgeHtml(order) : '')}${qtyMismatchBadgeHtml}${editedBadgeHtml}${shipmentBadgeHtml}${pickerBadgeHtml}${stockWarehouseBadgeHtml}${overdemandBadgeHtml}${stockAlertBadgeHtml}${paymentBadgeHtml}${fulfillmentBadgeHtml}${cancelBadgeHtml}${noteBadgeHtml}${adminNoteBadgeHtml}${(window.renderOrderStoxContactBadgeHtml ? window.renderOrderStoxContactBadgeHtml(order) : '')}${(window.getSplitBadgeHtml ? window.getSplitBadgeHtml(order) : '')}${(window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(order) : '')}
           </div>
         </td>
       </tr>
@@ -22428,6 +23193,9 @@ function renderWmsBulkActionsBar() {
           <option value="Archivado">Archivado</option>
         </select>
         <button onclick="window.applyBulkWmsStatus()" class="btn btn-accent" style="background: var(--color-primary); color: white; font-weight: 600; padding: 0.25rem 0.75rem; font-size: 0.85rem; box-shadow: none; border: none; cursor: pointer; border-radius: var(--radius-sm);">Aplicar</button>
+        <button onclick="window.openBulkPrepPriorityModal()" class="btn" style="background: #dc2626; color: white; font-weight: 700; padding: 0.25rem 0.75rem; font-size: 0.82rem; border: 1px solid rgba(255,255,255,0.35); cursor: pointer; border-radius: var(--radius-sm); display: inline-flex; align-items: center; gap: 0.3rem; box-shadow: 0 2px 4px rgba(0,0,0,0.18);" title="Dar o quitar Prioridad de Preparación masivamente (destacar en la lista urgente del Sistema Picker)">
+          <i class="ri-fire-fill"></i> Prioridad Picker
+        </button>
         <button onclick="window.openBulkWmsHoldModal()" class="btn" style="background: #d97706; color: white; font-weight: 700; padding: 0.25rem 0.75rem; font-size: 0.82rem; border: 1px solid rgba(255,255,255,0.35); cursor: pointer; border-radius: var(--radius-sm); display: inline-flex; align-items: center; gap: 0.3rem; box-shadow: 0 2px 4px rgba(0,0,0,0.18);" title="Establecer o liberar masivamente el estado EN ESPERA (bloquear avance a preparación) de los pedidos seleccionados">
           <i class="ri-pause-circle-fill"></i> En Espera
         </button>
@@ -109754,7 +110522,11 @@ window.propagateOrderUpdateToPicker = async function(order, options = {}) {
         payment_status: pickerMeta.payment_status,
         coverage: pickerMeta.coverage,
         order_tags: pickerMeta.order_tags,
-        order_sla: pickerMeta.order_sla
+        order_sla: pickerMeta.order_sla,
+        is_priority: Boolean(pickerMeta.is_priority),
+        priority_reason: pickerMeta.priority_reason || null,
+        priority_at: pickerMeta.priority_at || null,
+        priority_by: pickerMeta.priority_by || null
       } : {})
     };
 
@@ -109963,7 +110735,11 @@ window.propagateOrderUpdateToPicker = async function(order, options = {}) {
       payment_status: propPickerMeta.payment_status,
       coverage: propPickerMeta.coverage,
       order_tags: propPickerMeta.order_tags,
-      order_sla: propPickerMeta.order_sla
+      order_sla: propPickerMeta.order_sla,
+      is_priority: Boolean(propPickerMeta.is_priority),
+      priority_reason: propPickerMeta.priority_reason || null,
+      priority_at: propPickerMeta.priority_at || null,
+      priority_by: propPickerMeta.priority_by || null
     });
   }
 
@@ -110075,7 +110851,7 @@ window.sendSingleOrderToPicker = async function(order, options = {}) {
     try {
       const { data: freshOrder } = await supabase
         .from('orders')
-        .select('id, external_order_number, external_platform, origen, status, payment_status, categoria_entrega, comercio, tracking_number, operador, courier, agenda, sucursal_pickeo, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement, raw_lightdata_data, raw_shopify_data, raw_meli_data, raw_woocommerce_data, raw_jumpseller_data, raw_tiendanube_data, raw_falabella_data, raw_paris_data, raw_ripley_data, raw_walmart_data, cantidad, item, sku, shipping_method')
+        .select('id, external_order_number, external_platform, origen, status, payment_status, categoria_entrega, comercio, tracking_number, operador, courier, agenda, sucursal_pickeo, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement, raw_lightdata_data, raw_shopify_data, raw_meli_data, raw_woocommerce_data, raw_jumpseller_data, raw_tiendanube_data, raw_falabella_data, raw_paris_data, raw_ripley_data, raw_walmart_data, cantidad, item, sku, shipping_method, preparation_priority, preparation_priority_reason, preparation_priority_at, preparation_priority_by')
         .eq('id', order.id)
         .maybeSingle();
       if (freshOrder) {
@@ -110441,7 +111217,21 @@ window.sendSingleOrderToPicker = async function(order, options = {}) {
     : null;
   const sendPickerMeta = window.buildPickerOrderMeta
     ? window.buildPickerOrderMeta({ ...order, operador: cleanOperator })
-    : { platform: 'Manual', platform_logo: 'img/stocka.cap.png', shipping_method: '', payment_status: 'PAGADO', coverage: null, order_tags: [], order_sla: 'Sin info' };
+    : { platform: 'Manual', platform_logo: 'img/stocka.cap.png', shipping_method: '', payment_status: 'PAGADO', coverage: null, order_tags: [], order_sla: 'Sin info', is_priority: false, priority_reason: null, priority_at: null, priority_by: null };
+
+  if (isConsolidatedGroupPrimary && Array.isArray(consGroup?.secondaryOrders) && consGroup.secondaryOrders.length > 0 && !sendPickerMeta.is_priority) {
+    const prioChild = consGroup.secondaryOrders.find(sec => window.getOrderPrepPriorityInfo && window.getOrderPrepPriorityInfo(sec).active);
+    if (prioChild) {
+      const childPrioInfo = window.getOrderPrepPriorityInfo(prioChild);
+      sendPickerMeta.is_priority = true;
+      sendPickerMeta.priority_reason = childPrioInfo.reason || null;
+      sendPickerMeta.priority_at = childPrioInfo.setAt || null;
+      sendPickerMeta.priority_by = childPrioInfo.setBy || null;
+      const tagsArr = Array.isArray(sendPickerMeta.order_tags) ? [...sendPickerMeta.order_tags] : [];
+      if (!tagsArr.includes('PRIORIDAD')) tagsArr.unshift('PRIORIDAD');
+      sendPickerMeta.order_tags = tagsArr;
+    }
+  }
 
   if (isConsolidatedGroupPrimary && perOrderUnitCounts.length > 1) {
     const consTagLabel = `🔗 CONSOLIDADO (${perOrderUnitCounts.map(p => '#' + p.folio.replace(/^#/, '')).join(' + ')})`;
@@ -110541,7 +111331,11 @@ window.sendSingleOrderToPicker = async function(order, options = {}) {
       payment_status: sendPickerMeta.payment_status,
       coverage: sendPickerMeta.coverage,
       order_tags: sendPickerMeta.order_tags,
-      order_sla: sendPickerMeta.order_sla
+      order_sla: sendPickerMeta.order_sla,
+      is_priority: Boolean(sendPickerMeta.is_priority),
+      priority_reason: sendPickerMeta.priority_reason || null,
+      priority_at: sendPickerMeta.priority_at || null,
+      priority_by: sendPickerMeta.priority_by || null
     });
   }
 
@@ -110589,7 +111383,11 @@ window.sendSingleOrderToPicker = async function(order, options = {}) {
       payment_status: sendPickerMeta.payment_status,
       coverage: sendPickerMeta.coverage,
       order_tags: sendPickerMeta.order_tags,
-      order_sla: sendPickerMeta.order_sla
+      order_sla: sendPickerMeta.order_sla,
+      is_priority: Boolean(sendPickerMeta.is_priority),
+      priority_reason: sendPickerMeta.priority_reason || null,
+      priority_at: sendPickerMeta.priority_at || null,
+      priority_by: sendPickerMeta.priority_by || null
     });
   }
 

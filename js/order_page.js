@@ -2512,6 +2512,10 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
       wms_on_hold_reason,
       wms_on_hold_at,
       wms_on_hold_by,
+      preparation_priority,
+      preparation_priority_reason,
+      preparation_priority_at,
+      preparation_priority_by,
       order_items (
         id,
         quantity,
@@ -2525,7 +2529,7 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
       )
     `.replace(/\s+/g, ' ').trim();
 
-    const stripNewSnapshotCols = (cols) => cols.replace(/,\s*(picker_status|picker_operator|picker_scanned_label|picker_last_synced_at|picker_history_snapshot|closed_snapshot|tracking_history|transport_status_normalized|dispatched_at|delivered_at|closed_at|closed_by_automation|is_consolidated|consolidated_into_order_id|wms_on_hold_reason|wms_on_hold_at|wms_on_hold_by|wms_on_hold)/g, '');
+    const stripNewSnapshotCols = (cols) => cols.replace(/,\s*(picker_status|picker_operator|picker_scanned_label|picker_last_synced_at|picker_history_snapshot|closed_snapshot|tracking_history|transport_status_normalized|dispatched_at|delivered_at|closed_at|closed_by_automation|is_consolidated|consolidated_into_order_id|wms_on_hold_reason|wms_on_hold_at|wms_on_hold_by|wms_on_hold|preparation_priority_reason|preparation_priority_at|preparation_priority_by|preparation_priority)/g, '');
 
     let orderData = null;
     if (isUuid(cleanRef)) {
@@ -3069,6 +3073,9 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
     const isOrderOnHoldPage = isAdmin && typeof window.isOrderWmsOnHold === 'function' && window.isOrderWmsOnHold(orderData);
     const orderHoldInfoPage = isOrderOnHoldPage && typeof window.getOrderWmsHoldInfo === 'function' ? window.getOrderWmsHoldInfo(orderData) : null;
     const canToggleHoldPage = isAdmin && !isOrderDeliveredClosed && (isOrderOnHoldPage || String(orderData.estado_wms || 'En procesamiento').trim() === 'En procesamiento');
+    const isOrderPriorityPage = isAdmin && typeof window.isOrderPrepPriority === 'function' && window.isOrderPrepPriority(orderData);
+    const orderPriorityInfoPage = isOrderPriorityPage && typeof window.getOrderPrepPriorityInfo === 'function' ? window.getOrderPrepPriorityInfo(orderData) : null;
+    const canTogglePriorityPage = isAdmin && !isOrderDeliveredClosed && (isOrderPriorityPage || (typeof window.isOrderPrepPriorityEligibleStatus === 'function' && window.isOrderPrepPriorityEligibleStatus(orderData.estado_wms)));
     const categoriaEffective = window.getOrderEffectiveCategoriaEntrega
       ? window.getOrderEffectiveCategoriaEntrega(orderData)
       : (orderData.categoria_entrega || 'DISTRIBUCIÓN');
@@ -3476,6 +3483,11 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
                       }).join('')}
                   </select>
                 </div>
+                ${canTogglePriorityPage ? `
+                  <button type="button" onclick="window.openOrderPrepPriorityModal('${orderData.id}')" class="sop-btn" style="background: ${isOrderPriorityPage ? '#dc2626' : '#fef2f2'}; color: ${isOrderPriorityPage ? '#ffffff' : '#b91c1c'}; border: 1.5px solid #ef4444; font-weight: 800;">
+                    <i class="${isOrderPriorityPage ? 'ri-fire-fill' : 'ri-fire-line'}"></i> ${isOrderPriorityPage ? 'Prioridad Activa' : 'Prioridad Picker'}
+                  </button>
+                ` : ''}
                 ${canToggleHoldPage ? `
                   <button type="button" onclick="window.openOrderWmsHoldModal('${orderData.id}')" class="sop-btn" style="background: ${isOrderOnHoldPage ? '#059669' : '#fffbeb'}; color: ${isOrderOnHoldPage ? '#ffffff' : '#b45309'}; border: 1.5px solid ${isOrderOnHoldPage ? '#047857' : '#f59e0b'}; font-weight: 800;">
                     <i class="${isOrderOnHoldPage ? 'ri-play-circle-line' : 'ri-pause-circle-fill'}"></i> ${isOrderOnHoldPage ? 'Quitar Espera' : 'Poner en Espera'}
@@ -3503,6 +3515,20 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
             </div>
           </div>
 
+          ${isOrderPriorityPage ? `
+            <div style="margin-bottom: 1rem; background: linear-gradient(90deg, #fef2f2 0%, #fff7ed 100%); border: 1.5px solid #ef4444; border-left: 5px solid #dc2626; border-radius: 10px; padding: 0.85rem 1.1rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
+              <div style="display: flex; align-items: flex-start; gap: 0.65rem; flex: 1; min-width: 240px;">
+                <i class="ri-fire-fill" style="color: #dc2626; font-size: 1.4rem; margin-top: 1px;"></i>
+                <div style="font-size: 0.85rem; color: #7f1d1d; line-height: 1.4;">
+                  <div style="font-weight: 800; color: #991b1b; font-size: 0.92rem;">🔥 PRIORIDAD DE PREPARACIÓN — DESTACADO URGENTE EN PICKER</div>
+                  <div>Este pedido está marcado para resolverse a la brevedad en bodega.${orderPriorityInfoPage?.reason ? ` <strong>Motivo:</strong> ${escapeHtmlSafe(orderPriorityInfoPage.reason)}` : ''}</div>
+                </div>
+              </div>
+              <button type="button" onclick="window.openOrderPrepPriorityModal('${orderData.id}')" class="sop-btn" style="background: #dc2626; color: #ffffff; border: none; font-weight: 700;">
+                <i class="ri-fire-line"></i> Gestionar / Quitar Prioridad
+              </button>
+            </div>
+          ` : ''}
           ${isOrderOnHoldPage ? `
             <div style="margin-bottom: 1rem; background: linear-gradient(90deg, #fffbeb 0%, #fef2f2 100%); border: 1.5px solid #f59e0b; border-left: 5px solid #dc2626; border-radius: 10px; padding: 0.85rem 1.1rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
               <div style="display: flex; align-items: flex-start; gap: 0.65rem; flex: 1; min-width: 240px;">

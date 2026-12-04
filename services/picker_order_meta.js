@@ -460,12 +460,63 @@ function resolveOrderCoverage(order) {
   return null;
 }
 
+function resolveOrderPreparationPriority(order) {
+  if (!order) return { is_priority: false, priority_reason: null, priority_at: null, priority_by: null };
+  if (order.preparation_priority === true) {
+    return {
+      is_priority: true,
+      priority_reason: order.preparation_priority_reason ? String(order.preparation_priority_reason).trim().slice(0, 500) : null,
+      priority_at: order.preparation_priority_at || null,
+      priority_by: order.preparation_priority_by ? String(order.preparation_priority_by).trim().slice(0, 150) : null
+    };
+  }
+  const rawPayloads = [
+    order.raw_shopify_data,
+    order.raw_woocommerce_data,
+    order.raw_meli_data,
+    order.raw_falabella_data,
+    order.raw_paris_data,
+    order.raw_ripley_data,
+    order.raw_jumpseller_data,
+    order.raw_tiendanube_data,
+    order.raw_walmart_data,
+    order.raw_lightdata_data
+  ];
+  for (const raw of rawPayloads) {
+    if (raw && typeof raw === 'object' && raw.preparation_priority !== undefined) {
+      if (typeof raw.preparation_priority === 'object' && raw.preparation_priority !== null && raw.preparation_priority.active) {
+        return {
+          is_priority: true,
+          priority_reason: raw.preparation_priority.reason ? String(raw.preparation_priority.reason).trim().slice(0, 500) : null,
+          priority_at: raw.preparation_priority.set_at || raw.preparation_priority.setAt || null,
+          priority_by: raw.preparation_priority.set_by || raw.preparation_priority.setBy || null
+        };
+      }
+      if (raw.preparation_priority === true) {
+        return {
+          is_priority: true,
+          priority_reason: raw.preparation_priority_reason ? String(raw.preparation_priority_reason).trim().slice(0, 500) : null,
+          priority_at: null,
+          priority_by: null
+        };
+      }
+    }
+  }
+  return { is_priority: false, priority_reason: null, priority_at: null, priority_by: null };
+}
+
 function buildOrderTagsForPicker(order) {
   if (!order) return [];
   const tags = [];
   const addTag = (t) => {
     if (t && !tags.includes(t)) tags.push(t);
   };
+
+  // 00. Etiqueta de Prioridad de Preparación
+  const prepPrio = resolveOrderPreparationPriority(order);
+  if (prepPrio.is_priority) {
+    addTag('PRIORIDAD');
+  }
 
   // 0. Etiqueta de Consolidado (<24h)
   const rawShopCons = (order.raw_shopify_data && typeof order.raw_shopify_data === 'object') ? order.raw_shopify_data : {};
@@ -718,6 +769,7 @@ function buildPickerOrderMeta(order) {
   const coverage = resolveOrderCoverage(order);
   const orderTags = buildOrderTagsForPicker(order);
   const { orderSla, hasSla } = resolveOrderSla(order);
+  const prepPrio = resolveOrderPreparationPriority(order);
 
   return {
     platform: String(platform || 'Manual').slice(0, 100),
@@ -727,6 +779,10 @@ function buildPickerOrderMeta(order) {
     coverage: coverage ? String(coverage).slice(0, 50) : null,
     order_tags: orderTags,
     order_sla: String(orderSla || 'Sin info').slice(0, 120),
+    is_priority: Boolean(prepPrio.is_priority),
+    priority_reason: prepPrio.priority_reason,
+    priority_at: prepPrio.priority_at,
+    priority_by: prepPrio.priority_by,
     hasSla,
     isPorPagar
   };
@@ -737,6 +793,7 @@ module.exports = {
   CHILE_ALL_COMUNAS_SET,
   resolveOrderPlatform,
   resolveOrderSla,
+  resolveOrderPreparationPriority,
   resolveCustomerShippingMethod,
   resolveEffectiveCategoriaEntrega,
   resolveOrderPaymentInfo,

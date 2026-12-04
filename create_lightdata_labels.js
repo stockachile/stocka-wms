@@ -463,7 +463,11 @@ async function sendSingleOrderToPicker(order) {
       payment_status: orderMeta.payment_status,
       coverage: orderMeta.coverage,
       order_tags: orderMeta.order_tags,
-      order_sla: orderMeta.order_sla
+      order_sla: orderMeta.order_sla,
+      is_priority: Boolean(orderMeta.is_priority),
+      priority_reason: orderMeta.priority_reason || null,
+      priority_at: orderMeta.priority_at || null,
+      priority_by: orderMeta.priority_by || null
     };
     if (hasPickingReq) {
       updPayload.has_picking_requests = true;
@@ -584,7 +588,11 @@ async function sendSingleOrderToPicker(order) {
       payment_status: orderMeta.payment_status,
       coverage: orderMeta.coverage,
       order_tags: orderMeta.order_tags,
-      order_sla: orderMeta.order_sla
+      order_sla: orderMeta.order_sla,
+      is_priority: Boolean(orderMeta.is_priority),
+      priority_reason: orderMeta.priority_reason || null,
+      priority_at: orderMeta.priority_at || null,
+      priority_by: orderMeta.priority_by || null
     });
   }
 

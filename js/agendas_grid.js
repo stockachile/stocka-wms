@@ -1157,12 +1157,19 @@
         ? String(window.getOrderWmsHoldInfo(order).reason || '').replace(/"/g, '&quot;')
         : '';
 
+      const isPrioMini = typeof window.isOrderPrepPriority === 'function' && window.isOrderPrepPriority(order);
+      const canPrioMini = isPrioMini || (typeof window.isOrderPrepPriorityEligibleStatus === 'function' && window.isOrderPrepPriorityEligibleStatus(order.estado_wms));
+      const prioMiniTip = isPrioMini && typeof window.getOrderPrepPriorityInfo === 'function'
+        ? String(window.getOrderPrepPriorityInfo(order).reason || '').replace(/"/g, '&quot;')
+        : '';
+
       return `
         <div class="excel-cell-content" style="font-family: monospace; font-weight: 700; color: var(--color-primary, #6366f1); white-space: nowrap; font-size: 0.76rem; display: flex; align-items: center; justify-content: space-between; gap: 0.25rem; width: 100%; cursor: pointer;" title="Abrir Ficha Completa del Pedido (#${rawVal})" onclick="if(window.openWmsOrderModal){window.openWmsOrderModal('${orderIdStr}'); event.stopPropagation();}">
           <span style="text-decoration: underline; text-underline-offset: 2px; overflow: hidden; text-overflow: ellipsis;">${rawVal}</span>
           <div style="display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0;">
             ${consolidateMiniBadgeHtml}
             ${stockMiniBadgeHtml}
+            ${canPrioMini ? `<button type="button" onclick="event.stopPropagation(); if(window.openOrderPrepPriorityModal){window.openOrderPrepPriorityModal('${orderIdStr}');}" class="btn-order-prep-priority-trigger" data-order-id="${orderIdStr}" style="background: none; border: none; padding: 0 1px; cursor: pointer; color: ${isPrioMini ? '#dc2626' : 'rgba(148, 163, 184, 0.65)'}; font-size: 0.86rem; display: inline-flex; align-items: center;" title="${isPrioMini ? `🔥 PRIORIDAD DE PREPARACIÓN (Urgente en Picker)${prioMiniTip ? ': ' + prioMiniTip : ''}` : 'Dar Prioridad de Preparación (Urgente en Picker)'}"><i class="${isPrioMini ? 'ri-fire-fill' : 'ri-fire-line'}"></i></button>` : ''}
             ${canHoldMini ? `<button type="button" onclick="event.stopPropagation(); if(window.openOrderWmsHoldModal){window.openOrderWmsHoldModal('${orderIdStr}');}" class="btn-order-wms-hold-trigger" data-order-id="${orderIdStr}" style="background: none; border: none; padding: 0 1px; cursor: pointer; color: ${isHeldMini ? '#d97706' : 'rgba(148, 163, 184, 0.65)'}; font-size: 0.84rem; display: inline-flex; align-items: center;" title="${isHeldMini ? `⛔ EN ESPERA (No avanzar a preparación)${holdMiniTip ? ': ' + holdMiniTip : ''}` : 'Poner pedido En Espera'}"><i class="${isHeldMini ? 'ri-pause-circle-fill' : 'ri-pause-circle-line'}"></i></button>` : ''}
             <button type="button" onclick="event.stopPropagation(); if(window.openOrderAdminNoteModal){window.openOrderAdminNoteModal('${orderIdStr}');}" class="btn-order-admin-note-trigger" data-order-id="${orderIdStr}" style="background: none; border: none; padding: 0 1px; cursor: pointer; color: ${hasNote ? '#4f46e5' : 'rgba(148, 163, 184, 0.65)'}; font-size: 0.82rem; display: inline-flex; align-items: center; transition: color 0.15s ease;" title="${hasNote ? `Nota Interna Admin: ${safeNote} (Clic para ver/editar)` : 'Añadir Nota Interna Admin'}">
               <i class="${hasNote ? 'ri-lock-2-fill' : 'ri-lock-2-line'}"></i>
@@ -3491,8 +3498,8 @@
       }
     }
 
-    // Si es admin_notes o wms_on_hold, actualizar la celda de numero_pedido (y estado_wms para espera)
-    if (targetColKey === 'admin_notes' || colKey === 'admin_notes' || targetColKey === 'wms_on_hold' || colKey === 'wms_on_hold') {
+    // Si es admin_notes, wms_on_hold o preparation_priority, actualizar la celda de numero_pedido (y estado_wms para espera)
+    if (targetColKey === 'admin_notes' || colKey === 'admin_notes' || targetColKey === 'wms_on_hold' || colKey === 'wms_on_hold' || targetColKey === 'preparation_priority' || colKey === 'preparation_priority') {
       let numCell = document.querySelector(`.excel-cell[data-order-id="${idStr}"][data-col-key="numero_pedido"]`);
       if (!numCell) {
         const numCells = document.querySelectorAll(`.excel-cell[data-col-key="numero_pedido"]`);

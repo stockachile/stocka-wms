@@ -474,6 +474,10 @@ async function run() {
         picking_request_status,
         is_consolidated,
         consolidated_into_order_id,
+        preparation_priority,
+        preparation_priority_reason,
+        preparation_priority_at,
+        preparation_priority_by,
         raw_shopify_data,
         raw_woocommerce_data,
         raw_meli_data,
@@ -537,6 +541,7 @@ async function run() {
               comercio, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement,
               shipping_method, courier, tracking_number, categoria_entrega, estado_wms, agenda, sucursal_pickeo, operador,
               has_picking_request, picking_request_status, is_consolidated, consolidated_into_order_id,
+              preparation_priority, preparation_priority_reason, preparation_priority_at, preparation_priority_by,
               raw_shopify_data, raw_woocommerce_data, raw_meli_data, raw_jumpseller_data, raw_tiendanube_data,
               raw_falabella_data, raw_paris_data, raw_ripley_data, raw_walmart_data, raw_lightdata_data,
               order_items (quantity, product_id, tag, is_gift, campaign_id, is_picking_request, products(id, comercio, sku, name, price, image_url, options, is_virtual, barcode, barcode_wms, send_barcode_to_picker, send_barcode_wms_to_picker, picking_match_strict, alias, send_alias_to_picker, color, talla, variable_1, variable_2, woocommerce_product_id, woocommerce_variation_id, tiendanube_product_id, tiendanube_variant_id, jumpseller_product_id, jumpseller_variant_id, raw_paris_data, raw_falabella_data, raw_jumpseller_data, raw_tiendanube_data, raw_woocommerce_data, raw_meli_data, raw_ripley_data))
@@ -593,6 +598,15 @@ async function run() {
       const allGroupOrders = [primaryOrder, ...secondaryOrders];
       if (isCons && allGroupOrders.length > 1) {
         primaryOrder._consolidated_folios = allGroupOrders.map(o => '#' + String(o.external_order_number || o.id || '').replace(/^#/, '').trim());
+        if (!primaryOrder.preparation_priority) {
+          const prioSub = secondaryOrders.find(o => o && o.preparation_priority === true);
+          if (prioSub) {
+            primaryOrder.preparation_priority = true;
+            primaryOrder.preparation_priority_reason = prioSub.preparation_priority_reason || null;
+            primaryOrder.preparation_priority_at = prioSub.preparation_priority_at || null;
+            primaryOrder.preparation_priority_by = prioSub.preparation_priority_by || null;
+          }
+        }
       }
 
       return {
@@ -1303,7 +1317,11 @@ async function run() {
               payment_status: orderMeta.payment_status,
               coverage: orderMeta.coverage,
               order_tags: orderMeta.order_tags,
-              order_sla: orderMeta.order_sla
+              order_sla: orderMeta.order_sla,
+              is_priority: Boolean(orderMeta.is_priority),
+              priority_reason: orderMeta.priority_reason || null,
+              priority_at: orderMeta.priority_at || null,
+              priority_by: orderMeta.priority_by || null
             });
           });
 
@@ -1396,6 +1414,18 @@ async function run() {
             }
             if ((pi.order_sla || 'Sin info') !== (orderMeta.order_sla || 'Sin info')) {
               rowPatch.order_sla = orderMeta.order_sla;
+            }
+            if (Boolean(pi.is_priority) !== Boolean(orderMeta.is_priority)) {
+              rowPatch.is_priority = Boolean(orderMeta.is_priority);
+            }
+            if ((pi.priority_reason || null) !== (orderMeta.priority_reason || null)) {
+              rowPatch.priority_reason = orderMeta.priority_reason || null;
+            }
+            if ((pi.priority_at || null) !== (orderMeta.priority_at || null)) {
+              rowPatch.priority_at = orderMeta.priority_at || null;
+            }
+            if ((pi.priority_by || null) !== (orderMeta.priority_by || null)) {
+              rowPatch.priority_by = orderMeta.priority_by || null;
             }
 
             if (Object.keys(rowPatch).length > 0) {
@@ -1674,7 +1704,11 @@ async function run() {
               payment_status: orderMeta.payment_status,
               coverage: orderMeta.coverage,
               order_tags: orderMeta.order_tags,
-              order_sla: orderMeta.order_sla
+              order_sla: orderMeta.order_sla,
+              is_priority: Boolean(orderMeta.is_priority),
+              priority_reason: orderMeta.priority_reason || null,
+              priority_at: orderMeta.priority_at || null,
+              priority_by: orderMeta.priority_by || null
             });
           });
 
