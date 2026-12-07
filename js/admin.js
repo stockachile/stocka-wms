@@ -8365,12 +8365,34 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
     });
 
     for (const update of updates) {
+      const orderObj = (window.loadedOrders || []).find(o => o.id === update.id);
       const baseUpd = {
         shipping_address: update.shipping_address,
         shipping_complement: update.shipping_complement || null,
         customer_phone: update.customer_phone,
         shipping_city: update.shipping_city
       };
+
+      // Marcar wms_shipping_edited: true en raw_*_data para evitar que webhooks de Shopify/Woo/Jumpseller/Tiendanube
+      // sobrescriban la dirección corregida al sincronizar el fulfillment
+      let rawKey = null;
+      if (orderObj) {
+        rawKey = orderObj.raw_shopify_data ? 'raw_shopify_data' :
+                 (orderObj.raw_woocommerce_data ? 'raw_woocommerce_data' :
+                 (orderObj.raw_jumpseller_data ? 'raw_jumpseller_data' :
+                 (orderObj.raw_tiendanube_data ? 'raw_tiendanube_data' :
+                 (orderObj.raw_falabella_data ? 'raw_falabella_data' :
+                 (orderObj.raw_paris_data ? 'raw_paris_data' :
+                 (orderObj.raw_ripley_data ? 'raw_ripley_data' :
+                 (orderObj.raw_meli_data ? 'raw_meli_data' :
+                 (orderObj.raw_walmart_data ? 'raw_walmart_data' : 'raw_shopify_data'))))))));
+        baseUpd[rawKey] = {
+          ...(orderObj[rawKey] || {}),
+          wms_shipping_edited: true,
+          wms_custom_edited: true
+        };
+      }
+
       const extUpd = {
         ...baseUpd,
         address_validation_status: update.addrEv?.status || 'valid',
@@ -8392,7 +8414,6 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
       if (error) throw error;
 
       // Sincronizar en memoria local
-      const orderObj = (window.loadedOrders || []).find(o => o.id === update.id);
       if (orderObj) {
         orderObj.shipping_address = update.shipping_address;
         orderObj.shipping_complement = update.shipping_complement;
@@ -8401,7 +8422,11 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
         orderObj.address_validation_status = extUpd.address_validation_status;
         orderObj.address_validation_issues = extUpd.address_validation_issues;
         orderObj.address_validation_suggestion = extUpd.address_validation_suggestion;
+        orderObj.address_validation_source = extUpd.address_validation_source;
         orderObj.address_validated_at = extUpd.address_validated_at;
+        if (rawKey && baseUpd[rawKey]) {
+          orderObj[rawKey] = baseUpd[rawKey];
+        }
         delete orderObj._addrValMemo;
         delete orderObj._wmsTags;
       }

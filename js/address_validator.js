@@ -664,7 +664,12 @@ async function saveOrderAddressUpdateToDb(orderId, { shipping_address, shipping_
     const rawKey = order.raw_shopify_data ? 'raw_shopify_data'
       : (order.raw_woocommerce_data ? 'raw_woocommerce_data'
       : (order.raw_jumpseller_data ? 'raw_jumpseller_data'
-      : (order.raw_tiendanube_data ? 'raw_tiendanube_data' : null)));
+      : (order.raw_tiendanube_data ? 'raw_tiendanube_data'
+      : (order.raw_falabella_data ? 'raw_falabella_data'
+      : (order.raw_paris_data ? 'raw_paris_data'
+      : (order.raw_ripley_data ? 'raw_ripley_data'
+      : (order.raw_meli_data ? 'raw_meli_data'
+      : (order.raw_walmart_data ? 'raw_walmart_data' : 'raw_shopify_data'))))))));
     if (rawKey) {
       const updatedRaw = {
         ...(order[rawKey] || {}),

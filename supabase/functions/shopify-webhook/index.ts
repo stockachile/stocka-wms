@@ -733,7 +733,7 @@ async function handleOrderUpdate(merchantId, comercio, order, topic, webhookId =
   const shopifyOrderIdStr = (order.id || "").toString();
   const { data: existingOrder, error: findErr } = await supabase
     .from("orders")
-    .select("id, external_order_number, status, estado_wms, tracking_number, raw_shopify_data, shopify_order_status, shopify_fulfillment_id, total_value, sku, item, cantidad, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement, categoria_entrega, origen, external_platform, agenda, operador, courier")
+    .select("id, external_order_number, status, estado_wms, tracking_number, raw_shopify_data, shopify_order_status, shopify_fulfillment_id, total_value, sku, item, cantidad, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement, categoria_entrega, origen, external_platform, agenda, operador, courier, address_validation_status, address_validation_source")
     .eq("comercio", comercio)
     .in("external_platform", ["Shopify", "Punto de Venta"])
     .or(`raw_shopify_data->>id.eq.${shopifyOrderIdStr},external_order_number.eq.${order.name},external_order_number.eq.${finalOrderNumber}`)
@@ -756,7 +756,14 @@ async function handleOrderUpdate(merchantId, comercio, order, topic, webhookId =
   }
 
   const isWmsItemsEdited = (existingOrder as any).wms_items_edited === true || existingRaw.wms_items_edited === true;
-  const isWmsShippingEdited = (existingOrder as any).wms_shipping_edited === true || existingRaw.wms_shipping_edited === true;
+  const addrValSrc = String((existingOrder as any).address_validation_source || "").toLowerCase();
+  const addrValStatus = String((existingOrder as any).address_validation_status || "").toLowerCase();
+  const isWmsShippingEdited =
+    (existingOrder as any).wms_shipping_edited === true ||
+    existingRaw.wms_shipping_edited === true ||
+    addrValSrc === "manual_fix" ||
+    addrValSrc === "manual" ||
+    addrValStatus === "verified_manual";
   const derivedShopify = deriveShopifyOrderStatusFromPayload(order, (existingOrder as any).shopify_order_status);
 
   // Detectar cambios en datos de despacho desde Shopify antes de sobrescribir
