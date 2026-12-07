@@ -757,6 +757,7 @@ window.applyAddressSuggestionToOrder = async function (orderId, event) {
     });
 
     if (typeof Swal !== 'undefined') {
+      Swal.close();
       Swal.fire({
         toast: true,
         position: 'top-end',
@@ -769,6 +770,7 @@ window.applyAddressSuggestionToOrder = async function (orderId, event) {
   } catch (err) {
     console.error('[AddressValidator] Error aplicando sugerencia:', err);
     if (typeof Swal !== 'undefined') {
+      Swal.close();
       Swal.fire('Error', 'No se pudo aplicar la corrección: ' + (err.message || err), 'error');
     }
   }
@@ -1213,6 +1215,7 @@ window.openAddressValidationModal = async function (orderId, opts = {}) {
         manualVerified: formValues.manual
       });
 
+      Swal.close();
       Swal.fire({
         toast: true,
         position: 'top-end',
@@ -1222,6 +1225,7 @@ window.openAddressValidationModal = async function (orderId, opts = {}) {
         showConfirmButton: false
       });
     } catch (err) {
+      Swal.close();
       Swal.fire('Error', 'No se pudo guardar la dirección: ' + (err.message || err), 'error');
     }
   }
