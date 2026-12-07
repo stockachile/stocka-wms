@@ -19,6 +19,7 @@ window.STOCKA_INCIDENCIAS_MODULE_ENABLED = false;
     dashboard: '',
     workspace: 'panel-trabajo',
     orders_admin: 'pedidos',
+    picker_kpis_admin: 'kpis-picker',
     cotizador_admin: 'cotizador',
     consolidated_shipments: 'consolidados',
     manifests_admin: 'manifiestos',
@@ -107,6 +108,8 @@ window.STOCKA_INCIDENCIAS_MODULE_ENABLED = false;
   const ADMIN_SLUG_TO_VIEW = buildReverseMap(ADMIN_VIEW_SLUGS, {
     'conteo': 'inventory_count',
     'inventario-movil': 'inventory_count',
+    'picker-kpis': 'picker_kpis_admin',
+    'kpis-picking': 'picker_kpis_admin',
     'dashboard': 'dashboard'
   });
 
@@ -119,6 +122,7 @@ window.STOCKA_INCIDENCIAS_MODULE_ENABLED = false;
     dashboard: 'Dashboard',
     workspace: 'Panel de Trabajo',
     orders_admin: 'Pedidos',
+    picker_kpis_admin: 'KPIs Picker',
     cotizador_admin: 'Cotizador',
     consolidated_shipments: 'Consolidados',
     manifests_admin: 'Manifiestos',
