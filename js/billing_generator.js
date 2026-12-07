@@ -2380,6 +2380,145 @@ function deriveBgPosPeriodFromDate(dateVal) {
   return `${BG_POS_MONTH_NAMES_ES[d.getMonth()]} ${d.getFullYear()}`;
 }
 
+function formatPosMachineOwnerLabel(rawOwner, isStockaMachine, isCardSale, modoPago = '', comercio = '') {
+  if (!isCardSale) {
+    const ml = String(modoPago || '').toLowerCase();
+    if (ml.includes('transferencia')) return 'Cuenta directa / comprobante';
+    if (ml.includes('efectivo')) return 'Retiro por comercio';
+    return 'Cobro directo';
+  }
+  if (isStockaMachine) return 'Propiedad de STOCKA';
+  const cleanOwner = String(rawOwner || '').trim();
+  if (!cleanOwner) return `Propiedad de ${comercio || 'Comercio'}`;
+  if (/^propiedad\b/i.test(cleanOwner)) return cleanOwner;
+  return `Propiedad de ${cleanOwner}`;
+}
+
+function resolveBillingPosSaleMachineInfo(sale, commerceConfigMap = {}, linkedOrd = null) {
+  const comercio = String(sale?.comercio || '').trim();
+  const commUpper = comercio.toUpperCase();
+  const modoPago = String(sale?.modo_pago || '').trim();
+  const modoLower = modoPago.toLowerCase();
+  const isCredit = modoLower.includes('crédito') || modoLower.includes('credito');
+  const isDebit = !isCredit && (modoLower.includes('débito') || modoLower.includes('debito') || modoLower.includes('tarjeta') || modoLower.includes('redcompra'));
+  const isCardSale = isCredit || isDebit;
+  const isTransferPayment = modoLower.includes('transferencia');
+  const isCashPayment = modoLower.includes('efectivo');
+
+  let baseInfo = null;
+  if (typeof window !== 'undefined' && typeof window.resolvePosSaleMachineInfo === 'function') {
+    try {
+      baseInfo = window.resolvePosSaleMachineInfo(sale, commerceConfigMap, linkedOrd);
+    } catch (e) {
+      baseInfo = null;
+    }
+  }
+
+  let brand = '';
+  let model = '';
+  let color = '';
+  let colorHex = '';
+  let rawOwner = '';
+  let isStockaOwned = false;
+
+  if (baseInfo) {
+    brand = String(baseInfo.brand || baseInfo.rawBrand || '').trim();
+    model = String(baseInfo.model || '').replace(/^#+/, '').trim();
+    color = String(baseInfo.color || '').trim();
+    colorHex = String(baseInfo.colorHex || '').trim();
+    rawOwner = String(baseInfo.owner || '').trim();
+    isStockaOwned = Boolean(baseInfo.isStockaMachine ?? baseInfo.isStockaOwned);
+    // Refuerzo: si se especificó explícitamente un propietario que no contiene STOCKA, no es máquina STOCKA
+    const ownerUp = rawOwner.toUpperCase();
+    if (ownerUp && !ownerUp.includes('STOCKA')) {
+      isStockaOwned = false;
+    }
+    if (!isCardSale) {
+      isStockaOwned = false;
+    }
+  } else {
+    let commCfg = commerceConfigMap[commUpper] || commerceConfigMap[comercio] || null;
+    if (!commCfg && commUpper) {
+      const foundKey = Object.keys(commerceConfigMap || {}).find(k => k.trim().toUpperCase() === commUpper);
+      if (foundKey) commCfg = commerceConfigMap[foundKey];
+    }
+
+    const cfgMachine = commCfg?.onboarding_checklist?.pos_machine || {};
+    const ordMachine = linkedOrd?.raw_shopify_data?.pos_machine || {};
+    const termMatch = String(sale?.comentarios || '').match(/\[Terminal:\s*([^\]]+)\]/i);
+    const termTag = termMatch ? termMatch[1].trim() : '';
+
+    brand = String(cfgMachine.brand || ordMachine.brand || '').trim();
+    model = String(cfgMachine.model || ordMachine.model || '').replace(/^#+/, '').trim();
+    color = String(cfgMachine.color || ordMachine.color || '').trim();
+    colorHex = String(cfgMachine.color_hex || ordMachine.color_hex || '').trim();
+    rawOwner = String(cfgMachine.owner || ordMachine.owner || '').trim();
+
+    if (!brand && termTag) {
+      const parts = termTag.split(/\s+/);
+      brand = parts[0] || 'STOCKA POS';
+      if (!model && parts.length > 1) {
+        model = parts.slice(1).join(' ').replace(/^#+/, '').trim();
+      }
+    }
+
+    const ownerUpper = rawOwner.toUpperCase();
+    const brandUpper = brand.toUpperCase();
+
+    if (!isCardSale) {
+      isStockaOwned = false;
+    } else if (ownerUpper) {
+      isStockaOwned = ownerUpper.includes('STOCKA');
+    } else if (brandUpper.includes('STOCKA')) {
+      isStockaOwned = true;
+    } else {
+      isStockaOwned = true;
+    }
+
+    if (!brand) {
+      if (isCardSale) {
+        brand = isStockaOwned ? 'POS STOCKA' : `POS ${comercio || 'Comercio'}`;
+      } else if (isTransferPayment) {
+        brand = 'Transferencia Bancaria';
+      } else if (isCashPayment) {
+        brand = 'Caja Efectivo Ñuñoa';
+      } else {
+        brand = modoPago || 'Pago Directo';
+      }
+    }
+  }
+
+  if (!isCardSale) {
+    brand = isTransferPayment
+      ? 'Transferencia Bancaria'
+      : (isCashPayment ? 'Caja Efectivo Ñuñoa' : (modoPago || 'Pago Directo'));
+    model = '';
+    color = '';
+    colorHex = '';
+    isStockaOwned = false;
+  }
+
+  const ownerLabel = formatPosMachineOwnerLabel(rawOwner, isStockaOwned, isCardSale, modoPago, comercio);
+  const cleanOwnerShort = isStockaOwned
+    ? 'STOCKA'
+    : (String(rawOwner || '').replace(/^propiedad\s+de\s+/i, '').trim() || comercio || 'COMERCIO');
+
+  return {
+    brand,
+    model,
+    color,
+    colorHex,
+    owner: cleanOwnerShort,
+    ownerLabel,
+    isStockaOwned,
+    isCardSale,
+    isCredit,
+    isDebit,
+    isTransferPayment,
+    isCashPayment
+  };
+}
+
 export async function fetchAndComputePosSalesAbonoForBilling(commerceGroup, periodName, pricingConfig, ordersList = []) {
   const targetPeriodUpper = String(periodName || '').trim().toUpperCase();
   const groupList = Array.isArray(commerceGroup) && commerceGroup.length > 0 ? commerceGroup : [];
@@ -2401,53 +2540,113 @@ export async function fetchAndComputePosSalesAbonoForBilling(commerceGroup, peri
   }
 
   let rawSales = [];
-  let commerceConfigMap = {};
+  const commerceConfigMap = {};
+
+  // Pre-poblar desde caches en memoria si existen (como respaldo adicional)
+  [window.loadedCommerceConfigsMap, window.posCommerceConfigsMap].forEach(srcMap => {
+    if (srcMap && typeof srcMap === 'object') {
+      Object.entries(srcMap).forEach(([k, v]) => {
+        if (k && v) {
+          commerceConfigMap[k.trim()] = v;
+          commerceConfigMap[k.trim().toUpperCase()] = v;
+        }
+      });
+    }
+  });
+
   try {
     const [salesRes, cacsRes] = await Promise.all([
       supabase.from('store_sales').select('*').in('comercio', uniqueQueryCommerces).order('created_at', { ascending: false }),
-      supabase.from('commerce_additional_config').select('comercio, onboarding_checklist').in('comercio', uniqueQueryCommerces)
+      supabase.from('comercios_adicional_config').select('comercio, onboarding_checklist').in('comercio', uniqueQueryCommerces)
     ]);
     if (!salesRes.error && Array.isArray(salesRes.data)) {
       rawSales = salesRes.data;
     }
     if (!cacsRes.error && Array.isArray(cacsRes.data)) {
       cacsRes.data.forEach(row => {
-        if (row.comercio) commerceConfigMap[row.comercio.trim().toUpperCase()] = row;
+        if (row.comercio) {
+          commerceConfigMap[row.comercio.trim()] = row;
+          commerceConfigMap[row.comercio.trim().toUpperCase()] = row;
+        }
       });
     }
   } catch (e) {
-    console.warn('[BillingGenerator] Aviso consultando store_sales para abono POS:', e);
+    console.warn('[BillingGenerator] Aviso consultando store_sales / comercios_adicional_config para abono POS:', e);
   }
 
+  // Enriquecer con pedidos vinculados en public.orders (tanto por codigo_venta como por tag [WMS-ORD: ...])
+  // para obtener raw_shopify_data.pos_machine, pos_abono_period, pos_tx_code y periodo_facturacion real
   const ordersByExternalNum = new Map();
+  const ordersById = new Map();
   (ordersList || []).forEach(o => {
-    const ext = String(o.external_order_number || o.externalOrderNumber || o.orderNumber || '').trim().toUpperCase();
+    if (o?.id) ordersById.set(String(o.id), o);
+    const ext = String(o?.external_order_number || o?.externalOrderNumber || o?.orderNumber || '').trim().toUpperCase();
     if (ext) ordersByExternalNum.set(ext, o);
   });
 
-  const debitPct = Number(pricingConfig?.pos_service_fee?.debit_pct ?? pricingConfig?.pos_fee_debit_pct ?? 2.5);
-  const creditPct = Number(pricingConfig?.pos_service_fee?.credit_pct ?? pricingConfig?.pos_fee_credit_pct ?? 3.5);
+  if (rawSales.length > 0) {
+    const saleCodes = Array.from(new Set(rawSales.map(s => String(s.codigo_venta || '').trim()).filter(Boolean)));
+    const wmsOrdIds = Array.from(new Set(
+      rawSales
+        .map(s => {
+          const m = String(s.comentarios || '').match(/\[WMS-ORD:\s*([a-zA-Z0-9-]+)\]/i);
+          return s.wms_order_id || (m ? m[1].trim() : null);
+        })
+        .filter(Boolean)
+    ));
+
+    try {
+      const CHUNK = 150;
+      const fetchedOrders = [];
+      for (let i = 0; i < saleCodes.length; i += CHUNK) {
+        const chunkCodes = saleCodes.slice(i, i + CHUNK);
+        const { data: ordRows } = await supabase
+          .from('orders')
+          .select('id, external_order_number, periodo_facturacion, raw_shopify_data')
+          .in('external_order_number', chunkCodes);
+        if (Array.isArray(ordRows)) fetchedOrders.push(...ordRows);
+      }
+
+      const fetchedIdsSet = new Set(fetchedOrders.map(o => String(o.id)));
+      const missingOrdIds = wmsOrdIds.filter(id => !fetchedIdsSet.has(String(id)));
+      for (let i = 0; i < missingOrdIds.length; i += CHUNK) {
+        const chunkIds = missingOrdIds.slice(i, i + CHUNK);
+        const { data: ordByIdRows } = await supabase
+          .from('orders')
+          .select('id, external_order_number, periodo_facturacion, raw_shopify_data')
+          .in('id', chunkIds);
+        if (Array.isArray(ordByIdRows)) fetchedOrders.push(...ordByIdRows);
+      }
+
+      fetchedOrders.forEach(o => {
+        if (o?.id) ordersById.set(String(o.id), o);
+        const ext = String(o?.external_order_number || '').trim().toUpperCase();
+        if (ext) ordersByExternalNum.set(ext, o);
+      });
+    } catch (eOrd) {
+      console.warn('[BillingGenerator] Aviso consultando pedidos vinculados POS:', eOrd);
+    }
+  }
+
+  const debitPct = Number(pricingConfig?.pos_service_fee?.debit_pct ?? pricingConfig?.services?.pos_fee_debit_pct ?? pricingConfig?.pos_fee_debit_pct ?? 2.5);
+  const creditPct = Number(pricingConfig?.pos_service_fee?.credit_pct ?? pricingConfig?.services?.pos_fee_credit_pct ?? pricingConfig?.pos_fee_credit_pct ?? 3.5);
 
   const allProcessedSales = rawSales.map(sale => {
     const saleCode = String(sale.codigo_venta || '').trim().toUpperCase();
-    const linkedOrd = ordersByExternalNum.get(saleCode) || null;
-    const commUpper = String(sale.comercio || '').trim().toUpperCase();
-    const commCfg = commerceConfigMap[commUpper] || null;
-    const ob = commCfg?.onboarding_checklist || {};
-    const cfgMachine = ob.pos_machine || {};
-    const ordMachine = linkedOrd?.raw_shopify_data?.pos_machine || null;
+    const ordMatch = String(sale.comentarios || '').match(/\[WMS-ORD:\s*([a-zA-Z0-9-]+)\]/i);
+    const wmsOrdId = sale.wms_order_id || (ordMatch ? ordMatch[1].trim() : null);
+    const linkedOrd = (wmsOrdId && ordersById.get(String(wmsOrdId))) || ordersByExternalNum.get(saleCode) || null;
 
     const modoPago = String(sale.modo_pago || '').trim();
-    const modoLower = modoPago.toLowerCase();
-    const isDebit = modoLower.includes('débito') || modoLower.includes('debito');
-    const isCredit = modoLower.includes('crédito') || modoLower.includes('credito');
-    const isCardSale = isDebit || isCredit || modoLower.includes('tarjeta');
+    const mInfo = resolveBillingPosSaleMachineInfo(sale, commerceConfigMap, linkedOrd);
 
-    const brand = (ordMachine?.brand || cfgMachine.brand || (isCardSale ? 'Transbank' : modoPago)).trim();
-    const model = (ordMachine?.model || cfgMachine.model || '').trim();
-    const color = (ordMachine?.color || cfgMachine.color || '').trim();
-    const rawOwner = (ordMachine?.owner || cfgMachine.owner || (isCardSale ? 'STOCKA' : (sale.comercio || 'COMERCIO'))).trim();
-    const isStockaOwned = isCardSale ? (rawOwner.toUpperCase().includes('STOCKA') || !rawOwner) : false;
+    const brand = mInfo.brand;
+    const model = mInfo.model;
+    const color = mInfo.color;
+    const colorHex = mInfo.colorHex;
+    const isCardSale = mInfo.isCardSale;
+    const isCredit = mInfo.isCredit;
+    const isStockaOwned = mInfo.isStockaOwned;
 
     const montoTotal = Math.max(0, Math.round(Number(sale.monto_total) || 0));
     const appliesStockaPosSettlement = Boolean(isCardSale && isStockaOwned);
@@ -2457,7 +2656,7 @@ export async function fetchAndComputePosSalesAbonoForBilling(commerceGroup, peri
     const commissionTotal = commissionNet + commissionIva;
     const sellerPayout = Math.max(0, montoTotal - commissionTotal);
 
-    // Determinar periodo de abono
+    // Determinar periodo de abono (alineado con resolvePosSaleAbonoPeriod en pos_admin.js)
     let abonoPeriod = '';
     let isAbono = false;
     let isExplicit = false;
@@ -2466,31 +2665,25 @@ export async function fetchAndComputePosSalesAbonoForBilling(commerceGroup, peri
     const tagMatch = commentStr.match(/\[ABONO-PER:\s*([^\]]+)\]/i);
     const ordAbonoPer = linkedOrd?.raw_shopify_data?.pos_abono_period;
     const txTagMatch = commentStr.match(/\[TX-CODE:\s*([^\]]+)\]/i);
-    const rawTxCode = (txTagMatch && txTagMatch[1]) ? txTagMatch[1] : (linkedOrd?.raw_shopify_data?.pos_tx_code || '');
+    const rawTxCode = sale.codigo_transaccion || ((txTagMatch && txTagMatch[1]) ? txTagMatch[1] : (linkedOrd?.raw_shopify_data?.pos_tx_code || ''));
     const txCode = String(rawTxCode || '').replace(/\s+/g, '').replace(/[\[\]]/g, '').toUpperCase();
 
-    if (tagMatch && tagMatch[1]) {
-      const val = tagMatch[1].trim().toUpperCase();
+    const explicitRaw = (sale.periodo_abono && String(sale.periodo_abono).trim())
+      || (tagMatch && tagMatch[1] ? tagMatch[1].trim() : '')
+      || (ordAbonoPer ? String(ordAbonoPer).trim() : '');
+
+    if (explicitRaw) {
+      const val = explicitRaw.toUpperCase();
       isExplicit = true;
-      if (val === 'SIN_ABONO' || val === 'PAGO_DIRECTO' || val === 'NINGUNO') {
-        abonoPeriod = 'SIN_ABONO';
-        isAbono = false;
-      } else {
+      if (val === 'SIN_ABONO' || val === 'PAGO_DIRECTO' || val === 'NO_ABONAR' || val === 'NINGUNO' || val === 'RECAUDACION_COMERCIO' || val === 'MAQUINA_PROPIA' || val === 'SIN_ASIGNAR' || val === 'PENDIENTE') {
         abonoPeriod = val;
-        isAbono = true;
-      }
-    } else if (ordAbonoPer) {
-      const val = String(ordAbonoPer).trim().toUpperCase();
-      isExplicit = true;
-      if (val === 'SIN_ABONO' || val === 'PAGO_DIRECTO' || val === 'NINGUNO') {
-        abonoPeriod = 'SIN_ABONO';
         isAbono = false;
       } else {
         abonoPeriod = val;
         isAbono = true;
       }
     } else if (!appliesStockaPosSettlement) {
-      abonoPeriod = 'SIN_ABONO';
+      abonoPeriod = 'RECAUDACION_COMERCIO';
       isAbono = false;
     } else if (linkedOrd?.periodo_facturacion && String(linkedOrd.periodo_facturacion).trim()) {
       abonoPeriod = String(linkedOrd.periodo_facturacion).trim().toUpperCase();
@@ -2526,7 +2719,9 @@ export async function fetchAndComputePosSalesAbonoForBilling(commerceGroup, peri
       machine_brand: brand,
       machine_model: model,
       machine_color: color,
-      machine_owner: isStockaOwned ? 'STOCKA' : rawOwner,
+      machine_color_hex: colorHex,
+      machine_owner: mInfo.owner,
+      machine_owner_label: mInfo.ownerLabel,
       is_stocka_machine: isStockaOwned,
       is_card_sale: isCardSale,
       applies_settlement: appliesStockaPosSettlement,
@@ -4936,10 +5131,20 @@ export function renderStockaDesgloseHTML(snapshotState = null) {
                             <div style="font-size: 0.65rem; color: #64748b;">${escapeHtml(s.documento_tipo || 'BOLETA')}</div>
                           </td>
                           <td style="padding: 7px 8px;">
-                            <div style="font-size: 0.76rem; font-weight: 700; color: #0f172a;">
-                              ${escapeHtml(s.machine_brand || 'Transbank')} ${s.machine_model ? `<span style="font-family: monospace; background: #2563eb; color: #fff; padding: 0 4px; border-radius: 3px; font-size: 0.68rem;">#${escapeHtml(s.machine_model)}</span>` : ''}
-                            </div>
-                            <span style="font-size: 0.65rem; font-weight: 700; color: #1d4ed8;">Propiedad de ${escapeHtml(s.machine_owner || 'STOCKA')}</span>
+                            ${(() => {
+                              const cleanModel = String(s.machine_model || '').replace(/^#+/, '').trim();
+                              const isCard = s.is_card_sale !== undefined ? Boolean(s.is_card_sale) : /tarj|d[eé]bito|cr[eé]dito|redcompra/i.test(String(s.modo_pago || ''));
+                              const isStocka = s.is_stocka_machine !== undefined ? Boolean(s.is_stocka_machine) : String(s.machine_owner || 'STOCKA').toUpperCase().includes('STOCKA');
+                              const ownerText = s.machine_owner_label || formatPosMachineOwnerLabel(s.machine_owner, isStocka, isCard, s.modo_pago, s.comercio);
+                              const ownerColor = !isCard ? '#64748b' : (isStocka ? '#1d4ed8' : '#7c3aed');
+                              const modelBg = s.machine_color_hex || (isStocka ? '#2563eb' : '#7c3aed');
+                              return `
+                                <div style="font-size: 0.76rem; font-weight: 700; color: #0f172a;">
+                                  ${escapeHtml(s.machine_brand || (isCard ? 'POS STOCKA' : (s.modo_pago || 'Pago Directo')))} ${cleanModel ? `<span style="font-family: monospace; background: ${modelBg}; color: #fff; padding: 0 4px; border-radius: 3px; font-size: 0.68rem;">#${escapeHtml(cleanModel)}</span>` : ''}
+                                </div>
+                                <span style="font-size: 0.65rem; font-weight: 700; color: ${ownerColor};">${escapeHtml(ownerText)}</span>
+                              `;
+                            })()}
                           </td>
                           <td style="text-align: right; font-weight: 700; color: #0f172a; padding: 7px 8px;">${formatCLP(s.monto_total)}</td>
                           <td style="text-align: right; padding: 7px 8px;">
@@ -5351,6 +5556,10 @@ export function exportBillingToExcel(customState = null) {
       const dateStr = (d && !isNaN(d.getTime()))
         ? d.toLocaleDateString('es-CL') + ' ' + d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })
         : '-';
+      const cleanModel = String(s.machine_model || '').replace(/^#+/, '').trim();
+      const isCard = s.is_card_sale !== undefined ? Boolean(s.is_card_sale) : /tarj|d[eé]bito|cr[eé]dito|redcompra/i.test(String(s.modo_pago || ''));
+      const isStocka = s.is_stocka_machine !== undefined ? Boolean(s.is_stocka_machine) : String(s.machine_owner || 'STOCKA').toUpperCase().includes('STOCKA');
+      const ownerExcelText = s.machine_owner_label || formatPosMachineOwnerLabel(s.machine_owner, isStocka, isCard, s.modo_pago, s.comercio);
       posAbonoData.push([
         idx + 1,
         dateStr,
@@ -5361,9 +5570,9 @@ export function exportBillingToExcel(customState = null) {
         s.productos_summary || '',
         s.modo_pago || '-',
         s.documento_tipo || 'BOLETA',
-        s.machine_brand || 'Transbank',
-        s.machine_model ? `#${s.machine_model}` : '',
-        `Propiedad de ${s.machine_owner || 'STOCKA'}`,
+        s.machine_brand || (isCard ? 'POS STOCKA' : (s.modo_pago || 'Pago Directo')),
+        cleanModel ? `#${cleanModel}` : '',
+        ownerExcelText,
         s.monto_total || 0,
         `${Number(s.fee_pct || 0).toFixed(2)}%`,
         s.commission_net || 0,
@@ -13028,8 +13237,18 @@ window.openManagePosAbonosBillingModal = async function() {
         ? d.toLocaleDateString('es-CL') + ' ' + d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })
         : '-';
 
+      const otherAssignedPeriod = (!isIncludedInCurrent && s.is_abono && s.abono_period && s.abono_period !== targetPeriodUpper)
+        ? s.abono_period
+        : '';
+      const cleanModel = String(s.machine_model || '').replace(/^#+/, '').trim();
+      const isCard = s.is_card_sale !== undefined ? Boolean(s.is_card_sale) : /tarj|d[eé]bito|cr[eé]dito|redcompra/i.test(String(s.modo_pago || ''));
+      const isStocka = Boolean(s.is_stocka_machine);
+      const ownerLabel = s.machine_owner_label || formatPosMachineOwnerLabel(s.machine_owner, isStocka, isCard, s.modo_pago, s.comercio);
+      const ownerColor = !isCard ? '#64748b' : (isStocka ? '#1d4ed8' : '#7c3aed');
+      const modelColor = s.machine_color_hex || (isStocka ? '#2563eb' : '#7c3aed');
+
       return `
-        <tr class="bg-pos-modal-row" data-sale-id="${s.id}" data-gross="${s.monto_total}" data-comm-net="${s.commission_net}" data-comm-iva="${s.commission_iva}" data-comm-total="${s.commission_total}" data-payout="${s.seller_payout}" style="border-bottom: 1px solid #e2e8f0; background: ${isIncludedInCurrent ? 'rgba(16, 185, 129, 0.06)' : '#ffffff'};">
+        <tr class="bg-pos-modal-row" data-sale-id="${s.id}" data-other-period="${escapeHtml(otherAssignedPeriod)}" data-gross="${s.monto_total}" data-comm-net="${s.commission_net}" data-comm-iva="${s.commission_iva}" data-comm-total="${s.commission_total}" data-payout="${s.seller_payout}" style="border-bottom: 1px solid #e2e8f0; background: ${isIncludedInCurrent ? 'rgba(16, 185, 129, 0.06)' : '#ffffff'};">
           <td style="text-align: center; padding: 7px 6px;">
             <input type="checkbox" class="bg-pos-sale-chk" data-sale-id="${s.id}" ${isIncludedInCurrent ? 'checked' : ''} ${isLocked ? 'disabled' : ''} style="width: 16px; height: 16px; accent-color: #059669; cursor: pointer;">
           </td>
@@ -13044,9 +13263,13 @@ window.openManagePosAbonosBillingModal = async function() {
             <div style="font-size: 0.66rem; color: #64748b;">${escapeHtml(s.modo_pago)}</div>
           </td>
           <td style="padding: 7px 6px; font-size: 0.73rem;">
-            <div style="font-weight: 700; color: #0f172a;">${escapeHtml(s.machine_brand)} ${s.machine_model ? `#${escapeHtml(s.machine_model)}` : ''}</div>
-            <span style="font-size: 0.64rem; color: ${s.is_stocka_machine ? '#1d4ed8' : '#7c3aed'}; font-weight: 700;">
-              ${s.is_stocka_machine ? 'Propiedad STOCKA' : 'Propiedad ' + escapeHtml(s.machine_owner)}
+            <div style="font-weight: 700; color: #0f172a; display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
+              <span>${escapeHtml(s.machine_brand)}</span>
+              ${cleanModel ? `<span style="font-family: monospace; font-size: 0.68rem; font-weight: 800; color: #ffffff; background: ${modelColor}; padding: 0 4px; border-radius: 3px;">#${escapeHtml(cleanModel)}</span>` : ''}
+              ${s.machine_color ? `<span style="font-size: 0.64rem; color: #64748b; font-weight: 600;">(${escapeHtml(s.machine_color)})</span>` : ''}
+            </div>
+            <span style="font-size: 0.64rem; color: ${ownerColor}; font-weight: 700;">
+              ${escapeHtml(ownerLabel)}
             </span>
           </td>
           <td style="padding: 7px 6px; text-align: right; font-weight: 700; font-size: 0.78rem; color: #0f172a;">${formatCLP(s.monto_total)}</td>
@@ -13147,9 +13370,16 @@ window.openManagePosAbonosBillingModal = async function() {
             } else {
               if (tr) tr.style.background = '#ffffff';
               if (badge) {
-                badge.textContent = 'No incluido';
-                badge.style.background = '#f1f5f9';
-                badge.style.color = '#64748b';
+                const otherPer = tr?.dataset.otherPeriod || '';
+                if (otherPer) {
+                  badge.textContent = otherPer;
+                  badge.style.background = '#fef3c7';
+                  badge.style.color = '#92400e';
+                } else {
+                  badge.textContent = 'No incluido';
+                  badge.style.background = '#f1f5f9';
+                  badge.style.color = '#64748b';
+                }
               }
             }
           });
@@ -13181,32 +13411,46 @@ window.openManagePosAbonosBillingModal = async function() {
 
     if (!selectedIds) return;
 
-    Swal.fire({
-      title: 'Actualizando Ventas POS...',
-      text: 'Guardando asignación de periodo y sincronizando abono...',
-      allowOutsideClick: false,
-      didOpen: () => { Swal.showLoading(); }
-    });
-
-    // Actualizar en store_sales aquellas ventas cuyo estado cambió respecto al periodo actual
-    for (const s of allSales) {
+    // Detectar qué ventas realmente cambiaron respecto al periodo actual
+    const salesToUpdate = allSales.filter(s => {
       const shouldBeInPeriod = selectedIds.has(String(s.id));
       const wasInPeriod = Boolean(s.is_abono && s.abono_period === targetPeriodUpper);
+      return shouldBeInPeriod !== wasInPeriod;
+    });
 
-      if (shouldBeInPeriod !== wasInPeriod) {
-        const newPeriodTag = shouldBeInPeriod ? targetPeriodUpper : 'SIN_ABONO';
-        let updatedComment = String(s.raw_comentarios || '').replace(/\s*\[ABONO-PER:\s*[^\]]+\]/gi, '').trim();
-        updatedComment = `${updatedComment} [ABONO-PER: ${newPeriodTag}]`.trim();
+    if (salesToUpdate.length > 0) {
+      Swal.fire({
+        title: 'Actualizando Ventas POS...',
+        text: `Guardando asignación de periodo (${salesToUpdate.length} venta${salesToUpdate.length === 1 ? '' : 's'}) y sincronizando abono...`,
+        showConfirmButton: false,
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        didOpen: () => { Swal.showLoading(); }
+      });
 
-        await supabase
-          .from('store_sales')
-          .update({ comentarios: updatedComment, updated_at: new Date().toISOString() })
-          .eq('id', s.id);
+      try {
+        for (const s of salesToUpdate) {
+          const shouldBeInPeriod = selectedIds.has(String(s.id));
+          const newPeriodTag = shouldBeInPeriod ? targetPeriodUpper : 'SIN_ABONO';
+          let updatedComment = String(s.raw_comentarios || '').replace(/\s*\[ABONO-PER:\s*[^\]]+\]/gi, '').trim();
+          updatedComment = `${updatedComment} [ABONO-PER: ${newPeriodTag}]`.trim();
 
-        s.raw_comentarios = updatedComment;
-        s.abono_period = newPeriodTag;
-        s.is_abono = shouldBeInPeriod;
-        s.is_explicit_period = true;
+          const { error: updErr } = await supabase
+            .from('store_sales')
+            .update({ comentarios: updatedComment, updated_at: new Date().toISOString() })
+            .eq('id', s.id);
+
+          if (updErr) {
+            throw new Error(`Error actualizando venta ${s.codigo_venta || s.id}: ${updErr.message || updErr}`);
+          }
+
+          s.raw_comentarios = updatedComment;
+          s.abono_period = newPeriodTag;
+          s.is_abono = shouldBeInPeriod;
+          s.is_explicit_period = true;
+        }
+      } finally {
+        Swal.close();
       }
     }
 
@@ -13230,6 +13474,9 @@ window.openManagePosAbonosBillingModal = async function() {
 
     recalculateFromCurrentState();
 
+    // Esperar un ciclo breve para evitar colisión de cierre del modal de carga en SweetAlert2 antes del toast
+    await new Promise(r => setTimeout(r, 60));
+
     Swal.fire({
       toast: true,
       position: 'top-end',
@@ -13241,6 +13488,8 @@ window.openManagePosAbonosBillingModal = async function() {
     });
   } catch (err) {
     console.error('Error gestionando ventas POS en facturación:', err);
+    if (Swal.isVisible()) Swal.close();
+    await new Promise(r => setTimeout(r, 60));
     Swal.fire('Error', 'No se pudo actualizar las ventas POS: ' + (err.message || err), 'error');
   }
 };
