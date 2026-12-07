@@ -23356,9 +23356,9 @@ window.buildWmsCopyNumbersDropdownHtml = function(mode, separator) {
       desc: 'Copia tal cual figura en el sistema WMS.',
       icon: 'ri-file-copy-line',
       color: '#0284c7',
-      titleColor: '#0369a1',
+      titleColor: '#0284c7',
       tintBg: 'rgba(2, 132, 199, 0.08)',
-      badgeBg: 'rgba(2, 132, 199, 0.1)',
+      badgeBg: 'rgba(2, 132, 199, 0.14)',
       badgeText: 'Original WMS',
       exampleLine: 'NOM#1018 ↵',
       exampleComma: 'NOM#1018, NOM#1019'
@@ -23369,7 +23369,7 @@ window.buildWmsCopyNumbersDropdownHtml = function(mode, separator) {
       desc: 'Quita la sigla del comercio agregada por Stocka.',
       icon: 'ri-scissors-cut-line',
       color: '#0d9488',
-      titleColor: '#0f766e',
+      titleColor: '#0d9488',
       tintBg: 'rgba(13, 148, 136, 0.08)',
       badgeBg: 'rgba(13, 148, 136, 0.15)',
       badgeText: 'Sin sigla',
@@ -23382,16 +23382,16 @@ window.buildWmsCopyNumbersDropdownHtml = function(mode, separator) {
       desc: 'Elimina siglas y símbolos (#, -), dejando solo los números.',
       icon: 'ri-hashtag',
       color: '#4f46e5',
-      titleColor: '#4338ca',
+      titleColor: '#6366f1',
       tintBg: 'rgba(79, 70, 229, 0.08)',
-      badgeBg: 'rgba(79, 70, 229, 0.12)',
+      badgeBg: 'rgba(99, 102, 241, 0.15)',
       badgeText: 'Solo cifras',
       exampleLine: '1018 ↵',
       exampleComma: '1018, 1019'
     }
   ];
 
-  const renderFormatBtn = (v, sepKey, label, exampleText, iconHtml) => {
+  const renderFormatBtn = (v, sepKey, label, exampleText) => {
     const isBtnActive = activeMode === v.key && activeSep === sepKey;
     const baseStyle = isBtnActive
       ? `background: ${v.color}; color: #ffffff; border: 1.5px solid ${v.color};`
@@ -23402,10 +23402,13 @@ window.buildWmsCopyNumbersDropdownHtml = function(mode, separator) {
     const codeBg = isBtnActive ? 'rgba(255,255,255,0.2)' : 'rgba(100,116,139,0.12)';
     const codeColor = isBtnActive ? '#ffffff' : 'var(--color-text-muted, #64748b)';
     const checkHtml = isBtnActive ? '<i class="ri-check-line" style="margin-left: auto; font-size: 0.85rem;"></i>' : '';
+    const iconHtml = sepKey === 'comma'
+      ? `<span style="display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 4px; background: ${isBtnActive ? 'rgba(255,255,255,0.22)' : 'rgba(100,116,139,0.16)'}; color: ${isBtnActive ? '#ffffff' : v.titleColor}; font-weight: 900; font-family: ui-monospace, monospace; font-size: 0.82rem; line-height: 1;"><span style="transform: translateY(-1px);">,</span></span>`
+      : `<i class="ri-list-unordered" style="font-size: 0.85rem; color: ${isBtnActive ? '#ffffff' : v.titleColor};"></i>`;
 
     return `
       <button type="button" onclick="event.preventDefault(); event.stopPropagation(); window.closeWmsCopyNumbersMenu(); window.selectWmsCopyNumbersMode('${v.key}', '${sepKey}');" ${hoverAttrs} style="display: flex; flex-direction: column; align-items: flex-start; gap: 0.22rem; width: 100%; padding: 0.4rem 0.55rem; border-radius: 7px; cursor: pointer; text-align: left; transition: background 0.15s, border-color 0.15s, filter 0.15s; ${baseStyle}">
-        <div style="display: flex; align-items: center; gap: 0.3rem; width: 100%; font-size: 0.76rem; font-weight: 700;">
+        <div style="display: flex; align-items: center; gap: 0.32rem; width: 100%; font-size: 0.76rem; font-weight: 700;">
           ${iconHtml}
           <span>${label}</span>
           ${checkHtml}
@@ -23430,8 +23433,8 @@ window.buildWmsCopyNumbersDropdownHtml = function(mode, separator) {
         </div>
         <div style="font-size: 0.72rem; color: var(--color-text-muted, #64748b); margin-top: 0.18rem; line-height: 1.25;">${v.desc}</div>
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; margin-top: 0.45rem;">
-          ${renderFormatBtn(v, 'newline', 'Por línea', v.exampleLine, '<i class="ri-list-unordered" style="font-size: 0.85rem;"></i>')}
-          ${renderFormatBtn(v, 'comma', 'Con coma', v.exampleComma, '<span style="font-weight: 900; font-family: monospace; font-size: 0.9rem; line-height: 1;">,</span>')}
+          ${renderFormatBtn(v, 'newline', 'Por línea', v.exampleLine)}
+          ${renderFormatBtn(v, 'comma', 'Con coma', v.exampleComma)}
         </div>
       </div>
     `;
