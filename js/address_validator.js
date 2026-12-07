@@ -328,6 +328,7 @@ window.evaluateOrderAddressLocal = function (order) {
             can_autofix: true
           };
         } else if (rawComp && hasStreetAndNumberLocal(rawComp)) {
+          const addrIsJustCity = normAddr === normCity || isKnownChileCommuneLocal(rawAddr);
           issues.push({
             code: 'ADDRESS_IN_COMPLEMENT',
             severity: 'error',
@@ -335,12 +336,14 @@ window.evaluateOrderAddressLocal = function (order) {
           });
           suggestion = {
             shipping_address: rawComp,
-            shipping_complement: rawAddr,
+            shipping_complement: addrIsJustCity ? '' : rawAddr,
             shipping_city: rawCity,
-            confidence: 'medium',
+            confidence: addrIsJustCity ? 'high' : 'medium',
             source: 'rules',
-            reason: 'La dirección completa parece estar escrita en Complemento.',
-            can_autofix: false
+            reason: addrIsJustCity
+              ? 'La dirección principal repetía la comuna y la calle real estaba en Complemento.'
+              : 'La dirección completa parece estar escrita en Complemento.',
+            can_autofix: addrIsJustCity
           };
         } else {
           issues.push({
@@ -1268,16 +1271,22 @@ window.guardOrdersAddressBeforeLabeling = async function (orders, opts = {}) {
       .join('');
 
     return `
-      <tr class="wms-addr-gate-row" data-order-id="${order.id}" style="border-bottom: 1px solid var(--color-border, #e2e8f0);">
-        <td style="padding: 0.45rem; vertical-align: top; width: 150px;">
-          <div style="font-weight: 800; font-size: 0.82rem; color: var(--color-text-main);">#${escHtml(ref)}</div>
+      <tr class="wms-addr-gate-row" data-order-id="${order.id}" style="border-bottom: 1px solid var(--color-border, #e2e8f0); transition: opacity 0.15s, background-color 0.15s;">
+        <td style="padding: 0.45rem; vertical-align: top; width: 165px;">
+          <div class="wms-gate-ref-label" style="font-weight: 800; font-size: 0.82rem; color: var(--color-text-main);">#${escHtml(ref)}</div>
           <div style="font-size: 0.7rem; color: var(--color-text-muted); margin-bottom: 0.25rem;">${escHtml(order.comercio || '')}</div>
+          <div class="wms-gate-discard-badge" style="display:none; margin-bottom: 4px;"><span style="display:inline-block;background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;border-radius:4px;padding:1px 5px;font-size:0.65rem;font-weight:800;">DESCARTADO</span></div>
           <div>${issuesChips}</div>
-          ${sug && sug.shipping_address ? `
-            <button type="button" class="wms-gate-apply-sug-btn" data-order-id="${order.id}" style="margin-top: 0.35rem; background: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; border-radius: 5px; padding: 2px 6px; font-size: 0.69rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;" title="Aplicar sugerencia: ${escHtml(sug.shipping_address)}">
-              <i class="ri-sparkling-2-fill"></i> Usar sugerencia
+          <div style="display:flex; flex-direction:column; gap:4px; margin-top: 0.35rem; align-items:flex-start;">
+            ${sug && sug.shipping_address ? `
+              <button type="button" class="wms-gate-apply-sug-btn" data-order-id="${order.id}" style="background: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; border-radius: 5px; padding: 2px 6px; font-size: 0.69rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;" title="Aplicar sugerencia: ${escHtml(sug.shipping_address)}">
+                <i class="ri-sparkling-2-fill"></i> Usar sugerencia
+              </button>
+            ` : ''}
+            <button type="button" class="wms-gate-discard-row-btn" data-order-id="${order.id}" style="background: #fff1f2; color: #be123c; border: 1px solid #fda4af; border-radius: 5px; padding: 2px 7px; font-size: 0.69rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;" title="Descartar este pedido y emitir etiquetas solo de los demás">
+              <i class="ri-close-circle-line"></i> Descartar
             </button>
-          ` : ''}
+          </div>
         </td>
         <td style="padding: 0.45rem; vertical-align: top;">
           <input type="text" class="wms-gate-address" value="${escHtml(order.shipping_address || '')}" placeholder="Calle y numeración" style="width: 100%; padding: 0.35rem 0.45rem; font-size: 0.8rem; border-radius: 6px; border: 1.5px solid #ef4444; background: var(--color-surface); color: var(--color-text-main); box-sizing: border-box;">
@@ -1303,6 +1312,7 @@ window.guardOrdersAddressBeforeLabeling = async function (orders, opts = {}) {
 
   let forcedByAdmin = false;
   let skippedInvalidMode = false;
+  const discardedGateIds = new Set();
 
   const swalRes = await Swal.fire({
     title: `<span style="color:#dc2626; display:inline-flex; align-items:center; gap:0.4rem; font-size:1.08rem;"><i class="ri-map-pin-off-line"></i> ${problemEntries.length} dirección(es) con errores antes de etiquetar</span>`,
@@ -1351,8 +1361,47 @@ window.guardOrdersAddressBeforeLabeling = async function (orders, opts = {}) {
           const cityEl = row.querySelector('.wms-gate-city');
           const swapBtn = row.querySelector('.wms-gate-swap-btn');
           const sugBtn = row.querySelector('.wms-gate-apply-sug-btn');
+          const discardBtn = row.querySelector('.wms-gate-discard-row-btn');
           const fbEl = row.querySelector('.wms-gate-row-feedback');
           const targetOrder = orders.find(o => String(o.id) === String(oid));
+
+          if (discardBtn) {
+            discardBtn.onclick = () => {
+              const nowDiscarded = !discardedGateIds.has(String(oid));
+              const refEl = row.querySelector('.wms-gate-ref-label');
+              const badgeEl = row.querySelector('.wms-gate-discard-badge');
+              if (nowDiscarded) {
+                discardedGateIds.add(String(oid));
+                row.style.opacity = '0.52';
+                row.style.backgroundColor = 'rgba(244, 63, 94, 0.05)';
+                if (refEl) refEl.style.textDecoration = 'line-through';
+                if (badgeEl) badgeEl.style.display = 'block';
+                [addrEl, compEl, cityEl, swapBtn, sugBtn].forEach(el => { if (el) el.disabled = true; });
+                discardBtn.style.background = '#eff6ff';
+                discardBtn.style.color = '#1d4ed8';
+                discardBtn.style.borderColor = '#93c5fd';
+                discardBtn.innerHTML = '<i class="ri-arrow-go-back-line"></i> Re-incluir';
+              } else {
+                discardedGateIds.delete(String(oid));
+                row.style.opacity = '1';
+                row.style.backgroundColor = '';
+                if (refEl) refEl.style.textDecoration = 'none';
+                if (badgeEl) badgeEl.style.display = 'none';
+                [addrEl, compEl, cityEl, swapBtn, sugBtn].forEach(el => { if (el) el.disabled = false; });
+                discardBtn.style.background = '#fff1f2';
+                discardBtn.style.color = '#be123c';
+                discardBtn.style.borderColor = '#fda4af';
+                discardBtn.innerHTML = '<i class="ri-close-circle-line"></i> Descartar';
+              }
+              const remTotal = orders.length - discardedGateIds.size;
+              const cBtn = Swal.getConfirmButton();
+              if (cBtn) {
+                cBtn.innerHTML = remTotal <= 0
+                  ? 'Sin pedidos para emitir (0)'
+                  : `<i class="ri-check-double-line"></i> Continuar y Emitir (${remTotal})`;
+              }
+            };
+          }
 
           const revalidateRow = () => {
             const ev = window.evaluateOrderAddressLocal({
@@ -1460,10 +1509,17 @@ window.guardOrdersAddressBeforeLabeling = async function (orders, opts = {}) {
       }
     },
     preConfirm: () => {
+      const remainingOrders = orders.filter(o => !discardedGateIds.has(String(o.id)));
+      if (remainingOrders.length === 0) {
+        Swal.showValidationMessage('Has descartado todos los pedidos. Re-incluye al menos uno o presiona Cancelar.');
+        return false;
+      }
+
       const updates = [];
       let remainingInvalid = 0;
       document.querySelectorAll('.wms-addr-gate-row').forEach(row => {
         const oid = row.getAttribute('data-order-id');
+        if (discardedGateIds.has(String(oid))) return;
         const address = row.querySelector('.wms-gate-address').value.trim();
         const complement = row.querySelector('.wms-gate-complement').value.trim();
         const city = row.querySelector('.wms-gate-city').value.trim();
@@ -1482,10 +1538,10 @@ window.guardOrdersAddressBeforeLabeling = async function (orders, opts = {}) {
       });
 
       if (remainingInvalid > 0) {
-        Swal.showValidationMessage(`Todavía hay ${remainingInvalid} dirección(es) con error crítico (marcadas en rojo). Corrígelas, omítelas o usa "Forzar emisión".`);
+        Swal.showValidationMessage(`Todavía hay ${remainingInvalid} dirección(es) con error crítico (marcadas en rojo). Corrígelas, descártalas o usa "Forzar emisión".`);
         return false;
       }
-      return updates;
+      return { updates, remainingOrders };
     }
   });
 
@@ -1496,14 +1552,20 @@ window.guardOrdersAddressBeforeLabeling = async function (orders, opts = {}) {
   }
 
   if (forcedByAdmin) {
-    return { proceed: true, orders, forced: true };
+    const filteredForced = orders.filter(o => !discardedGateIds.has(String(o.id)));
+    return { proceed: filteredForced.length > 0, orders: filteredForced, forced: true };
   }
 
-  if (!swalRes.isConfirmed || !Array.isArray(swalRes.value)) {
+  if (!swalRes.isConfirmed || !swalRes.value) {
     return { proceed: false, orders: [] };
   }
 
-  // Guardar las correcciones en Supabase y actualizar el array `orders` in-place
+  const { updates, remainingOrders } = swalRes.value;
+  if (!Array.isArray(updates) || updates.length === 0) {
+    return { proceed: remainingOrders.length > 0, orders: remainingOrders };
+  }
+
+  // Guardar las correcciones en Supabase y actualizar el array `remainingOrders` in-place
   Swal.fire({
     title: 'Guardando direcciones corregidas...',
     allowOutsideClick: false,
@@ -1511,7 +1573,7 @@ window.guardOrdersAddressBeforeLabeling = async function (orders, opts = {}) {
   });
 
   try {
-    for (const upd of swalRes.value) {
+    for (const upd of updates) {
       await saveOrderAddressUpdateToDb(upd.id, {
         shipping_address: upd.address,
         shipping_complement: upd.complement,
@@ -1521,7 +1583,7 @@ window.guardOrdersAddressBeforeLabeling = async function (orders, opts = {}) {
         validationSuggestion: upd.evalResult.suggestion,
         validationSource: 'manual_fix'
       });
-      const ordRef = orders.find(o => String(o.id) === String(upd.id));
+      const ordRef = remainingOrders.find(o => String(o.id) === String(upd.id));
       if (ordRef) {
         ordRef.shipping_address = upd.address;
         ordRef.shipping_complement = upd.complement;
@@ -1531,8 +1593,9 @@ window.guardOrdersAddressBeforeLabeling = async function (orders, opts = {}) {
       }
     }
     Swal.close();
-    return { proceed: true, orders };
+    return { proceed: remainingOrders.length > 0, orders: remainingOrders };
   } catch (err) {
+    Swal.close();
     Swal.fire('Error', 'No se pudieron guardar las direcciones corregidas: ' + (err.message || err), 'error');
     return { proceed: false, orders: [] };
   }

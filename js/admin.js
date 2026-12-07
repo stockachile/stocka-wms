@@ -7896,9 +7896,10 @@ window.downloadBase64Pdf = function(base64, filename) {
   }
 };
 
-// Función global para validar pedidos y permitir arreglar dirección, fono y comuna en un modal interactivo
+// Función global para validar pedidos y permitir arreglar dirección, fono y comuna (o descartar pedidos del lote) en un modal interactivo
 window.validateAndFixOrdersForLabeling = async function(orderIds) {
-  const selectedOrders = (window.loadedOrders || []).filter(o => orderIds.includes(o.id));
+  const inputOrderIds = Array.isArray(orderIds) ? [...orderIds] : [];
+  const selectedOrders = (window.loadedOrders || []).filter(o => inputOrderIds.includes(o.id));
   const esc = (s) => (window.escapeHtml ? window.escapeHtml(String(s ?? '')) : String(s ?? ''));
 
   const evalAddressForOrder = (o) => {
@@ -7921,8 +7922,11 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
   });
 
   if (invalidOrders.length === 0) {
-    return true; // Todo en orden, continuar
+    return inputOrderIds; // Todo en orden, continuar con todos los pedidos
   }
+
+  const alreadyValidCount = Math.max(0, inputOrderIds.length - invalidOrders.length);
+  const discardedIds = new Set();
 
   // Si hay problemas, construir las opciones de comunas con las tildes y grafías exactas
   const allComunas = window.getChileCommunesList();
@@ -7958,14 +7962,24 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
       : '<div class="swal-addr-issue-hint" style="font-size: 0.69rem; color: #059669; margin-top: 3px;"></div>';
 
     const sugBtnHtml = (addrVal?.suggestion?.shipping_address)
-      ? `<button type="button" class="swal-alpha-apply-sug" data-order-id="${o.id}" style="margin-top: 4px; background: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; border-radius: 5px; padding: 1px 6px; font-size: 0.68rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;" title="Aplicar sugerencia: ${esc(addrVal.suggestion.shipping_address)}"><i class="ri-sparkling-2-fill"></i> Usar sugerencia</button>`
+      ? `<button type="button" class="swal-alpha-apply-sug" data-order-id="${o.id}" style="margin-top: 4px; background: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; border-radius: 5px; padding: 2px 6px; font-size: 0.68rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;" title="Aplicar sugerencia: ${esc(addrVal.suggestion.shipping_address)}"><i class="ri-sparkling-2-fill"></i> Usar sugerencia</button>`
       : '';
 
     tableRowsHtml += `
-      <tr class="swal-validation-row" data-order-id="${o.id}" style="border-bottom: 1px solid var(--color-border);">
+      <tr class="swal-validation-row" data-order-id="${o.id}" style="border-bottom: 1px solid var(--color-border); transition: opacity 0.15s, background-color 0.15s;">
         <td style="padding: 0.45rem; font-weight: 700; color: var(--color-text-main); font-size: 0.8rem; vertical-align: top; white-space: nowrap;">
-          ${esc(o.external_order_number || o.id.split('-')[0])}
-          ${sugBtnHtml ? `<div>${sugBtnHtml}</div>` : ''}
+          <div style="display: flex; align-items: center; gap: 0.35rem;">
+            <span class="swal-order-ref-label">${esc(o.external_order_number || o.id.split('-')[0])}</span>
+          </div>
+          <div class="swal-discarded-badge" style="display: none; margin-top: 3px;">
+            <span style="display: inline-flex; align-items: center; gap: 2px; background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; border-radius: 4px; padding: 1px 5px; font-size: 0.65rem; font-weight: 800;">DESCARTADO</span>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 4px; align-items: flex-start;">
+            ${sugBtnHtml}
+            <button type="button" class="swal-alpha-discard-btn" data-order-id="${o.id}" style="background: #fff1f2; color: #be123c; border: 1px solid #fda4af; border-radius: 5px; padding: 2px 7px; font-size: 0.68rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;" title="Descartar este pedido para no generar su etiqueta ahora y continuar solo con los demás">
+              <i class="ri-close-circle-line"></i> Descartar
+            </button>
+          </div>
         </td>
         <td style="padding: 0.45rem; vertical-align: top; min-width: 240px;">
           <input type="text" class="swal-order-address" value="${esc(o.shipping_address || '')}" placeholder="Calle y numeración" style="width: 100%; padding: 0.32rem 0.4rem; font-size: 0.78rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); color: var(--color-text-main); background: var(--color-surface); box-sizing: border-box; ${addrStyle}">
@@ -7990,15 +8004,23 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
   const htmlContent = `
     <div style="text-align: left;">
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.75rem; flex-wrap: wrap;">
-        <p style="font-size: 0.83rem; line-height: 1.4; color: var(--color-text-muted); margin: 0; flex: 1;">
-          Se detectaron errores de <strong>dirección, teléfono o comuna</strong> en <strong>${invalidOrders.length}</strong> pedido(s). Corrígelos antes de emitir etiquetas:
+        <p style="font-size: 0.83rem; line-height: 1.4; color: var(--color-text-muted); margin: 0; flex: 1; min-width: 260px;">
+          Se detectaron errores de <strong>dirección, teléfono o comuna</strong> en <strong>${invalidOrders.length}</strong> pedido(s)${alreadyValidCount > 0 ? ` (los otros <strong>${alreadyValidCount}</strong> están OK)` : ''}. Corrígelos o <strong>descártalos</strong> para generar etiquetas solo de los demás:
         </p>
-        ${typeof window.verifyOrderAddressWithAI === 'function' ? `
-          <button type="button" id="btn-swal-alpha-ai-fix" class="btn btn-sm" style="background: linear-gradient(135deg, #7c3aed, #2563eb); color: #ffffff; border: none; padding: 0.3rem 0.65rem; font-size: 0.74rem; font-weight: 700; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.28rem;">
-            <i class="ri-sparkling-2-fill"></i> Auto-analizar con IA + Mapa
-          </button>
-        ` : ''}
+        <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+          ${alreadyValidCount > 0 ? `
+            <button type="button" id="btn-swal-alpha-discard-all-invalid" class="btn btn-sm" style="background: #fff7ed; color: #c2410c; border: 1px solid #fdba74; padding: 0.3rem 0.65rem; font-size: 0.74rem; font-weight: 700; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem;" title="Descarta todos los pedidos con error y continúa de inmediato solo con los ${alreadyValidCount} pedidos válidos">
+              <i class="ri-skip-forward-line"></i> Descartar estos ${invalidOrders.length} y seguir con ${alreadyValidCount}
+            </button>
+          ` : ''}
+          ${typeof window.verifyOrderAddressWithAI === 'function' ? `
+            <button type="button" id="btn-swal-alpha-ai-fix" class="btn btn-sm" style="background: linear-gradient(135deg, #7c3aed, #2563eb); color: #ffffff; border: none; padding: 0.3rem 0.65rem; font-size: 0.74rem; font-weight: 700; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.28rem;">
+              <i class="ri-sparkling-2-fill"></i> Auto-analizar con IA + Mapa
+            </button>
+          ` : ''}
+        </div>
       </div>
+      <div id="swal-alpha-discard-summary" style="display: none; margin-bottom: 0.6rem; padding: 0.45rem 0.7rem; background: #fff1f2; border: 1px solid #fda4af; border-radius: 6px; font-size: 0.78rem; color: #9f1239; font-weight: 600;"></div>
       <div style="max-height: 380px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: 8px;">
         <table style="width: 100%; border-collapse: collapse; text-align: left;">
           <thead style="position: sticky; top: 0; background: var(--color-bg, #f8fafc); z-index: 2;">
@@ -8017,18 +8039,95 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
     </div>
   `;
 
-  const { value: updates, isConfirmed } = await Swal.fire({
+  let quickSkipAllInvalid = false;
+
+  const { value: modalResult, isConfirmed } = await Swal.fire({
     title: 'Validación Previa de Despacho y Direcciones',
     html: htmlContent,
-    width: '920px',
+    width: '940px',
     showCancelButton: true,
-    confirmButtonText: 'Guardar y Continuar',
+    confirmButtonText: `Guardar y Continuar (${inputOrderIds.length})`,
     cancelButtonText: 'Cancelar',
     confirmButtonColor: '#7117eb',
     customClass: {
       popup: 'dark-sweet-alert'
     },
     didOpen: () => {
+      const updateConfirmAndSummary = () => {
+        const remainingCount = inputOrderIds.length - discardedIds.size;
+        const confirmBtn = Swal.getConfirmButton();
+        const summaryEl = document.getElementById('swal-alpha-discard-summary');
+
+        if (confirmBtn) {
+          if (remainingCount <= 0) {
+            confirmBtn.innerHTML = 'Sin pedidos para emitir (0)';
+          } else if (discardedIds.size > 0) {
+            const activeFixedRows = invalidOrders.length - discardedIds.size;
+            confirmBtn.innerHTML = activeFixedRows > 0
+              ? `Guardar y Continuar con ${remainingCount} pedido(s)`
+              : `Continuar solo con los ${remainingCount} pedido(s) válidos`;
+          } else {
+            confirmBtn.innerHTML = `Guardar y Continuar (${remainingCount})`;
+          }
+        }
+
+        if (summaryEl) {
+          if (discardedIds.size > 0) {
+            summaryEl.style.display = 'block';
+            summaryEl.innerHTML = `<i class="ri-information-line"></i> Se descartarán <strong>${discardedIds.size}</strong> pedido(s) de esta generación de etiquetas. Se procesarán únicamente <strong>${remainingCount}</strong> pedido(s).`;
+          } else {
+            summaryEl.style.display = 'none';
+          }
+        }
+      };
+
+      const setRowDiscardedState = (row, oid, isDiscarded) => {
+        const addrInput = row.querySelector('.swal-order-address');
+        const compInput = row.querySelector('.swal-order-complement');
+        const phoneInput = row.querySelector('.swal-order-phone');
+        const comunaSelect = row.querySelector('.swal-order-comuna');
+        const swapBtn = row.querySelector('.swal-alpha-swap-addr');
+        const sugBtn = row.querySelector('.swal-alpha-apply-sug');
+        const discardBtn = row.querySelector('.swal-alpha-discard-btn');
+        const badgeEl = row.querySelector('.swal-discarded-badge');
+        const refLabel = row.querySelector('.swal-order-ref-label');
+
+        if (isDiscarded) {
+          discardedIds.add(String(oid));
+          row.style.opacity = '0.52';
+          row.style.backgroundColor = 'rgba(244, 63, 94, 0.05)';
+          if (refLabel) refLabel.style.textDecoration = 'line-through';
+          if (badgeEl) badgeEl.style.display = 'block';
+          [addrInput, compInput, phoneInput, comunaSelect, swapBtn, sugBtn].forEach(el => {
+            if (el) el.disabled = true;
+          });
+          if (discardBtn) {
+            discardBtn.style.background = '#eff6ff';
+            discardBtn.style.color = '#1d4ed8';
+            discardBtn.style.borderColor = '#93c5fd';
+            discardBtn.innerHTML = '<i class="ri-arrow-go-back-line"></i> Re-incluir';
+            discardBtn.title = 'Volver a incluir este pedido en la generación de etiquetas';
+          }
+        } else {
+          discardedIds.delete(String(oid));
+          row.style.opacity = '1';
+          row.style.backgroundColor = '';
+          if (refLabel) refLabel.style.textDecoration = 'none';
+          if (badgeEl) badgeEl.style.display = 'none';
+          [addrInput, compInput, phoneInput, comunaSelect, swapBtn, sugBtn].forEach(el => {
+            if (el) el.disabled = false;
+          });
+          if (discardBtn) {
+            discardBtn.style.background = '#fff1f2';
+            discardBtn.style.color = '#be123c';
+            discardBtn.style.borderColor = '#fda4af';
+            discardBtn.innerHTML = '<i class="ri-close-circle-line"></i> Descartar';
+            discardBtn.title = 'Descartar este pedido para no generar su etiqueta ahora y continuar solo con los demás';
+          }
+        }
+        updateConfirmAndSummary();
+      };
+
       document.querySelectorAll('.swal-validation-row').forEach(row => {
         const oid = row.getAttribute('data-order-id');
         const addrInput = row.querySelector('.swal-order-address');
@@ -8037,6 +8136,7 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
         const hintEl = row.querySelector('.swal-addr-issue-hint');
         const swapBtn = row.querySelector('.swal-alpha-swap-addr');
         const sugBtn = row.querySelector('.swal-alpha-apply-sug');
+        const discardBtn = row.querySelector('.swal-alpha-discard-btn');
         const ordObj = invalidOrders.find(o => String(o.id) === String(oid));
 
         const checkRowAddr = () => {
@@ -8088,7 +8188,22 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
             checkRowAddr();
           };
         }
+        if (discardBtn) {
+          discardBtn.onclick = () => {
+            const currentlyDiscarded = discardedIds.has(String(oid));
+            setRowDiscardedState(row, oid, !currentlyDiscarded);
+          };
+        }
       });
+
+      const discardAllBtn = document.getElementById('btn-swal-alpha-discard-all-invalid');
+      if (discardAllBtn) {
+        discardAllBtn.onclick = () => {
+          invalidOrders.forEach(o => discardedIds.add(String(o.id)));
+          quickSkipAllInvalid = true;
+          Swal.close();
+        };
+      }
 
       const aiBtn = document.getElementById('btn-swal-alpha-ai-fix');
       if (aiBtn) {
@@ -8098,10 +8213,11 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
           aiBtn.innerHTML = '<i class="ri-loader-4-line ri-spin"></i> Analizando IA + Mapa...';
           let fixed = 0;
           try {
+            const activeToAnalyze = invalidOrders.filter(o => !discardedIds.has(String(o.id))).slice(0, 25);
             const resp = await window.fetchWmsEdgeFunction('validate-address', {
               method: 'POST',
               body: JSON.stringify({
-                orders: invalidOrders.slice(0, 25).map(o => ({
+                orders: activeToAnalyze.map(o => ({
                   orderId: o.id,
                   shipping_address: o.shipping_address,
                   shipping_complement: o.shipping_complement,
@@ -8120,7 +8236,7 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
               suggestionsByOrderId.set(String(r.orderId), r.suggestion);
               if (r.suggestion.can_autofix || r.suggestion.confidence === 'high') {
                 const row = document.querySelector(`.swal-validation-row[data-order-id="${r.orderId}"]`);
-                if (!row) return;
+                if (!row || discardedIds.has(String(r.orderId))) return;
                 row.querySelector('.swal-order-address').value = r.suggestion.shipping_address;
                 row.querySelector('.swal-order-complement').value = r.suggestion.shipping_complement || '';
                 if (r.suggestion.shipping_city) {
@@ -8143,6 +8259,12 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
       }
     },
     preConfirm: () => {
+      const remainingIds = inputOrderIds.filter(id => !discardedIds.has(String(id)));
+      if (remainingIds.length === 0) {
+        Swal.showValidationMessage('Has descartado todos los pedidos del lote. Re-incluye al menos uno o presiona Cancelar.');
+        return false;
+      }
+
       const results = [];
       const rows = document.querySelectorAll('.swal-validation-row');
       let phoneError = false;
@@ -8150,6 +8272,8 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
 
       rows.forEach(row => {
         const orderId = row.getAttribute('data-order-id');
+        if (discardedIds.has(String(orderId))) return; // No validar ni guardar pedidos descartados
+
         const addressInput = row.querySelector('.swal-order-address');
         const complementInput = row.querySelector('.swal-order-complement');
         const phoneInput = row.querySelector('.swal-order-phone');
@@ -8197,23 +8321,38 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
       });
 
       if (addrError && phoneError) {
-        Swal.showValidationMessage('Corrige las direcciones y teléfonos marcados en rojo antes de continuar.');
+        Swal.showValidationMessage('Corrige (o descarta) las direcciones y teléfonos marcados en rojo antes de continuar.');
         return false;
       }
       if (addrError) {
-        Swal.showValidationMessage('Todavía hay direcciones con error crítico (sin numeración, solo números o invertidas). Corrígelas para emitir la etiqueta.');
+        Swal.showValidationMessage('Todavía hay direcciones con error crítico sin corregir. Corrígelas o usa "Descartar" en esa fila para omitir ese pedido.');
         return false;
       }
       if (phoneError) {
-        Swal.showValidationMessage('Todos los campos de teléfono marcados en rojo son obligatorios.');
+        Swal.showValidationMessage('Todos los campos de teléfono marcados en rojo son obligatorios (o descarta ese pedido).');
         return false;
       }
-      return results;
+      return { updates: results, remainingIds };
     }
   });
 
-  if (!isConfirmed || !updates) {
+  if (quickSkipAllInvalid) {
+    const remainingIds = inputOrderIds.filter(id => !discardedIds.has(String(id)));
+    return remainingIds.length > 0 ? remainingIds : false;
+  }
+
+  if (!isConfirmed || !modalResult) {
     return false;
+  }
+
+  const { updates, remainingIds } = modalResult;
+  if (!Array.isArray(remainingIds) || remainingIds.length === 0) {
+    return false;
+  }
+
+  // Si todos los pedidos problemáticos fueron descartados, continuar directo con los demás sin escribir en BD
+  if (!Array.isArray(updates) || updates.length === 0) {
+    return remainingIds;
   }
 
   try {
@@ -8271,9 +8410,10 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
     // Refrescar renderizado del listado
     window.applyWmsFiltersAndRender();
     Swal.close();
-    return true; // Validación y corrección completadas con éxito
+    return remainingIds; // Devolver solo los pedidos no descartados
   } catch (err) {
     console.error('Error al guardar datos corregidos:', err);
+    Swal.close();
     Swal.fire({
       icon: 'error',
       title: 'Error al guardar cambios',
@@ -8535,9 +8675,9 @@ window.generarEtiquetaLightData = async function(orderId, btn) {
     return;
   }
 
-  // Validación previa de fono y comuna
-  const isValid = await window.validateAndFixOrdersForLabeling([orderId]);
-  if (!isValid) return;
+  // Validación previa de dirección, fono y comuna
+  const validatedIds = await window.validateAndFixOrdersForLabeling([orderId]);
+  if (!validatedIds || (Array.isArray(validatedIds) && validatedIds.length === 0)) return;
 
   const defaultSucursal = order?.sucursal_pickeo || 'Sucursal La Reina';
 
@@ -8792,9 +8932,12 @@ window.bulkCreateLightDataLabels = async function(btn) {
     ids = ids.filter(id => !heldIdsSet.has(id));
   }
   
-  // Validación previa de fono y comuna masiva
-  const isValid = await window.validateAndFixOrdersForLabeling(ids);
-  if (!isValid) return;
+  // Validación previa de dirección, fono y comuna masiva (permite descartar pedidos puntuales)
+  const validatedIds = await window.validateAndFixOrdersForLabeling(ids);
+  if (!validatedIds || (Array.isArray(validatedIds) && validatedIds.length === 0)) return;
+  if (Array.isArray(validatedIds)) {
+    ids = validatedIds;
+  }
 
   const selectedOrders = (window.loadedOrders || []).filter(o => ids.includes(o.id));
   const distinctSucs = [...new Set(selectedOrders.map(o => o.sucursal_pickeo).filter(Boolean))];
@@ -9196,11 +9339,13 @@ window.bulkExportAlphaExcel = async function(btn = null) {
     selectedOrders = selectedOrders.filter(o => !heldSet.has(o.id));
   }
 
-  // Validación previa de dirección, teléfono y comuna antes de exportar Excel Alpha
+  // Validación previa de dirección, teléfono y comuna antes de exportar Excel Alpha (permite descartar pedidos)
   if (typeof window.validateAndFixOrdersForLabeling === 'function') {
-    const isExcelDataValid = await window.validateAndFixOrdersForLabeling(selectedOrders.map(o => o.id));
-    if (!isExcelDataValid) return;
-    selectedOrders = (window.loadedOrders || []).filter(o => selectedOrders.some(s => s.id === o.id));
+    const validatedExcelIds = await window.validateAndFixOrdersForLabeling(selectedOrders.map(o => o.id));
+    if (!validatedExcelIds || (Array.isArray(validatedExcelIds) && validatedExcelIds.length === 0)) return;
+    const validExcelSet = new Set((Array.isArray(validatedExcelIds) ? validatedExcelIds : selectedOrders.map(o => o.id)).map(String));
+    selectedOrders = (window.loadedOrders || []).filter(o => validExcelSet.has(String(o.id)));
+    if (selectedOrders.length === 0) return;
   }
 
   const distinctSucs = [...new Set(selectedOrders.map(o => o.sucursal_pickeo).filter(Boolean))];
@@ -10590,7 +10735,8 @@ async function init() {
         view === 'optiroute_support' || view === 'cotizador_admin' || view === 'label_generator' ||
         view === 'returns_admin' || view === 'pos_admin' || view === 'tickets_admin' ||
         view === 'movements_admin' || view === 'surveys_admin' || view === 'inventory_count' ||
-        view === 'inventory_coverage_admin' || view === 'inventory_coverage';
+        view === 'inventory_coverage_admin' || view === 'inventory_coverage' ||
+        view === 'picker_kpis_admin';
     };
 
     const activateAdminView = (rawView, historyOptions = {}) => {
@@ -10623,6 +10769,11 @@ async function init() {
       } else if (view === 'orders_admin') {
         viewTitle.textContent = 'Gestor de Pedidos';
         renderAdminOrders();
+      } else if (view === 'picker_kpis_admin') {
+        viewTitle.textContent = 'KPIs Picking & Packing';
+        if (typeof window.renderPickerKpisAdmin === 'function') {
+          window.renderPickerKpisAdmin();
+        }
       } else if (view === 'inventory_admin') {
         viewTitle.textContent = 'Inventario';
         renderAdminInventory();
@@ -23151,10 +23302,153 @@ window.extractOrderNumberByMode = function(order, mode = 'with_prefix') {
   return externalNo || fallbackId;
 };
 
+window.getWmsCopyNumbersMode = function() {
+  const validModes = ['with_prefix', 'without_prefix', 'digits_only'];
+  let mode = window._wmsCopyNumbersMode;
+  if (!validModes.includes(mode)) {
+    try { mode = localStorage.getItem('wms_copy_numbers_mode'); } catch (e) { mode = null; }
+  }
+  return validModes.includes(mode) ? mode : 'with_prefix';
+};
+
+window.getWmsCopyNumbersSeparator = function() {
+  const validSeps = ['newline', 'comma'];
+  let sep = window._wmsCopyNumbersSeparator;
+  if (!validSeps.includes(sep)) {
+    try { sep = localStorage.getItem('wms_copy_numbers_separator'); } catch (e) { sep = null; }
+  }
+  return validSeps.includes(sep) ? sep : 'newline';
+};
+
+window.getWmsCopyNumbersMainButtonHtml = function(mode, separator) {
+  const activeMode = mode || window.getWmsCopyNumbersMode();
+  const activeSep = separator || window.getWmsCopyNumbersSeparator();
+  const parts = [];
+  if (activeMode === 'without_prefix') parts.push('Sin Prefijo');
+  else if (activeMode === 'digits_only') parts.push('Solo Números');
+  if (activeSep === 'comma') parts.push('Con coma');
+
+  const badgeHtml = parts.length > 0
+    ? `<span style="font-size: 0.65rem; background: #0369a1; color: #ffffff; padding: 0.05rem 0.4rem; border-radius: 99px; border: 1px solid rgba(255,255,255,0.3); font-weight: 700;">${parts.join(' · ')}</span>`
+    : '';
+
+  return `<i class="ri-file-copy-line"></i> <span>Copiar Números</span> ${badgeHtml}`;
+};
+
+window.getWmsCopyNumbersTooltip = function(mode, separator) {
+  const activeMode = mode || window.getWmsCopyNumbersMode();
+  const activeSep = separator || window.getWmsCopyNumbersSeparator();
+  const modeLabel = activeMode === 'without_prefix'
+    ? 'sin prefijo'
+    : (activeMode === 'digits_only' ? 'solo números' : 'con prefijo');
+  const sepLabel = activeSep === 'comma' ? 'separados por coma (, )' : 'uno por línea';
+  return `Copiar números de pedidos seleccionados (${modeLabel}, ${sepLabel})`;
+};
+
+window.buildWmsCopyNumbersDropdownHtml = function(mode, separator) {
+  const activeMode = mode || window.getWmsCopyNumbersMode();
+  const activeSep = separator || window.getWmsCopyNumbersSeparator();
+
+  const variants = [
+    {
+      key: 'with_prefix',
+      title: 'Copiar con Prefijo (Completo)',
+      desc: 'Copia tal cual figura en el sistema WMS.',
+      icon: 'ri-file-copy-line',
+      color: '#0284c7',
+      titleColor: '#0369a1',
+      tintBg: 'rgba(2, 132, 199, 0.08)',
+      badgeBg: 'rgba(2, 132, 199, 0.1)',
+      badgeText: 'Original WMS',
+      exampleLine: 'NOM#1018 ↵',
+      exampleComma: 'NOM#1018, NOM#1019'
+    },
+    {
+      key: 'without_prefix',
+      title: 'Copiar sin Prefijo Añadido',
+      desc: 'Quita la sigla del comercio agregada por Stocka.',
+      icon: 'ri-scissors-cut-line',
+      color: '#0d9488',
+      titleColor: '#0f766e',
+      tintBg: 'rgba(13, 148, 136, 0.08)',
+      badgeBg: 'rgba(13, 148, 136, 0.15)',
+      badgeText: 'Sin sigla',
+      exampleLine: '#1018 ↵',
+      exampleComma: '#1018, #1019'
+    },
+    {
+      key: 'digits_only',
+      title: 'Copiar Solo Números (Dígitos Limpios)',
+      desc: 'Elimina siglas y símbolos (#, -), dejando solo los números.',
+      icon: 'ri-hashtag',
+      color: '#4f46e5',
+      titleColor: '#4338ca',
+      tintBg: 'rgba(79, 70, 229, 0.08)',
+      badgeBg: 'rgba(79, 70, 229, 0.12)',
+      badgeText: 'Solo cifras',
+      exampleLine: '1018 ↵',
+      exampleComma: '1018, 1019'
+    }
+  ];
+
+  const renderFormatBtn = (v, sepKey, label, exampleText, iconHtml) => {
+    const isBtnActive = activeMode === v.key && activeSep === sepKey;
+    const baseStyle = isBtnActive
+      ? `background: ${v.color}; color: #ffffff; border: 1.5px solid ${v.color};`
+      : `background: var(--color-surface, #ffffff); color: var(--color-text-main, #1f2937); border: 1px solid var(--color-border, #cbd5e1);`;
+    const hoverAttrs = isBtnActive
+      ? `onmouseover="this.style.filter='brightness(0.93)'" onmouseout="this.style.filter='none'"`
+      : `onmouseover="this.style.background='${v.tintBg}'; this.style.borderColor='${v.color}';" onmouseout="this.style.background='var(--color-surface, #ffffff)'; this.style.borderColor='var(--color-border, #cbd5e1)';"`;
+    const codeBg = isBtnActive ? 'rgba(255,255,255,0.2)' : 'rgba(100,116,139,0.12)';
+    const codeColor = isBtnActive ? '#ffffff' : 'var(--color-text-muted, #64748b)';
+    const checkHtml = isBtnActive ? '<i class="ri-check-line" style="margin-left: auto; font-size: 0.85rem;"></i>' : '';
+
+    return `
+      <button type="button" onclick="event.preventDefault(); event.stopPropagation(); window.closeWmsCopyNumbersMenu(); window.selectWmsCopyNumbersMode('${v.key}', '${sepKey}');" ${hoverAttrs} style="display: flex; flex-direction: column; align-items: flex-start; gap: 0.22rem; width: 100%; padding: 0.4rem 0.55rem; border-radius: 7px; cursor: pointer; text-align: left; transition: background 0.15s, border-color 0.15s, filter 0.15s; ${baseStyle}">
+        <div style="display: flex; align-items: center; gap: 0.3rem; width: 100%; font-size: 0.76rem; font-weight: 700;">
+          ${iconHtml}
+          <span>${label}</span>
+          ${checkHtml}
+        </div>
+        <code style="font-size: 0.67rem; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; padding: 0.08rem 0.32rem; border-radius: 4px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: ${codeBg}; color: ${codeColor};">${exampleText}</code>
+      </button>
+    `;
+  };
+
+  const rowsHtml = variants.map((v, idx) => {
+    const isModeActive = activeMode === v.key;
+    const rightBadge = isModeActive
+      ? `<span style="background: ${v.color}; color: #ffffff; font-size: 0.65rem; padding: 0.1rem 0.45rem; border-radius: 99px; font-weight: 700; margin-left: auto; white-space: nowrap;">Activo · ${activeSep === 'comma' ? 'Con coma' : 'Por línea'}</span>`
+      : `<span style="background: ${v.badgeBg}; color: ${v.titleColor}; font-size: 0.65rem; padding: 0.1rem 0.45rem; border-radius: 99px; font-weight: 700; margin-left: auto; white-space: nowrap;">${v.badgeText}</span>`;
+
+    return `
+      <div style="padding: 0.6rem 0.85rem; ${idx > 0 ? 'border-top: 1px solid var(--color-border);' : ''} ${isModeActive ? `background: ${v.tintBg};` : ''}">
+        <div style="display: flex; align-items: center; gap: 0.45rem; font-weight: 700; font-size: 0.84rem; color: ${v.titleColor};">
+          <i class="${v.icon}" style="color: ${v.color}; font-size: 1rem;"></i>
+          <span>${v.title}</span>
+          ${rightBadge}
+        </div>
+        <div style="font-size: 0.72rem; color: var(--color-text-muted, #64748b); margin-top: 0.18rem; line-height: 1.25;">${v.desc}</div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; margin-top: 0.45rem;">
+          ${renderFormatBtn(v, 'newline', 'Por línea', v.exampleLine, '<i class="ri-list-unordered" style="font-size: 0.85rem;"></i>')}
+          ${renderFormatBtn(v, 'comma', 'Con coma', v.exampleComma, '<span style="font-weight: 900; font-family: monospace; font-size: 0.9rem; line-height: 1;">,</span>')}
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  return `
+    <div style="padding: 0.45rem 0.85rem; font-size: 0.72rem; font-weight: 700; color: #0284c7; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid var(--color-border); display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;">
+      <span><i class="ri-file-copy-line"></i> Formato de Copiado</span>
+      <span style="font-size: 0.65rem; background: rgba(2, 132, 199, 0.1); color: #0284c7; padding: 0.1rem 0.4rem; border-radius: 4px; font-weight: 700; white-space: nowrap;">3 variantes · 2 formatos</span>
+    </div>
+    ${rowsHtml}
+  `;
+};
+
 window.copySelectedOrderNumbers = async function(btn, options = {}) {
-  const mode = options.mode || window._wmsCopyNumbersMode || (function() {
-    try { return localStorage.getItem('wms_copy_numbers_mode'); } catch(e) { return null; }
-  })() || 'with_prefix';
+  const mode = options.mode || window.getWmsCopyNumbersMode();
+  const separator = options.separator || window.getWmsCopyNumbersSeparator();
 
   const selectedIds = window.wmsSelectedOrderIds;
   if (!selectedIds || selectedIds.size === 0) {
@@ -23231,19 +23525,33 @@ window.copySelectedOrderNumbers = async function(btn, options = {}) {
     return;
   }
 
-  const textToCopy = orderNumbers.join('\n');
+  const joiner = separator === 'comma' ? ', ' : '\n';
+  const textToCopy = orderNumbers.join(joiner);
 
   let modeDesc = 'Formato con prefijo completo';
   if (mode === 'without_prefix') modeDesc = 'Formato sin prefijo añadido (original de tienda)';
   else if (mode === 'digits_only') modeDesc = 'Solo números / dígitos limpios';
+  const sepDesc = separator === 'comma' ? 'separado por comas (, )' : 'uno por línea';
 
   const doSuccessFeedback = () => {
     const targetBtn = btn || document.getElementById('btn-wms-copy-numbers-main');
     if (targetBtn) {
-      const origHtml = targetBtn.innerHTML;
+      const isMainCopyBtn = targetBtn.id === 'btn-wms-copy-numbers-main';
+      if (!isMainCopyBtn && !targetBtn.dataset.origCopyHtml) {
+        targetBtn.dataset.origCopyHtml = targetBtn.innerHTML;
+      }
+      if (targetBtn._copyFeedbackTimer) {
+        clearTimeout(targetBtn._copyFeedbackTimer);
+      }
       targetBtn.innerHTML = `<i class="ri-check-line" style="color: #10b981;"></i> ¡Copiado (${orderNumbers.length})!`;
-      setTimeout(() => {
-        targetBtn.innerHTML = origHtml;
+      targetBtn._copyFeedbackTimer = setTimeout(() => {
+        if (isMainCopyBtn) {
+          targetBtn.innerHTML = window.getWmsCopyNumbersMainButtonHtml();
+        } else if (targetBtn.dataset.origCopyHtml) {
+          targetBtn.innerHTML = targetBtn.dataset.origCopyHtml;
+          delete targetBtn.dataset.origCopyHtml;
+        }
+        targetBtn._copyFeedbackTimer = null;
       }, 2000);
     }
     if (typeof Swal !== 'undefined') {
@@ -23252,9 +23560,9 @@ window.copySelectedOrderNumbers = async function(btn, options = {}) {
         position: 'top-end',
         icon: 'success',
         title: `¡${orderNumbers.length} número(s) de pedido copiado(s)!`,
-        html: `<span style="font-size: 0.8rem; color: var(--color-text-muted);">${modeDesc} copiado al portapapeles</span>`,
+        html: `<span style="font-size: 0.8rem; color: var(--color-text-muted);">${modeDesc} (${sepDesc}) copiado al portapapeles</span>`,
         showConfirmButton: false,
-        timer: 2000,
+        timer: 2200,
         timerProgressBar: true
       });
     }
@@ -23280,6 +23588,9 @@ window.toggleWmsCopyNumbersMenu = function(e) {
   const toggleBtn = document.getElementById('btn-wms-copy-numbers-toggle');
   if (menu) {
     const isClosed = menu.style.display === 'none' || !menu.style.display;
+    if (isClosed) {
+      menu.innerHTML = window.buildWmsCopyNumbersDropdownHtml();
+    }
     menu.style.display = isClosed ? 'block' : 'none';
     if (arrowIcon) {
       arrowIcon.style.transform = isClosed ? 'rotate(180deg)' : 'rotate(0deg)';
@@ -23299,25 +23610,30 @@ window.closeWmsCopyNumbersMenu = function() {
   if (toggleBtn) toggleBtn.style.background = '#0369a1';
 };
 
-window.selectWmsCopyNumbersMode = function(mode) {
-  window._wmsCopyNumbersMode = mode;
+window.selectWmsCopyNumbersMode = function(mode, separator) {
+  const activeMode = mode || window.getWmsCopyNumbersMode();
+  const activeSep = separator || window.getWmsCopyNumbersSeparator();
+
+  window._wmsCopyNumbersMode = activeMode;
+  window._wmsCopyNumbersSeparator = activeSep;
   try {
-    localStorage.setItem('wms_copy_numbers_mode', mode);
+    localStorage.setItem('wms_copy_numbers_mode', activeMode);
+    localStorage.setItem('wms_copy_numbers_separator', activeSep);
   } catch (e) {}
 
   const mainBtn = document.getElementById('btn-wms-copy-numbers-main');
   if (mainBtn) {
-    let badgeHtml = '';
-    if (mode === 'without_prefix') {
-      badgeHtml = '<span style="font-size: 0.65rem; background: #075985; color: #ffffff; padding: 0.05rem 0.35rem; border-radius: 99px;">Sin Prefijo</span>';
-    } else if (mode === 'digits_only') {
-      badgeHtml = '<span style="font-size: 0.65rem; background: #075985; color: #ffffff; padding: 0.05rem 0.35rem; border-radius: 99px;">Solo Números</span>';
-    }
-    mainBtn.innerHTML = `<i class="ri-file-copy-line"></i> <span>Copiar Números</span> ${badgeHtml}`;
+    mainBtn.innerHTML = window.getWmsCopyNumbersMainButtonHtml(activeMode, activeSep);
+    mainBtn.title = window.getWmsCopyNumbersTooltip(activeMode, activeSep);
   }
 
-  // Ejecutar copia inmediatamente en el modo seleccionado
-  window.copySelectedOrderNumbers(mainBtn, { mode });
+  const menu = document.getElementById('wms-copy-numbers-dropdown-menu');
+  if (menu) {
+    menu.innerHTML = window.buildWmsCopyNumbersDropdownHtml(activeMode, activeSep);
+  }
+
+  // Ejecutar copia inmediatamente en el modo y separador seleccionados
+  window.copySelectedOrderNumbers(mainBtn, { mode: activeMode, separator: activeSep });
 };
 
 if (!window._wmsCopyNumbersMenuListenerAttached) {
@@ -23433,9 +23749,8 @@ function renderWmsBulkActionsBar() {
     return;
   }
   
-  const currentCopyMode = window._wmsCopyNumbersMode || (function() {
-    try { return localStorage.getItem('wms_copy_numbers_mode'); } catch(e) { return null; }
-  })() || 'with_prefix';
+  const currentCopyMode = window.getWmsCopyNumbersMode();
+  const currentCopySep = window.getWmsCopyNumbersSeparator();
 
   container.innerHTML = `
     <div class="bulk-actions-bar" style="background: var(--color-primary); color: #ffffff; padding: 0.75rem 1.25rem; border-radius: var(--radius-lg); display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3), 0 8px 10px -6px rgba(0, 0, 0, 0.2); animation: bulkSlideDown 0.2s ease; flex-wrap: wrap; gap: 1rem; border: 1px solid rgba(255, 255, 255, 0.2);">
@@ -23471,44 +23786,15 @@ function renderWmsBulkActionsBar() {
         <div style="display: flex; align-items: center; gap: 0.5rem; border-left: 1px solid rgba(255,255,255,0.2); padding-left: 0.5rem; margin-left: 0.5rem; flex-wrap: wrap;">
           <!-- Botón Dual / Split para Copiar Números con Opciones -->
           <div class="wms-copy-numbers-split-btn" style="position: relative; display: inline-flex; vertical-align: middle; box-shadow: 0 2px 4px rgba(0,0,0,0.15); border-radius: var(--radius-sm);">
-            <button id="btn-wms-copy-numbers-main" onclick="window.copySelectedOrderNumbers(this)" class="btn" style="background: #0284c7; color: white; border: none; font-weight: 600; padding: 0.25rem 0.65rem; font-size: 0.85rem; cursor: pointer; border-top-right-radius: 0; border-bottom-right-radius: 0; border-top-left-radius: var(--radius-sm); border-bottom-left-radius: var(--radius-sm); display: inline-flex; align-items: center; gap: 0.35rem; transition: background 0.15s;" onmouseover="this.style.background='#0369a1'" onmouseout="this.style.background='#0284c7'" title="Copiar números de pedidos seleccionados">
-              <i class="ri-file-copy-line"></i>
-              <span>Copiar Números</span>
-              ${currentCopyMode === 'without_prefix' ? '<span style="font-size: 0.65rem; background: #0369a1; color: #ffffff; padding: 0.05rem 0.35rem; border-radius: 99px; border: 1px solid rgba(255,255,255,0.3); font-weight: 700;">Sin Prefijo</span>' : (currentCopyMode === 'digits_only' ? '<span style="font-size: 0.65rem; background: #0369a1; color: #ffffff; padding: 0.05rem 0.35rem; border-radius: 99px; border: 1px solid rgba(255,255,255,0.3); font-weight: 700;">Solo Números</span>' : '')}
+            <button id="btn-wms-copy-numbers-main" onclick="window.copySelectedOrderNumbers(this)" class="btn" style="background: #0284c7; color: white; border: none; font-weight: 600; padding: 0.25rem 0.65rem; font-size: 0.85rem; cursor: pointer; border-top-right-radius: 0; border-bottom-right-radius: 0; border-top-left-radius: var(--radius-sm); border-bottom-left-radius: var(--radius-sm); display: inline-flex; align-items: center; gap: 0.35rem; transition: background 0.15s;" onmouseover="this.style.background='#0369a1'" onmouseout="this.style.background='#0284c7'" title="${window.getWmsCopyNumbersTooltip(currentCopyMode, currentCopySep)}">
+              ${window.getWmsCopyNumbersMainButtonHtml(currentCopyMode, currentCopySep)}
             </button>
-            <button id="btn-wms-copy-numbers-toggle" type="button" onclick="window.toggleWmsCopyNumbersMenu(event)" class="btn" style="background: #0369a1; color: white; border: none; border-left: 1px solid rgba(255,255,255,0.25); font-weight: 600; padding: 0.25rem 0.5rem; font-size: 0.8rem; cursor: pointer; border-top-left-radius: 0; border-bottom-left-radius: 0; border-top-right-radius: var(--radius-sm); border-bottom-right-radius: var(--radius-sm); display: inline-flex; align-items: center; justify-content: center; gap: 0.2rem; transition: background 0.15s;" onmouseover="this.style.background='#075985'" onmouseout="if(document.getElementById('wms-copy-numbers-dropdown-menu')?.style.display !== 'block'){ this.style.background='#0369a1'; }" title="Desplegar opciones de formato (con prefijo, sin prefijo, solo números)">
+            <button id="btn-wms-copy-numbers-toggle" type="button" onclick="window.toggleWmsCopyNumbersMenu(event)" class="btn" style="background: #0369a1; color: white; border: none; border-left: 1px solid rgba(255,255,255,0.25); font-weight: 600; padding: 0.25rem 0.5rem; font-size: 0.8rem; cursor: pointer; border-top-left-radius: 0; border-bottom-left-radius: 0; border-top-right-radius: var(--radius-sm); border-bottom-right-radius: var(--radius-sm); display: inline-flex; align-items: center; justify-content: center; gap: 0.2rem; transition: background 0.15s;" onmouseover="this.style.background='#075985'" onmouseout="if(document.getElementById('wms-copy-numbers-dropdown-menu')?.style.display !== 'block'){ this.style.background='#0369a1'; }" title="Desplegar opciones de formato (con prefijo, sin prefijo, solo números; por línea o separado por coma)">
               <span>Opciones</span>
               <i class="ri-arrow-down-s-fill" id="wms-copy-numbers-arrow-icon" style="font-size: 0.85rem; transition: transform 0.2s;"></i>
             </button>
-            <div id="wms-copy-numbers-dropdown-menu" style="display: none; position: absolute; top: calc(100% + 6px); left: 0; background: var(--color-surface, #ffffff); border: 1.5px solid #0284c7; border-radius: 10px; box-shadow: 0 12px 30px -4px rgba(2, 132, 199, 0.35), 0 6px 12px -2px rgba(0, 0, 0, 0.15); z-index: 1050; min-width: 320px; max-width: 95vw; padding: 0.45rem 0; text-align: left; color: var(--color-text-main, #1f2937);">
-              <div style="padding: 0.45rem 0.85rem; font-size: 0.72rem; font-weight: 700; color: #0284c7; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid var(--color-border); display: flex; align-items: center; justify-content: space-between;">
-                <span><i class="ri-file-copy-line"></i> Formato de Copiado</span>
-                <span style="font-size: 0.65rem; background: rgba(2, 132, 199, 0.1); color: #0284c7; padding: 0.1rem 0.35rem; border-radius: 4px; font-weight: 700;">3 opciones</span>
-              </div>
-              <a href="#" onclick="event.preventDefault(); window.closeWmsCopyNumbersMenu(); window.selectWmsCopyNumbersMode('with_prefix');" style="display: flex; flex-direction: column; padding: 0.6rem 0.85rem; text-decoration: none; color: var(--color-text-main, #1f2937); transition: background 0.15s; ${currentCopyMode === 'with_prefix' ? 'background: rgba(2, 132, 199, 0.08);' : ''}" onmouseover="this.style.background='rgba(2, 132, 199, 0.12)'" onmouseout="this.style.background='${currentCopyMode === 'with_prefix' ? 'rgba(2, 132, 199, 0.08)' : 'transparent'}'">
-                <div style="display: flex; align-items: center; gap: 0.45rem; font-weight: 700; font-size: 0.84rem; color: #0369a1;">
-                  <i class="ri-file-copy-line" style="color: #0284c7; font-size: 1rem;"></i>
-                  <span>Copiar con Prefijo (Completo)</span>
-                  ${currentCopyMode === 'with_prefix' ? '<span style="background: #0284c7; color: #ffffff; font-size: 0.65rem; padding: 0.1rem 0.4rem; border-radius: 99px; font-weight: 700; margin-left: auto;">Activo</span>' : '<span style="background: rgba(2, 132, 199, 0.1); color: #0284c7; font-size: 0.65rem; padding: 0.1rem 0.4rem; border-radius: 99px; font-weight: 700; margin-left: auto;">Original WMS</span>'}
-                </div>
-                <span style="font-size: 0.73rem; color: var(--color-text-muted, #64748b); margin-top: 0.2rem; line-height: 1.3;">Copia tal cual figura en el sistema (ej: <code style='background:rgba(0,0,0,0.06); padding:0.1rem 0.3rem; border-radius:3px;'>NOM#1018</code>).</span>
-              </a>
-              <a href="#" onclick="event.preventDefault(); window.closeWmsCopyNumbersMenu(); window.selectWmsCopyNumbersMode('without_prefix');" style="display: flex; flex-direction: column; padding: 0.6rem 0.85rem; text-decoration: none; color: var(--color-text-main, #1f2937); transition: background 0.15s; border-top: 1px solid var(--color-border); ${currentCopyMode === 'without_prefix' ? 'background: rgba(13, 148, 136, 0.08);' : ''}" onmouseover="this.style.background='rgba(13, 148, 136, 0.12)'" onmouseout="this.style.background='${currentCopyMode === 'without_prefix' ? 'rgba(13, 148, 136, 0.08)' : 'transparent'}'">
-                <div style="display: flex; align-items: center; gap: 0.45rem; font-weight: 700; font-size: 0.84rem; color: #0f766e;">
-                  <i class="ri-scissors-cut-line" style="color: #0d9488; font-size: 1rem;"></i>
-                  <span>Copiar sin Prefijo Añadido</span>
-                  ${currentCopyMode === 'without_prefix' ? '<span style="background: #0d9488; color: #ffffff; font-size: 0.65rem; padding: 0.1rem 0.4rem; border-radius: 99px; font-weight: 700; margin-left: auto;">Activo</span>' : '<span style="background: rgba(13, 148, 136, 0.15); color: #0f766e; font-size: 0.65rem; padding: 0.1rem 0.4rem; border-radius: 99px; font-weight: 700; margin-left: auto;">Sin sigla</span>'}
-                </div>
-                <span style="font-size: 0.73rem; color: var(--color-text-muted, #64748b); margin-top: 0.2rem; line-height: 1.3;">Quita la sigla del comercio agregada por Stocka (ej: <code style='background:rgba(0,0,0,0.06); padding:0.1rem 0.3rem; border-radius:3px;'>#1018</code> o número de tienda).</span>
-              </a>
-              <a href="#" onclick="event.preventDefault(); window.closeWmsCopyNumbersMenu(); window.selectWmsCopyNumbersMode('digits_only');" style="display: flex; flex-direction: column; padding: 0.6rem 0.85rem; text-decoration: none; color: var(--color-text-main, #1f2937); transition: background 0.15s; border-top: 1px solid var(--color-border); ${currentCopyMode === 'digits_only' ? 'background: rgba(79, 70, 229, 0.08);' : ''}" onmouseover="this.style.background='rgba(79, 70, 229, 0.12)'" onmouseout="this.style.background='${currentCopyMode === 'digits_only' ? 'rgba(79, 70, 229, 0.08)' : 'transparent'}'">
-                <div style="display: flex; align-items: center; gap: 0.45rem; font-weight: 700; font-size: 0.84rem; color: #4338ca;">
-                  <i class="ri-hashtag" style="color: #4f46e5; font-size: 1rem;"></i>
-                  <span>Copiar Solo Números (Dígitos Limpios)</span>
-                  ${currentCopyMode === 'digits_only' ? '<span style="background: #4f46e5; color: #ffffff; font-size: 0.65rem; padding: 0.1rem 0.4rem; border-radius: 99px; font-weight: 700; margin-left: auto;">Activo</span>' : '<span style="background: rgba(79, 70, 229, 0.12); color: #4338ca; font-size: 0.65rem; padding: 0.1rem 0.4rem; border-radius: 99px; font-weight: 700; margin-left: auto;">Solo cifras</span>'}
-                </div>
-                <span style="font-size: 0.73rem; color: var(--color-text-muted, #64748b); margin-top: 0.2rem; line-height: 1.3;">Elimina siglas y símbolos (#, -), dejando solo los números (ej: <code style='background:rgba(0,0,0,0.06); padding:0.1rem 0.3rem; border-radius:3px;'>1018</code>).</span>
-              </a>
+            <div id="wms-copy-numbers-dropdown-menu" style="display: none; position: absolute; top: calc(100% + 6px); left: 0; background: var(--color-surface, #ffffff); border: 1.5px solid #0284c7; border-radius: 10px; box-shadow: 0 12px 30px -4px rgba(2, 132, 199, 0.35), 0 6px 12px -2px rgba(0, 0, 0, 0.15); z-index: 1050; min-width: 375px; max-width: 95vw; padding: 0.45rem 0; text-align: left; color: var(--color-text-main, #1f2937);">
+              ${window.buildWmsCopyNumbersDropdownHtml(currentCopyMode, currentCopySep)}
             </div>
           </div>
           <button onclick="window.wmsCreateManifestFromSelected()" class="btn" style="background: #2563eb; color: white; border: none; font-weight: 600; padding: 0.25rem 0.75rem; font-size: 0.85rem; cursor: pointer; border-radius: var(--radius-sm); display: flex; align-items: center; gap: 0.25rem; box-shadow: 0 2px 4px rgba(0,0,0,0.15);" title="Crear manifiesto de retiro con los pedidos seleccionados">
@@ -58521,6 +58807,7 @@ const CLIENT_MODULES = [
 
 const ADMIN_MODULES = [
   { id: 'orders_admin', label: 'Gestor de Pedidos' },
+  { id: 'picker_kpis_admin', label: 'KPIs Picking & Packing' },
   { id: 'inventory_admin', label: 'Inventario' },
   { id: 'inventory_count', label: 'Conteo Móvil (Teléfono)' },
   { id: 'movements_admin', label: 'Movimientos de Stock' },
