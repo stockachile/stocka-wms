@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
+import { scheduleOrderAddressValidation } from "../_shared/address_validator.ts";
 
 // Configuración cliente Supabase (usando variables de entorno inyectadas por Supabase)
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
@@ -559,6 +560,7 @@ async function handleOrderSave(merchantId: string, comercio: string, order: any)
     localOrderId = newOrder.id;
     shouldInsertItems = true;
     console.log(`Pedido ${orderNumber} ingresado en WMS con éxito.`);
+    await scheduleOrderAddressValidation(supabase, newOrder.id, orderData, { supabaseUrl, supabaseServiceKey });
   }
 
   // Insertar/Actualizar ítems con Smart Diffing, pre-expansión de packs y protección contra concurrencia

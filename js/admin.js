@@ -7896,16 +7896,28 @@ window.downloadBase64Pdf = function(base64, filename) {
   }
 };
 
-// Función global para validar pedidos y permitir arreglar fono/comuna en un modal interactivo
+// Función global para validar pedidos y permitir arreglar dirección, fono y comuna en un modal interactivo
 window.validateAndFixOrdersForLabeling = async function(orderIds) {
   const selectedOrders = (window.loadedOrders || []).filter(o => orderIds.includes(o.id));
+  const esc = (s) => (window.escapeHtml ? window.escapeHtml(String(s ?? '')) : String(s ?? ''));
+
+  const evalAddressForOrder = (o) => {
+    if (typeof window.getOrderAddressValidation === 'function') {
+      return window.getOrderAddressValidation(o);
+    }
+    const addr = String(o?.shipping_address || '').trim();
+    const invalid = !addr || !/\d/.test(addr);
+    return { status: invalid ? 'invalid' : 'valid', issues: invalid ? [{ code: 'MISSING_NUMBER', severity: 'error', message: 'Dirección incompleta o sin numeración.' }] : [], suggestion: null };
+  };
   
-  // Buscar pedidos con fono faltante/inválido o comuna sin cobertura para LightData
+  // Buscar pedidos con fono faltante/inválido, comuna sin cobertura para LightData o dirección inválida
   const invalidOrders = selectedOrders.filter(o => {
     const cleanPhone = String(o.customer_phone || '').replace(/[^\d]/g, '');
     const isPhoneMissing = !o.customer_phone || o.customer_phone.trim() === '' || cleanPhone.length < 6;
     const isComunaInvalid = !window.isAlphaComunaExact(o.shipping_city);
-    return isPhoneMissing || isComunaInvalid;
+    const addrVal = evalAddressForOrder(o);
+    const isAddrInvalid = addrVal && addrVal.status === 'invalid';
+    return isPhoneMissing || isComunaInvalid || isAddrInvalid;
   });
 
   if (invalidOrders.length === 0) {
@@ -7914,36 +7926,60 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
 
   // Si hay problemas, construir las opciones de comunas con las tildes y grafías exactas
   const allComunas = window.getChileCommunesList();
+  const suggestionsByOrderId = new Map();
 
   let tableRowsHtml = '';
   invalidOrders.forEach(o => {
     const cleanPhone = String(o.customer_phone || '').replace(/[^\d]/g, '');
     const isPhoneMissing = !o.customer_phone || o.customer_phone.trim() === '' || cleanPhone.length < 6;
     const isComunaInvalid = !window.isAlphaComunaExact(o.shipping_city);
+    const addrVal = evalAddressForOrder(o);
+    const isAddrInvalid = addrVal && addrVal.status === 'invalid';
+    if (addrVal && addrVal.suggestion) {
+      suggestionsByOrderId.set(String(o.id), addrVal.suggestion);
+    }
     
     const phoneStyle = isPhoneMissing ? 'border: 1.5px solid var(--color-danger); background: rgba(239, 68, 68, 0.05);' : '';
     const comunaStyle = isComunaInvalid ? 'border: 1.5px solid var(--color-danger); background: rgba(239, 68, 68, 0.05);' : '';
+    const addrStyle = isAddrInvalid ? 'border: 1.5px solid var(--color-danger); background: rgba(239, 68, 68, 0.05);' : '';
 
     const currentComuna = o.shipping_city || '';
     const isKnown = allComunas.some(c => c.name.toLowerCase() === currentComuna.toLowerCase());
     let optionsHtml = '';
     if (currentComuna && !isKnown) {
-      optionsHtml += `<option value="${currentComuna}" selected>${currentComuna} (No válida/Sin Cobertura RM)</option>`;
+      optionsHtml += `<option value="${esc(currentComuna)}" selected>${esc(currentComuna)} (No válida/Sin Cobertura RM)</option>`;
     }
     optionsHtml += allComunas.map(c => 
-      `<option value="${c.name}" ${c.name.toLowerCase() === currentComuna.toLowerCase() ? 'selected' : ''}>${c.name} ${c.hasAlpha ? '(RM Cobertura OK)' : '(Sin Cobertura RM)'}</option>`
+      `<option value="${esc(c.name)}" ${c.name.toLowerCase() === currentComuna.toLowerCase() ? 'selected' : ''}>${esc(c.name)} ${c.hasAlpha ? '(RM Cobertura OK)' : '(Sin Cobertura RM)'}</option>`
     ).join('');
 
+    const addrIssuesHtml = isAddrInvalid && (addrVal.issues || []).length > 0
+      ? `<div class="swal-addr-issue-hint" style="font-size: 0.69rem; color: #dc2626; margin-top: 3px; line-height: 1.25;">${(addrVal.issues || []).map(i => esc(i.message)).join(' · ')}</div>`
+      : '<div class="swal-addr-issue-hint" style="font-size: 0.69rem; color: #059669; margin-top: 3px;"></div>';
+
+    const sugBtnHtml = (addrVal?.suggestion?.shipping_address)
+      ? `<button type="button" class="swal-alpha-apply-sug" data-order-id="${o.id}" style="margin-top: 4px; background: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; border-radius: 5px; padding: 1px 6px; font-size: 0.68rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;" title="Aplicar sugerencia: ${esc(addrVal.suggestion.shipping_address)}"><i class="ri-sparkling-2-fill"></i> Usar sugerencia</button>`
+      : '';
+
     tableRowsHtml += `
-      <tr class="swal-validation-row" data-order-id="${o.id}">
-        <td style="padding: 0.5rem; font-weight: 700; color: var(--color-text-main); font-size: 0.85rem; vertical-align: middle;">
-          ${o.external_order_number || o.id.split('-')[0]}
+      <tr class="swal-validation-row" data-order-id="${o.id}" style="border-bottom: 1px solid var(--color-border);">
+        <td style="padding: 0.45rem; font-weight: 700; color: var(--color-text-main); font-size: 0.8rem; vertical-align: top; white-space: nowrap;">
+          ${esc(o.external_order_number || o.id.split('-')[0])}
+          ${sugBtnHtml ? `<div>${sugBtnHtml}</div>` : ''}
         </td>
-        <td style="padding: 0.5rem; vertical-align: middle;">
-          <input type="text" class="swal-order-phone" value="${o.customer_phone || ''}" placeholder="Ej: +56912345678" style="width: 100%; padding: 0.35rem; font-size: 0.8rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); color: var(--color-text-main); background: var(--color-surface); ${phoneStyle}">
+        <td style="padding: 0.45rem; vertical-align: top; min-width: 240px;">
+          <input type="text" class="swal-order-address" value="${esc(o.shipping_address || '')}" placeholder="Calle y numeración" style="width: 100%; padding: 0.32rem 0.4rem; font-size: 0.78rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); color: var(--color-text-main); background: var(--color-surface); box-sizing: border-box; ${addrStyle}">
+          <div style="display: flex; gap: 4px; margin-top: 4px;">
+            <input type="text" class="swal-order-complement" value="${esc(o.shipping_complement || '')}" placeholder="Complemento (Depto/Casa)" style="flex: 1; padding: 0.28rem 0.4rem; font-size: 0.74rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); color: var(--color-text-main); background: var(--color-surface); box-sizing: border-box;">
+            <button type="button" class="swal-alpha-swap-addr" title="Intercambiar Dirección y Complemento" style="padding: 0.24rem 0.42rem; font-size: 0.74rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); cursor: pointer;"><i class="ri-arrow-up-down-line"></i></button>
+          </div>
+          ${addrIssuesHtml}
         </td>
-        <td style="padding: 0.5rem; vertical-align: middle;">
-          <select class="swal-order-comuna" style="width: 100%; padding: 0.35rem; font-size: 0.8rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); color: var(--color-text-main); background: var(--color-surface); ${comunaStyle}">
+        <td style="padding: 0.45rem; vertical-align: top; width: 135px;">
+          <input type="text" class="swal-order-phone" value="${esc(o.customer_phone || '')}" placeholder="Ej: +56912345678" style="width: 100%; padding: 0.32rem 0.4rem; font-size: 0.78rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); color: var(--color-text-main); background: var(--color-surface); box-sizing: border-box; ${phoneStyle}">
+        </td>
+        <td style="padding: 0.45rem; vertical-align: top; width: 175px;">
+          <select class="swal-order-comuna" style="width: 100%; padding: 0.32rem; font-size: 0.78rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); color: var(--color-text-main); background: var(--color-surface); box-sizing: border-box; ${comunaStyle}">
             ${optionsHtml}
           </select>
         </td>
@@ -7952,30 +7988,39 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
   });
 
   const htmlContent = `
-    <div style="text-align: left; max-height: 350px; overflow-y: auto;">
-      <p style="font-size: 0.85rem; line-height: 1.4; color: var(--color-text-muted); margin-bottom: 1rem;">
-        Se detectaron datos de fono faltantes o comunas sin cobertura para los siguientes pedidos. 
-        Corrígelos directamente en esta tabla antes de continuar:
-      </p>
-      <table style="width: 100%; border-collapse: collapse; text-align: left;">
-        <thead>
-          <tr style="border-bottom: 2px solid var(--color-border); font-size: 0.75rem; text-transform: uppercase; color: var(--color-text-muted);">
-            <th style="padding: 0.5rem;">Pedido</th>
-            <th style="padding: 0.5rem;">Teléfono / Fono</th>
-            <th style="padding: 0.5rem;">Comuna / Destino</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${tableRowsHtml}
-        </tbody>
-      </table>
+    <div style="text-align: left;">
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.75rem; flex-wrap: wrap;">
+        <p style="font-size: 0.83rem; line-height: 1.4; color: var(--color-text-muted); margin: 0; flex: 1;">
+          Se detectaron errores de <strong>dirección, teléfono o comuna</strong> en <strong>${invalidOrders.length}</strong> pedido(s). Corrígelos antes de emitir etiquetas:
+        </p>
+        ${typeof window.verifyOrderAddressWithAI === 'function' ? `
+          <button type="button" id="btn-swal-alpha-ai-fix" class="btn btn-sm" style="background: linear-gradient(135deg, #7c3aed, #2563eb); color: #ffffff; border: none; padding: 0.3rem 0.65rem; font-size: 0.74rem; font-weight: 700; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.28rem;">
+            <i class="ri-sparkling-2-fill"></i> Auto-analizar con IA + Mapa
+          </button>
+        ` : ''}
+      </div>
+      <div style="max-height: 380px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: 8px;">
+        <table style="width: 100%; border-collapse: collapse; text-align: left;">
+          <thead style="position: sticky; top: 0; background: var(--color-bg, #f8fafc); z-index: 2;">
+            <tr style="border-bottom: 2px solid var(--color-border); font-size: 0.72rem; text-transform: uppercase; color: var(--color-text-muted);">
+              <th style="padding: 0.45rem;">Pedido</th>
+              <th style="padding: 0.45rem;">Dirección y Complemento</th>
+              <th style="padding: 0.45rem;">Teléfono</th>
+              <th style="padding: 0.45rem;">Comuna</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${tableRowsHtml}
+          </tbody>
+        </table>
+      </div>
     </div>
   `;
 
   const { value: updates, isConfirmed } = await Swal.fire({
-    title: 'Validación Previa de Datos',
+    title: 'Validación Previa de Despacho y Direcciones',
     html: htmlContent,
-    width: '650px',
+    width: '920px',
     showCancelButton: true,
     confirmButtonText: 'Guardar y Continuar',
     cancelButtonText: 'Cancelar',
@@ -7983,17 +8028,137 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
     customClass: {
       popup: 'dark-sweet-alert'
     },
+    didOpen: () => {
+      document.querySelectorAll('.swal-validation-row').forEach(row => {
+        const oid = row.getAttribute('data-order-id');
+        const addrInput = row.querySelector('.swal-order-address');
+        const compInput = row.querySelector('.swal-order-complement');
+        const comunaSelect = row.querySelector('.swal-order-comuna');
+        const hintEl = row.querySelector('.swal-addr-issue-hint');
+        const swapBtn = row.querySelector('.swal-alpha-swap-addr');
+        const sugBtn = row.querySelector('.swal-alpha-apply-sug');
+        const ordObj = invalidOrders.find(o => String(o.id) === String(oid));
+
+        const checkRowAddr = () => {
+          if (typeof window.evaluateOrderAddressLocal !== 'function') return;
+          const ev = window.evaluateOrderAddressLocal({
+            ...ordObj,
+            shipping_address: addrInput.value.trim(),
+            shipping_complement: compInput.value.trim(),
+            shipping_city: comunaSelect.value
+          });
+          if (ev.status === 'invalid') {
+            addrInput.style.border = '1.5px solid var(--color-danger)';
+            if (hintEl) {
+              hintEl.style.color = '#dc2626';
+              hintEl.textContent = (ev.issues || []).map(i => i.message).join(' · ');
+            }
+          } else {
+            addrInput.style.border = '1.5px solid #10b981';
+            if (hintEl) {
+              hintEl.style.color = '#059669';
+              hintEl.textContent = '✓ Dirección válida';
+            }
+          }
+        };
+
+        [addrInput, compInput, comunaSelect].forEach(el => {
+          if (el) el.addEventListener('input', checkRowAddr);
+          if (el && el.tagName === 'SELECT') el.addEventListener('change', checkRowAddr);
+        });
+
+        if (swapBtn) {
+          swapBtn.onclick = () => {
+            const tmp = addrInput.value;
+            addrInput.value = compInput.value;
+            compInput.value = tmp;
+            checkRowAddr();
+          };
+        }
+        if (sugBtn) {
+          sugBtn.onclick = () => {
+            const s = suggestionsByOrderId.get(String(oid));
+            if (!s) return;
+            if (s.shipping_address) addrInput.value = s.shipping_address;
+            compInput.value = s.shipping_complement || '';
+            if (s.shipping_city) {
+              const matchOpt = Array.from(comunaSelect.options).find(opt => opt.value.toLowerCase() === s.shipping_city.toLowerCase());
+              if (matchOpt) comunaSelect.value = matchOpt.value;
+            }
+            checkRowAddr();
+          };
+        }
+      });
+
+      const aiBtn = document.getElementById('btn-swal-alpha-ai-fix');
+      if (aiBtn) {
+        aiBtn.onclick = async () => {
+          const origHtml = aiBtn.innerHTML;
+          aiBtn.disabled = true;
+          aiBtn.innerHTML = '<i class="ri-loader-4-line ri-spin"></i> Analizando IA + Mapa...';
+          let fixed = 0;
+          try {
+            const resp = await window.fetchWmsEdgeFunction('validate-address', {
+              method: 'POST',
+              body: JSON.stringify({
+                orders: invalidOrders.slice(0, 25).map(o => ({
+                  orderId: o.id,
+                  shipping_address: o.shipping_address,
+                  shipping_complement: o.shipping_complement,
+                  shipping_city: o.shipping_city,
+                  categoria_entrega: o.categoria_entrega,
+                  operador: o.operador,
+                  shipping_method: o.shipping_method
+                })),
+                useAI: true,
+                useGeocode: true,
+                persist: true
+              })
+            });
+            (resp?.results || []).forEach(r => {
+              if (!r || !r.orderId || !r.suggestion?.shipping_address) return;
+              suggestionsByOrderId.set(String(r.orderId), r.suggestion);
+              if (r.suggestion.can_autofix || r.suggestion.confidence === 'high') {
+                const row = document.querySelector(`.swal-validation-row[data-order-id="${r.orderId}"]`);
+                if (!row) return;
+                row.querySelector('.swal-order-address').value = r.suggestion.shipping_address;
+                row.querySelector('.swal-order-complement').value = r.suggestion.shipping_complement || '';
+                if (r.suggestion.shipping_city) {
+                  const sel = row.querySelector('.swal-order-comuna');
+                  const matchOpt = Array.from(sel.options).find(opt => opt.value.toLowerCase() === r.suggestion.shipping_city.toLowerCase());
+                  if (matchOpt) sel.value = matchOpt.value;
+                }
+                row.querySelector('.swal-order-address').dispatchEvent(new Event('input'));
+                fixed++;
+              }
+            });
+            aiBtn.innerHTML = `<i class="ri-checkbox-circle-fill"></i> IA completada (${fixed} auto-corregidas)`;
+          } catch (err) {
+            aiBtn.innerHTML = origHtml;
+            Swal.showValidationMessage('No se pudo conectar con IA/Mapa: ' + (err.message || err));
+          } finally {
+            aiBtn.disabled = false;
+          }
+        };
+      }
+    },
     preConfirm: () => {
       const results = [];
       const rows = document.querySelectorAll('.swal-validation-row');
-      let hasError = false;
+      let phoneError = false;
+      let addrError = false;
 
       rows.forEach(row => {
         const orderId = row.getAttribute('data-order-id');
+        const addressInput = row.querySelector('.swal-order-address');
+        const complementInput = row.querySelector('.swal-order-complement');
         const phoneInput = row.querySelector('.swal-order-phone');
         const comunaSelect = row.querySelector('.swal-order-comuna');
+        const ordObj = invalidOrders.find(o => String(o.id) === String(orderId));
 
-        if (phoneInput && comunaSelect) {
+        if (phoneInput && comunaSelect && addressInput) {
+          const address = addressInput.value.trim();
+          const complement = complementInput ? complementInput.value.trim() : '';
           const phone = phoneInput.value.trim();
           const comuna = comunaSelect.value;
           
@@ -8001,17 +8166,45 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
           if (!phone || cleanPhone.length < 6) {
             phoneInput.style.border = '1.5px solid var(--color-danger)';
             phoneInput.style.background = 'rgba(239, 68, 68, 0.08)';
-            hasError = true;
+            phoneError = true;
           } else {
             phoneInput.style.border = '1px solid var(--color-border)';
             phoneInput.style.background = 'var(--color-surface)';
           }
 
-          results.push({ id: orderId, customer_phone: phone, shipping_city: comuna });
+          const addrEv = typeof window.evaluateOrderAddressLocal === 'function'
+            ? window.evaluateOrderAddressLocal({ ...ordObj, shipping_address: address, shipping_complement: complement, shipping_city: comuna })
+            : { status: address ? 'valid' : 'invalid', issues: [], suggestion: null };
+
+          if (addrEv.status === 'invalid') {
+            addressInput.style.border = '1.5px solid var(--color-danger)';
+            addressInput.style.background = 'rgba(239, 68, 68, 0.08)';
+            addrError = true;
+          } else {
+            addressInput.style.border = '1px solid var(--color-border)';
+            addressInput.style.background = 'var(--color-surface)';
+          }
+
+          results.push({
+            id: orderId,
+            shipping_address: address,
+            shipping_complement: complement,
+            customer_phone: phone,
+            shipping_city: comuna,
+            addrEv
+          });
         }
       });
 
-      if (hasError) {
+      if (addrError && phoneError) {
+        Swal.showValidationMessage('Corrige las direcciones y teléfonos marcados en rojo antes de continuar.');
+        return false;
+      }
+      if (addrError) {
+        Swal.showValidationMessage('Todavía hay direcciones con error crítico (sin numeración, solo números o invertidas). Corrígelas para emitir la etiqueta.');
+        return false;
+      }
+      if (phoneError) {
         Swal.showValidationMessage('Todos los campos de teléfono marcados en rojo son obligatorios.');
         return false;
       }
@@ -8024,7 +8217,6 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
   }
 
   try {
-    // Mostrar cargador
     Swal.fire({
       title: 'Guardando datos corregidos...',
       allowOutsideClick: false,
@@ -8034,21 +8226,45 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
     });
 
     for (const update of updates) {
-      const { error } = await supabase
+      const baseUpd = {
+        shipping_address: update.shipping_address,
+        shipping_complement: update.shipping_complement || null,
+        customer_phone: update.customer_phone,
+        shipping_city: update.shipping_city
+      };
+      const extUpd = {
+        ...baseUpd,
+        address_validation_status: update.addrEv?.status || 'valid',
+        address_validation_issues: update.addrEv?.issues || [],
+        address_validation_suggestion: update.addrEv?.suggestion || null,
+        address_validation_source: 'manual_fix',
+        address_validated_at: new Date().toISOString()
+      };
+
+      let { error } = await supabase
         .from('orders')
-        .update({ 
-          customer_phone: update.customer_phone, 
-          shipping_city: update.shipping_city 
-        })
+        .update(extUpd)
         .eq('id', update.id);
 
+      if (error && (error.code === '42703' || String(error.message || '').includes('address_validation'))) {
+        const retry = await supabase.from('orders').update(baseUpd).eq('id', update.id);
+        error = retry.error;
+      }
       if (error) throw error;
 
       // Sincronizar en memoria local
       const orderObj = (window.loadedOrders || []).find(o => o.id === update.id);
       if (orderObj) {
+        orderObj.shipping_address = update.shipping_address;
+        orderObj.shipping_complement = update.shipping_complement;
         orderObj.customer_phone = update.customer_phone;
         orderObj.shipping_city = update.shipping_city;
+        orderObj.address_validation_status = extUpd.address_validation_status;
+        orderObj.address_validation_issues = extUpd.address_validation_issues;
+        orderObj.address_validation_suggestion = extUpd.address_validation_suggestion;
+        orderObj.address_validated_at = extUpd.address_validated_at;
+        delete orderObj._addrValMemo;
+        delete orderObj._wmsTags;
       }
     }
     
@@ -8978,6 +9194,13 @@ window.bulkExportAlphaExcel = async function(btn = null) {
     if (!mixExcel.isConfirmed) return;
     const heldSet = new Set(heldExcelOrders.map(o => o.id));
     selectedOrders = selectedOrders.filter(o => !heldSet.has(o.id));
+  }
+
+  // Validación previa de dirección, teléfono y comuna antes de exportar Excel Alpha
+  if (typeof window.validateAndFixOrdersForLabeling === 'function') {
+    const isExcelDataValid = await window.validateAndFixOrdersForLabeling(selectedOrders.map(o => o.id));
+    if (!isExcelDataValid) return;
+    selectedOrders = (window.loadedOrders || []).filter(o => selectedOrders.some(s => s.id === o.id));
   }
 
   const distinctSucs = [...new Set(selectedOrders.map(o => o.sucursal_pickeo).filter(Boolean))];
@@ -12811,6 +13034,13 @@ window.fetchWmsOrdersData = async function(dateFrom, dateTo, options = {}) {
         preparation_priority_reason,
         preparation_priority_at,
         preparation_priority_by,
+        address_validation_status,
+        address_validation_issues,
+        address_validation_suggestion,
+        address_validation_source,
+        address_validated_at,
+        address_lat,
+        address_lng,
         order_items (quantity, product_id, warehouse_id, warehouses (id, name), tag, is_gift, campaign_id, is_picking_request, products (id, sku, name, is_virtual, price, image_url, barcode, barcode_wms, length, width, height, volumen, weight))
       `.replace(/\s+/g, ' ').trim();
 
@@ -12859,7 +13089,18 @@ window.fetchWmsOrdersData = async function(dateFrom, dateTo, options = {}) {
 
         if (res.error) {
           const errMsg = String(res.error.message || '');
-          if (res.error.code === '42703' || errMsg.includes('wms_on_hold') || errMsg.includes('preparation_priority') || errMsg.includes('ready_for_pickup_at') || errMsg.includes('closed_snapshot') || errMsg.includes('transport_status_normalized') || errMsg.includes('estado_ruta_optiroute') || errMsg.includes('picker_')) {
+          if (res.error.code === '42703' || errMsg.includes('wms_on_hold') || errMsg.includes('preparation_priority') || errMsg.includes('address_validation') || errMsg.includes('address_lat') || errMsg.includes('ready_for_pickup_at') || errMsg.includes('closed_snapshot') || errMsg.includes('transport_status_normalized') || errMsg.includes('estado_ruta_optiroute') || errMsg.includes('picker_')) {
+            if (errMsg.includes('address_validation') || errMsg.includes('address_lat') || errMsg.includes('address_lng') || errMsg.includes('address_validated_at')) {
+              selectStr = selectStr
+                .replace(/,?\s*address_validation_status/g, '')
+                .replace(/,?\s*address_validation_issues/g, '')
+                .replace(/,?\s*address_validation_suggestion/g, '')
+                .replace(/,?\s*address_validation_source/g, '')
+                .replace(/,?\s*address_validated_at/g, '')
+                .replace(/,?\s*address_lat/g, '')
+                .replace(/,?\s*address_lng/g, '');
+              continue;
+            }
             if (errMsg.includes('preparation_priority')) {
               selectStr = selectStr
                 .replace(/,?\s*preparation_priority_reason/g, '')
@@ -16634,6 +16875,12 @@ async function renderAdminOrders() {
         }
       }
 
+      // 22. Verificación de Dirección (Capa 1 + Fase 2 IA/Google Maps)
+      if (typeof window.getOrderAddressValidationTag === 'function') {
+        const addrValTag = window.getOrderAddressValidationTag(order);
+        if (addrValTag) tags.add(addrValTag);
+      }
+
       order._wmsTags = Array.from(tags);
       return order._wmsTags;
     };
@@ -16676,6 +16923,9 @@ async function renderAdminOrders() {
       const orderPillTags = [
         { key: 'PRIORIDAD PREPARACIÓN', label: 'PRIORIDAD PREPARACIÓN (Urgente en Picker)', icon: '🔥' },
         { key: 'EN ESPERA (BLOQUEADO)', label: 'EN ESPERA (No avanzar a preparación)', icon: '⏸️' },
+        { key: 'DIR. INVÁLIDA', label: 'DIR. INVÁLIDA (Sin número / Error crítico)', icon: '📍' },
+        { key: 'REVISAR DIR.', label: 'REVISAR DIR. (Comuna / Sugerencia pendiente)', icon: '⚠️' },
+        { key: 'DIR. VERIFICADA', label: 'DIR. VERIFICADA (IA / Mapa / Manual)', icon: '✅' },
         { key: 'CONSOLIDABLE (<24H)', label: 'CONSOLIDABLE (<24H · Correo + Dirección)', icon: '🔗' },
         { key: 'CONSOLIDADO', label: 'CONSOLIDADO (Envío Unificado)', icon: '📦' },
         { key: 'EDITADO', label: 'EDITADO (Con cambios tras ingreso)', icon: '✏️' },
@@ -21535,10 +21785,11 @@ window.applyWmsFiltersAndRender = function() {
                     <i class="ri-message-3-fill" style="color: #10b981;"></i> Contacto Stox
                   </button>
                 </p>
-                <p style="margin-bottom: 0.5rem; font-size: 0.9rem; line-height: 1.4; display: flex; align-items: flex-start; gap: 0.4rem;">
+                <p style="margin-bottom: 0.5rem; font-size: 0.9rem; line-height: 1.4; display: flex; align-items: flex-start; gap: 0.4rem; flex-wrap: wrap;">
                   <i class="ri-map-pin-line" title="Dirección" style="color: var(--color-primary); font-size: 0.95rem; flex-shrink: 0; margin-top: 0.15rem;"></i>
-                  <span>${order.shipping_address || 'No registrada'}${order.shipping_complement ? `, ${order.shipping_complement}` : ''}</span>${window.renderCopyFieldBtn(shippingFullAddress, 'Dirección')}
+                  <span>${order.shipping_address || 'No registrada'}${order.shipping_complement ? `, ${order.shipping_complement}` : ''}</span>${window.renderCopyFieldBtn(shippingFullAddress, 'Dirección')}${(window.renderOrderAddressInlineActionHtml ? window.renderOrderAddressInlineActionHtml(order) : '')}
                 </p>
+                ${window.renderOrderAddressDetailAlertHtml ? window.renderOrderAddressDetailAlertHtml(order, { canEdit: true }) : ''}
                 <p style="margin-bottom: 0.65rem; font-size: 0.9rem; display: flex; align-items: center; flex-wrap: wrap; gap: 0.25rem;">
                   <strong>Ciudad/Comuna:</strong> 
                   <span>${order.shipping_city || comuna_destino || 'No registrada'}</span>
@@ -22022,7 +22273,7 @@ window.applyWmsFiltersAndRender = function() {
       <tr id="badges-row-${order.id}" class="order-badges-row ${isOverdueItem ? 'wms-overdue-badges-row' : ''} ${isOrderHeldNow ? 'wms-hold-badges-row' : ''} ${(!isOrderHeldNow && isOrderPriorityNow) ? 'wms-priority-badges-row' : ''}" style="transition: background-color 0.2s; ${isOrderHeldNow ? 'box-shadow: inset 4px 0 0 #d97706;' : (isOrderPriorityNow ? 'box-shadow: inset 4px 0 0 #dc2626;' : '')}">
         <td colspan="13" style="padding: 0.4rem 1.25rem 0.46rem 3.4rem; text-align: left;">
           <div style="display:flex; flex-wrap:wrap; gap:0.35rem; align-items:center;">
-            ${wmsPriorityBadgeHtml}${wmsHoldBadgeHtml}${isOrderFinalDelivered ? `<span class="badge" style="background-color: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; letter-spacing: 0.25px;" title="Seguimiento cerrado · Snapshot 360° guardado en BD sin nuevas consultas externas"><i class="ri-shield-check-fill" style="color: #059669; font-size: 0.76rem;"></i> FINALIZADO · SNAPSHOT SELLADO</span>` : ''}${overdueRowBadgeHtml}${categoryBadgeHtml}${(window.getConsolidationBadgeHtml ? window.getConsolidationBadgeHtml(order) : '')}${optirouteBadgesHtml}${exportBadgeHtml}${slaBadgeHtml}${packBadgeHtml}${(window.renderOrderCartpaperBoxBadgeHtml ? window.renderOrderCartpaperBoxBadgeHtml(order) : '')}${qtyMismatchBadgeHtml}${editedBadgeHtml}${shipmentBadgeHtml}${pickerBadgeHtml}${stockWarehouseBadgeHtml}${overdemandBadgeHtml}${stockAlertBadgeHtml}${paymentBadgeHtml}${fulfillmentBadgeHtml}${cancelBadgeHtml}${noteBadgeHtml}${adminNoteBadgeHtml}${(window.renderOrderStoxContactBadgeHtml ? window.renderOrderStoxContactBadgeHtml(order) : '')}${(window.getSplitBadgeHtml ? window.getSplitBadgeHtml(order) : '')}${(window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(order) : '')}
+            ${wmsPriorityBadgeHtml}${wmsHoldBadgeHtml}${isOrderFinalDelivered ? `<span class="badge" style="background-color: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; letter-spacing: 0.25px;" title="Seguimiento cerrado · Snapshot 360° guardado en BD sin nuevas consultas externas"><i class="ri-shield-check-fill" style="color: #059669; font-size: 0.76rem;"></i> FINALIZADO · SNAPSHOT SELLADO</span>` : ''}${overdueRowBadgeHtml}${categoryBadgeHtml}${(window.renderOrderAddressBadgeHtml ? window.renderOrderAddressBadgeHtml(order, { selectedTag }) : '')}${(window.getConsolidationBadgeHtml ? window.getConsolidationBadgeHtml(order) : '')}${optirouteBadgesHtml}${exportBadgeHtml}${slaBadgeHtml}${packBadgeHtml}${(window.renderOrderCartpaperBoxBadgeHtml ? window.renderOrderCartpaperBoxBadgeHtml(order) : '')}${qtyMismatchBadgeHtml}${editedBadgeHtml}${shipmentBadgeHtml}${pickerBadgeHtml}${stockWarehouseBadgeHtml}${overdemandBadgeHtml}${stockAlertBadgeHtml}${paymentBadgeHtml}${fulfillmentBadgeHtml}${cancelBadgeHtml}${noteBadgeHtml}${adminNoteBadgeHtml}${(window.renderOrderStoxContactBadgeHtml ? window.renderOrderStoxContactBadgeHtml(order) : '')}${(window.getSplitBadgeHtml ? window.getSplitBadgeHtml(order) : '')}${(window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(order) : '')}
           </div>
         </td>
       </tr>
@@ -22242,6 +22493,13 @@ window.refreshWmsOrders = async function(btn, mode = 'filtered') {
     periodo_facturacion,
     stock_descontado,
     stock_descontado_at,
+    address_validation_status,
+    address_validation_issues,
+    address_validation_suggestion,
+    address_validation_source,
+    address_validated_at,
+    address_lat,
+    address_lng,
     order_items (quantity, product_id, warehouse_id, warehouses (id, name), tag, is_gift, campaign_id, is_picking_request, products (id, sku, name, is_virtual, price, image_url, barcode, barcode_wms, length, width, height, volumen, weight))
   `.replace(/\s+/g, ' ').trim();
   const baseSelectStrFallback = selectStr
@@ -22252,7 +22510,14 @@ window.refreshWmsOrders = async function(btn, mode = 'filtered') {
     .replace(/,?\s*dispatched_at/g, '')
     .replace(/,?\s*delivered_at/g, '')
     .replace(/,?\s*closed_at/g, '')
-    .replace(/,?\s*closed_by_automation/g, '');
+    .replace(/,?\s*closed_by_automation/g, '')
+    .replace(/,?\s*address_validation_status/g, '')
+    .replace(/,?\s*address_validation_issues/g, '')
+    .replace(/,?\s*address_validation_suggestion/g, '')
+    .replace(/,?\s*address_validation_source/g, '')
+    .replace(/,?\s*address_validated_at/g, '')
+    .replace(/,?\s*address_lat/g, '')
+    .replace(/,?\s*address_lng/g, '');
 
   // Helper interno para fusionar (upsert) pedidos y actualizar dependencias
   const syncOrderSubset = async (refreshedOrders, modeLabel) => {
@@ -23295,6 +23560,9 @@ function renderWmsBulkActionsBar() {
               </a>
             </div>
           </div>
+          <button onclick="window.bulkVerifySelectedOrdersAddresses()" class="btn" style="background: linear-gradient(135deg, #7c3aed, #2563eb); color: white; border: none; font-weight: 600; padding: 0.25rem 0.7rem; font-size: 0.85rem; cursor: pointer; border-radius: var(--radius-sm); display: flex; align-items: center; gap: 0.25rem; box-shadow: 0 2px 4px rgba(0,0,0,0.15);" title="Verificar direcciones seleccionadas con IA (Gemini) + Google Maps y detectar errores antes de etiquetar">
+            <i class="ri-map-pin-user-line"></i> Verificar Dir.
+          </button>
           <button onclick="window.bulkSetWmsOrderBillingPeriod()" class="btn" style="background: #9c27b0; color: white; border: none; font-weight: 600; padding: 0.25rem 0.75rem; font-size: 0.85rem; cursor: pointer; border-radius: var(--radius-sm); display: flex; align-items: center; gap: 0.25rem;">
             <i class="ri-price-tag-3-line"></i> Facturación
           </button>
@@ -107704,7 +107972,12 @@ window.editWmsOrderShippingDetails = async function(orderId) {
           <input id="swal-cust-phone" class="swal2-input" style="width: 100%; margin: 0; font-size: 0.875rem; box-sizing: border-box;" value="${displayPhone}">
         </div>
         <div>
-          <label style="font-weight: 600; display: block; margin-bottom: 0.25rem;">Dirección</label>
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.25rem;">
+            <label style="font-weight: 600; display: block; margin: 0;">Dirección</label>
+            <button type="button" id="swal-btn-swap-ship-addr" style="background: transparent; border: 1px solid var(--color-border, #cbd5e1); border-radius: 5px; padding: 0.1rem 0.45rem; font-size: 0.71rem; font-weight: 600; cursor: pointer; color: var(--color-primary, #7117eb);" title="Intercambiar Dirección y Complemento">
+              <i class="ri-arrow-up-down-line"></i> Intercambiar Dir. ↔ Comp.
+            </button>
+          </div>
           <input id="swal-cust-address" class="swal2-input" style="width: 100%; margin: 0; font-size: 0.875rem; box-sizing: border-box;" value="${order.shipping_address || ''}">
         </div>
         <div>
@@ -107715,6 +107988,7 @@ window.editWmsOrderShippingDetails = async function(orderId) {
           <label style="font-weight: 600; display: block; margin-bottom: 0.25rem;">Ciudad / Comuna</label>
           <input id="swal-cust-city" class="swal2-input" style="width: 100%; margin: 0; font-size: 0.875rem; box-sizing: border-box;" value="${order.shipping_city || ''}">
         </div>
+        <div id="swal-cust-addr-live-status" style="font-size: 0.76rem; line-height: 1.35;"></div>
         <div>
           <label style="font-weight: 600; display: block; margin-bottom: 0.25rem;">Notas del Pedido</label>
           <textarea id="swal-cust-note" class="swal2-textarea" style="width: 100%; margin: 0; font-size: 0.875rem; box-sizing: border-box; min-height: 70px; resize: vertical;" placeholder="Notas o instrucciones especiales del pedido">${window.escapeHtml(displayNote)}</textarea>
@@ -107726,6 +108000,39 @@ window.editWmsOrderShippingDetails = async function(orderId) {
     confirmButtonText: 'Guardar',
     cancelButtonText: 'Cancelar',
     confirmButtonColor: '#7117eb',
+    didOpen: () => {
+      const addrEl = document.getElementById('swal-cust-address');
+      const compEl = document.getElementById('swal-cust-complement');
+      const cityEl = document.getElementById('swal-cust-city');
+      const statusEl = document.getElementById('swal-cust-addr-live-status');
+      const swapBtn = document.getElementById('swal-btn-swap-ship-addr');
+      const updateLive = () => {
+        if (!statusEl || typeof window.evaluateOrderAddressLocal !== 'function') return;
+        const ev = window.evaluateOrderAddressLocal({
+          ...order,
+          shipping_address: addrEl?.value?.trim() || '',
+          shipping_complement: compEl?.value?.trim() || '',
+          shipping_city: cityEl?.value?.trim() || ''
+        });
+        if (ev.status === 'invalid') {
+          statusEl.innerHTML = `<div style="background:#fef2f2;border:1px solid #fca5a5;border-radius:6px;padding:0.4rem 0.6rem;color:#b91c1c;"><strong>⚠️ Error de dirección:</strong> ${(ev.issues || []).map(i => window.escapeHtml(i.message)).join(' · ')}</div>`;
+        } else if (ev.status === 'warning') {
+          statusEl.innerHTML = `<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:0.4rem 0.6rem;color:#b45309;"><strong>ℹ️ Revisar:</strong> ${(ev.issues || []).map(i => window.escapeHtml(i.message)).join(' · ')}</div>`;
+        } else {
+          statusEl.innerHTML = `<div style="color:#059669;font-weight:600;"><i class="ri-checkbox-circle-fill"></i> Formato de dirección válido.</div>`;
+        }
+      };
+      [addrEl, compEl, cityEl].forEach(el => { if (el) el.addEventListener('input', updateLive); });
+      if (swapBtn && addrEl && compEl) {
+        swapBtn.onclick = () => {
+          const tmp = addrEl.value;
+          addrEl.value = compEl.value;
+          compEl.value = tmp;
+          updateLive();
+        };
+      }
+      updateLive();
+    },
     preConfirm: () => {
       const name = document.getElementById('swal-cust-name').value.trim();
       const email = document.getElementById('swal-cust-email').value.trim();
@@ -107795,10 +108102,36 @@ window.editWmsOrderShippingDetails = async function(orderId) {
         updatePayload[rawKey] = updatedRaw;
       }
 
-      const { error: updateErr } = await supabase
+      const addrReEval = typeof window.evaluateOrderAddressLocal === 'function'
+        ? window.evaluateOrderAddressLocal({
+            ...order,
+            shipping_address: formValues.address || '',
+            shipping_complement: formValues.complement || '',
+            shipping_city: formValues.city || ''
+          })
+        : null;
+
+      const updatePayloadWithAddrVal = addrReEval ? {
+        ...updatePayload,
+        address_validation_status: addrReEval.status,
+        address_validation_issues: addrReEval.issues || [],
+        address_validation_suggestion: addrReEval.suggestion || null,
+        address_validation_source: 'rules',
+        address_validated_at: new Date().toISOString()
+      } : updatePayload;
+
+      let { error: updateErr } = await supabase
         .from('orders')
-        .update(updatePayload)
+        .update(updatePayloadWithAddrVal)
         .eq('id', orderId);
+
+      if (updateErr && (updateErr.code === '42703' || String(updateErr.message || '').includes('address_validation'))) {
+        const retryRes = await supabase
+          .from('orders')
+          .update(updatePayload)
+          .eq('id', orderId);
+        updateErr = retryRes.error;
+      }
 
       if (updateErr) throw updateErr;
 
@@ -107820,6 +108153,14 @@ window.editWmsOrderShippingDetails = async function(orderId) {
       order.shipping_complement = formValues.complement;
       order.shipping_city = formValues.city;
       order.comuna = formValues.city;
+      if (addrReEval) {
+        order.address_validation_status = addrReEval.status;
+        order.address_validation_issues = addrReEval.issues || [];
+        order.address_validation_suggestion = addrReEval.suggestion || null;
+        order.address_validation_source = 'rules';
+        order.address_validated_at = new Date().toISOString();
+      }
+      delete order._addrValMemo;
       if (order.notas !== undefined) order.notas = formValues.note;
       if (order.observation !== undefined) order.observation = formValues.note;
       if (rawKey && updatePayload[rawKey]) {

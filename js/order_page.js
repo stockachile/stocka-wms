@@ -2516,6 +2516,13 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
       preparation_priority_reason,
       preparation_priority_at,
       preparation_priority_by,
+      address_validation_status,
+      address_validation_issues,
+      address_validation_suggestion,
+      address_validation_source,
+      address_validated_at,
+      address_lat,
+      address_lng,
       order_items (
         id,
         quantity,
@@ -2529,7 +2536,7 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
       )
     `.replace(/\s+/g, ' ').trim();
 
-    const stripNewSnapshotCols = (cols) => cols.replace(/,\s*(picker_status|picker_operator|picker_scanned_label|picker_last_synced_at|picker_history_snapshot|closed_snapshot|tracking_history|transport_status_normalized|dispatched_at|delivered_at|closed_at|closed_by_automation|is_consolidated|consolidated_into_order_id|wms_on_hold_reason|wms_on_hold_at|wms_on_hold_by|wms_on_hold|preparation_priority_reason|preparation_priority_at|preparation_priority_by|preparation_priority)/g, '');
+    const stripNewSnapshotCols = (cols) => cols.replace(/,\s*(picker_status|picker_operator|picker_scanned_label|picker_last_synced_at|picker_history_snapshot|closed_snapshot|tracking_history|transport_status_normalized|dispatched_at|delivered_at|closed_at|closed_by_automation|is_consolidated|consolidated_into_order_id|wms_on_hold_reason|wms_on_hold_at|wms_on_hold_by|wms_on_hold|preparation_priority_reason|preparation_priority_at|preparation_priority_by|preparation_priority|address_validation_status|address_validation_issues|address_validation_suggestion|address_validation_source|address_validated_at|address_lat|address_lng)/g, '');
 
     let orderData = null;
     if (isUuid(cleanRef)) {
@@ -3090,6 +3097,7 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
       : '';
     const copyBtn = (val, label) => window.renderCopyFieldBtn ? window.renderCopyFieldBtn(val, label) : '';
     const fullAddress = `${orderData.shipping_address || 'No registrada'}${orderData.shipping_complement ? `, ${orderData.shipping_complement}` : ''}`;
+    window._activeSingleOrderPageData = orderData;
 
     // Resolver Estado Real de Courier y Auto-Track
     // Si el pedido está cerrado en ENTREGADO con closed_snapshot, hidratar en O(1) directamente desde su snapshot sellado en BD
@@ -3768,7 +3776,7 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
               </div>
               <div class="sop-info-row">
                 <span class="sop-info-key"><i class="ri-map-pin-line" style="color: var(--color-primary);"></i> Dirección</span>
-                <span class="sop-info-val">${escapeHtmlSafe(fullAddress)} ${copyBtn(fullAddress, 'Dirección')}</span>
+                <span class="sop-info-val" style="display:flex;align-items:center;gap:0.3rem;flex-wrap:wrap;">${escapeHtmlSafe(fullAddress)} ${copyBtn(fullAddress, 'Dirección')} ${(isAdmin && !isOrderDeliveredClosed && window.renderOrderAddressInlineActionHtml) ? window.renderOrderAddressInlineActionHtml(orderData) : ''}</span>
               </div>
               <div class="sop-info-row">
                 <span class="sop-info-key"><i class="ri-building-2-line" style="color: var(--color-primary);"></i> Comuna</span>
@@ -3779,6 +3787,7 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
                 </span>
               </div>
             </div>
+            ${window.renderOrderAddressDetailAlertHtml ? window.renderOrderAddressDetailAlertHtml(orderData, { canEdit: isAdmin && !isOrderDeliveredClosed }) : ''}
 
             <!-- Método de Envío en Bloque Destacado -->
             <div style="background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 8px; padding: 0.65rem 0.8rem;">

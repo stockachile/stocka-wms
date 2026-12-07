@@ -13274,6 +13274,12 @@ window.getClientOrderTags = function(order) {
     tags.add('CONSOLIDADO');
   }
 
+  // Validación de dirección (Capa 1 + Capa 2)
+  if (typeof window.getOrderAddressValidationTag === 'function') {
+    const addrTag = window.getOrderAddressValidationTag(order);
+    if (addrTag) tags.add(addrTag);
+  }
+
   const result = Array.from(tags);
   order._clientTags = result;
   order._clientTagsVersion = window._clientTagsVersion;
@@ -13306,6 +13312,9 @@ window.updateClientOrderTagFilterOptions = function(arg1, arg2, arg3) {
 
   // 1. Etiquetas del Pedido (atributos del pedido, sin duplicar categorías de entrega)
   const orderPillTags = [
+    { key: 'DIR. INVÁLIDA', label: '📍 Dirección Inválida / Incompleta' },
+    { key: 'REVISAR DIR.', label: '⚠️ Revisar Dirección / Comuna' },
+    { key: 'DIR. VERIFICADA', label: '✅ Dirección Verificada (IA/Mapa)' },
     { key: 'CONSOLIDADO', label: '🔗 Envío Consolidado (<24h)' },
     { key: 'Con Packs', label: 'Con Packs' },
     { key: 'Exportado', label: 'Exportado' },
@@ -13561,9 +13570,14 @@ async function fetchClientOrdersCursorRange({ fromISO, toISO, companyList, merch
       res = await q;
       if (!res.error) break;
 
-      if (res.error.code === '42703' && effectiveSelectStr.includes('closed_snapshot')) {
+      if (res.error.code === '42703' && (effectiveSelectStr.includes('closed_snapshot') || effectiveSelectStr.includes('address_validation_status'))) {
+        if (String(res.error.message || '').includes('address_validation') || String(res.error.message || '').includes('address_lat')) {
+          effectiveSelectStr = effectiveSelectStr
+            .replace(/,\s*(address_validation_status|address_validation_issues|address_validation_suggestion|address_validation_source|address_validated_at|address_lat|address_lng)/g, '');
+          continue;
+        }
         effectiveSelectStr = effectiveSelectStr
-          .replace(/,\s*(picker_status|picker_operator|picker_scanned_label|picker_last_synced_at|picker_history_snapshot|closed_snapshot|tracking_history|transport_status_normalized|dispatched_at|delivered_at|closed_at|closed_by_automation)/g, '');
+          .replace(/,\s*(picker_status|picker_operator|picker_scanned_label|picker_last_synced_at|picker_history_snapshot|closed_snapshot|tracking_history|transport_status_normalized|dispatched_at|delivered_at|closed_at|closed_by_automation|address_validation_status|address_validation_issues|address_validation_suggestion|address_validation_source|address_validated_at|address_lat|address_lng)/g, '');
         continue;
       }
 
@@ -13777,6 +13791,13 @@ async function renderOrders() {
       consolidated_into_order_id,
       has_picking_request,
       picking_request_status,
+      address_validation_status,
+      address_validation_issues,
+      address_validation_suggestion,
+      address_validation_source,
+      address_validated_at,
+      address_lat,
+      address_lng,
       order_items (quantity, product_id, warehouse_id, tag, is_gift, campaign_id, is_picking_request, warehouses (name), products(id, sku, name, price, image_url, options, is_virtual))
     `.replace(/\s+/g, ' ').trim();
 
@@ -15490,7 +15511,7 @@ window.applyClientWmsFiltersAndRender = function() {
       <tr id="badges-row-${order.id}" class="order-badges-row" style="transition: background-color 0.15s;">
         <td colspan="11" style="padding: 0rem 0.75rem 0.5rem 5.6rem; text-align: left;">
           <div style="display:flex; flex-wrap:wrap; gap:0.35rem; align-items:center;">
-            ${categoryBadgeHtml}${(window.getConsolidationBadgeHtml ? window.getConsolidationBadgeHtml(order) : '')}${exportBadgeHtml}${packBadgeHtml}${shipmentBadgeHtml}${pickerBadgeHtml}${overdemandBadgeHtml}${stockAlertBadgeHtml}${paymentBadgeHtml}${fulfillmentBadgeHtml}${cancelBadgeHtml}${noteBadgeHtml}${customPlatformTagsHtml}${(window.getSplitBadgeHtml ? window.getSplitBadgeHtml(order) : '')}${(window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(order) : '')}
+            ${categoryBadgeHtml}${(window.renderOrderAddressBadgeHtml ? window.renderOrderAddressBadgeHtml(order, { selectedTag, filterFnName: 'filterByClientOrderTag', isClient: true }) : '')}${(window.getConsolidationBadgeHtml ? window.getConsolidationBadgeHtml(order) : '')}${exportBadgeHtml}${packBadgeHtml}${shipmentBadgeHtml}${pickerBadgeHtml}${overdemandBadgeHtml}${stockAlertBadgeHtml}${paymentBadgeHtml}${fulfillmentBadgeHtml}${cancelBadgeHtml}${noteBadgeHtml}${customPlatformTagsHtml}${(window.getSplitBadgeHtml ? window.getSplitBadgeHtml(order) : '')}${(window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(order) : '')}
           </div>
         </td>
       </tr>
@@ -15526,10 +15547,11 @@ window.applyClientWmsFiltersAndRender = function() {
                 <i class="ri-phone-line" title="Teléfono" style="color: var(--color-primary); font-size: 0.95rem; flex-shrink: 0;"></i>
                 <span>${displayPhone}</span>${window.renderCopyFieldBtn(displayPhone, 'Teléfono')}
               </p>
-              <p style="margin-bottom: 0.5rem; font-size: 0.9rem; line-height: 1.4; display: flex; align-items: flex-start; gap: 0.4rem;">
+              <p style="margin-bottom: 0.5rem; font-size: 0.9rem; line-height: 1.4; display: flex; align-items: flex-start; gap: 0.4rem; flex-wrap: wrap;">
                 <i class="ri-map-pin-line" title="Dirección" style="color: var(--color-primary); font-size: 0.95rem; flex-shrink: 0; margin-top: 0.15rem;"></i>
                 <span>${order.shipping_address || 'No registrada'}${order.shipping_complement ? `, ${order.shipping_complement}` : ''}</span>${window.renderCopyFieldBtn(shippingFullAddress, 'Dirección')}
               </p>
+              ${window.renderOrderAddressDetailAlertHtml ? window.renderOrderAddressDetailAlertHtml(order, { canEdit: (userRole !== 'observer' && (!order.estado_wms || order.estado_wms === 'En procesamiento')) }) : ''}
               <p style="margin-bottom: 0.65rem; font-size: 0.9rem; display: flex; align-items: center; flex-wrap: wrap; gap: 0.25rem;">
                 <strong>Ciudad/Comuna:</strong> 
                 <span>${order.shipping_city || '-'}</span>

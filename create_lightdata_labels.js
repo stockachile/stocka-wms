@@ -4,6 +4,7 @@ const path = require('path');
 const xlsx = require('xlsx');
 const { createClient } = require('@supabase/supabase-js');
 const { buildPickerOrderMeta, resolveProductImageForPicker } = require('./services/picker_order_meta');
+const { evaluateOrderAddressNode } = require('./services/address_validator_node');
 
 // Cargar archivo .env localmente de forma manual
 const envPath = path.join(__dirname, '.env');
@@ -723,6 +724,38 @@ async function handleIndividualMode(idPedido) {
   
   console.log(`🏷️ Código de tracking generado: ${trackingCode}`);
 
+  // Validar dirección de despacho antes de emitir etiqueta en LightData (Capa 1 / estado verificado)
+  const addrCheckSingle = evaluateOrderAddressNode(order);
+  if (addrCheckSingle.status === 'invalid') {
+    const issueSummary = (addrCheckSingle.issues || []).map(i => i.message).join(' | ') || 'Dirección incompleta o inválida';
+    console.error(`❌ ERROR: Dirección inválida para pedido ${order.external_order_number || order.id}: ${issueSummary}`);
+    try {
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('id')
+        .eq('comercio', order.comercio)
+        .maybeSingle();
+      const userId = profile?.id || order.merchant_id;
+
+      await supabase
+        .from('incidencias')
+        .insert({
+          user_id: userId,
+          comercio: order.comercio,
+          title: `Dirección inválida - Pedido ${order.external_order_number || order.id}`,
+          description: `Se bloqueó la emisión automática de etiqueta LightData para el pedido ${order.external_order_number || order.id}.\nDirección: "${order.shipping_address || '(vacía)'}" | Complemento: "${order.shipping_complement || '-'}" | Comuna: "${order.shipping_city || '(vacía)'}".\nMotivo: ${issueSummary}.\nPor favor corrige la dirección en el WMS antes de reintentar.`,
+          type: 'pedido',
+          severity: 'critico',
+          status: 'pendiente',
+          solution: ''
+        });
+      console.log('✅ Incidencia registrada por dirección inválida.');
+    } catch (innerErr) {
+      console.error('Error al registrar incidencia de dirección:', innerErr);
+    }
+    return;
+  }
+
   // Validar si la comuna es soportada (solo si la agenda es RM)
   if (!isComunaSupported(order.shipping_city)) {
     console.error(`❌ ERROR: La comuna "${order.shipping_city}" no es soportada por LightData (NoFlex RM).`);
@@ -1167,9 +1200,40 @@ async function handleBulkMode(limiteCarga) {
 
   console.log(`📦 Encontrados ${pendingOrders.length} pedidos listos para procesar masivamente.`);
 
-  // Filtrar pedidos válidos por comuna soportada (solo si la agenda es RM)
+  // Filtrar pedidos válidos por dirección y comuna soportada (solo si la agenda es RM)
   const activeOrdersList = [];
   for (const order of pendingOrders) {
+    const addrCheckBulk = evaluateOrderAddressNode(order);
+    if (addrCheckBulk.status === 'invalid') {
+      const issueSummary = (addrCheckBulk.issues || []).map(i => i.message).join(' | ') || 'Dirección incompleta o inválida';
+      console.warn(`⚠️ Omitiendo pedido ${order.external_order_number || order.id}: dirección inválida (${issueSummary}).`);
+      try {
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('id')
+          .eq('comercio', order.comercio)
+          .maybeSingle();
+        const userId = profile?.id || order.merchant_id;
+
+        await supabase
+          .from('incidencias')
+          .insert({
+            user_id: userId,
+            comercio: order.comercio,
+            title: `Dirección inválida (Masivo) - Pedido ${order.external_order_number || order.id}`,
+            description: `Se omitió el pedido ${order.external_order_number || order.id} de la emisión masiva en LightData por error en dirección.\nDirección: "${order.shipping_address || '(vacía)'}" | Complemento: "${order.shipping_complement || '-'}" | Comuna: "${order.shipping_city || '(vacía)'}".\nMotivo: ${issueSummary}.`,
+            type: 'pedido',
+            severity: 'critico',
+            status: 'pendiente',
+            solution: ''
+          });
+        console.log(`✅ Incidencia registrada por dirección inválida para pedido ${order.external_order_number || order.id}.`);
+      } catch (innerErr) {
+        console.error('Error al registrar incidencia de dirección en masivo:', innerErr);
+      }
+      continue;
+    }
+
     if (!isComunaSupported(order.shipping_city)) {
       console.warn(`⚠️ Omitiendo pedido ${order.external_order_number || order.id}: comuna "${order.shipping_city}" no es soportada por LightData (NoFlex RM).`);
       try {

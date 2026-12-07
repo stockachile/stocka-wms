@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
+import { scheduleOrderAddressValidation } from "../_shared/address_validator.ts";
 
 // Configuración cliente Supabase
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
@@ -1108,6 +1109,7 @@ async function handleWooOrderCreate(merchantId: string, comercio: string, order:
   }
 
   console.log(`📥 Insertado nuevo pedido WooCommerce ${finalOrderNumber} con ID: ${newOrder.id}`);
+  await scheduleOrderAddressValidation(supabase, newOrder.id, orderDataToSave, { supabaseUrl, supabaseServiceKey });
 
   if (isCollision) {
     try {

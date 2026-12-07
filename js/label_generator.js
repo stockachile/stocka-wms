@@ -6537,6 +6537,7 @@ import supabase from './supabase.js';
     shipping_complement,
     shipping_city,
     shipping_method,
+    categoria_entrega,
     courier,
     operador,
     sku,
@@ -6715,8 +6716,15 @@ import supabase from './supabase.js';
       return;
     }
 
-    const orders = await fetchOrdersForBulkShippingLabels([orderId], 'Cargando datos del pedido...', { closeLoadingModal: false });
+    let orders = await fetchOrdersForBulkShippingLabels([orderId], 'Cargando datos del pedido...', { closeLoadingModal: false });
     if (!orders || orders.length === 0) return;
+
+    if (typeof window.guardOrdersAddressBeforeLabeling === 'function') {
+      const addrGuard = await window.guardOrdersAddressBeforeLabeling(orders, { source: 'stocka_single_label', allowForce: true });
+      if (!addrGuard.proceed || !addrGuard.orders || addrGuard.orders.length === 0) return;
+      orders = addrGuard.orders;
+    }
+
     const order = orders[0];
 
     const { displayName, displayPhone } = resolveOrderCustomerDetails(order);
@@ -6791,8 +6799,13 @@ import supabase from './supabase.js';
   };
 
   window.quickPrintBulkShippingLabels = async function(customIds, options = {}) {
-    const orders = await fetchOrdersForBulkShippingLabels(customIds, 'Preparando impresión rápida...');
+    let orders = await fetchOrdersForBulkShippingLabels(customIds, 'Preparando impresión rápida...');
     if (!orders) return;
+    if (typeof window.guardOrdersAddressBeforeLabeling === 'function') {
+      const addrGuard = await window.guardOrdersAddressBeforeLabeling(orders, { source: 'stocka_quick_print', allowForce: true });
+      if (!addrGuard.proceed || !addrGuard.orders || addrGuard.orders.length === 0) return;
+      orders = addrGuard.orders;
+    }
     window.printBulkCustomShippingLabels(orders, {
       size: options.size || '10x15',
       courier: options.courier || '',
@@ -6802,8 +6815,13 @@ import supabase from './supabase.js';
   };
 
   window.quickDownloadBulkShippingLabels = async function(customIds, options = {}) {
-    const orders = await fetchOrdersForBulkShippingLabels(customIds, 'Preparando descarga de etiquetas...');
+    let orders = await fetchOrdersForBulkShippingLabels(customIds, 'Preparando descarga de etiquetas...');
     if (!orders) return;
+    if (typeof window.guardOrdersAddressBeforeLabeling === 'function') {
+      const addrGuard = await window.guardOrdersAddressBeforeLabeling(orders, { source: 'stocka_quick_pdf', allowForce: true });
+      if (!addrGuard.proceed || !addrGuard.orders || addrGuard.orders.length === 0) return;
+      orders = addrGuard.orders;
+    }
     await window.downloadBulkCustomShippingLabelsPDF(orders, {
       size: options.size || '10x15',
       courier: options.courier || '',
@@ -6813,8 +6831,13 @@ import supabase from './supabase.js';
   };
 
   window.showBulkShippingLabelModal = async function(customIds) {
-    const orders = await fetchOrdersForBulkShippingLabels(customIds, 'Cargando datos...', { closeLoadingModal: false });
+    let orders = await fetchOrdersForBulkShippingLabels(customIds, 'Cargando datos...', { closeLoadingModal: false });
     if (!orders) return;
+    if (typeof window.guardOrdersAddressBeforeLabeling === 'function') {
+      const addrGuard = await window.guardOrdersAddressBeforeLabeling(orders, { source: 'stocka_bulk_modal', allowForce: true });
+      if (!addrGuard.proceed || !addrGuard.orders || addrGuard.orders.length === 0) return;
+      orders = addrGuard.orders;
+    }
 
     const modalHtml = `
       <div style="text-align: left; font-family: 'Inter', sans-serif;">
