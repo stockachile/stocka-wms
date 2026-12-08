@@ -13832,7 +13832,14 @@ async function renderOrders() {
       if (uiShellMounted) return;
       uiShellMounted = true;
       const isObserver = userRole === 'observer';
-      const actionBtn = isObserver ? '' : '<button class="btn btn-primary" id="btn-new-order"><i class="ri-add-line"></i> Crear Pedido</button>';
+      const actionBtn = isObserver
+        ? ''
+        : `<div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+            <button type="button" class="btn btn-outline" id="btn-bulk-orders-csv" onclick="window.openBulkOrdersCsvModal && window.openBulkOrdersCsvModal('client')" style="display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 600;" title="Crear múltiples pedidos subiendo una planilla CSV o Excel">
+              <i class="ri-file-upload-line"></i> Carga Masiva (CSV)
+            </button>
+            <button class="btn btn-primary" id="btn-new-order"><i class="ri-add-line"></i> Crear Pedido</button>
+          </div>`;
       const statusOptions = ALL_STATUSES.map(s => `<option value="${s}">${s}</option>`).join('');
 
       appContent.innerHTML = getObserverBanner() + `
@@ -42679,7 +42686,8 @@ async function checkIsCommercePaused(commerceName) {
 
 function syncManualOrderButtonPauseState() {
   const btn = document.getElementById('btn-new-order');
-  if (!btn) return;
+  const csvBtn = document.getElementById('btn-bulk-orders-csv');
+  if (!btn && !csvBtn) return;
   const rawCompanies = currentCompany ? currentCompany.split(',').map(c => c.trim()).filter(Boolean) : [];
   if (rawCompanies.length === 0) return;
 
@@ -42691,19 +42699,36 @@ function syncManualOrderButtonPauseState() {
 
   if (availableCompanies.length === 0) {
     const isOnlyDeactivated = nonDeactivated.length === 0;
-    btn.disabled = true;
-    btn.classList.remove('btn-primary');
-    btn.style.cssText = 'background: #94a3b8; color: #ffffff; border: 1px solid #94a3b8; opacity: 0.78; cursor: not-allowed; display: inline-flex; align-items: center; gap: 0.35rem;';
-    btn.title = isOnlyDeactivated
+    const lockedTitle = isOnlyDeactivated
       ? 'Modo Solo Lectura: Tu comercio se encuentra desactivado y no puede crear nuevos pedidos'
       : 'Creación de pedidos bloqueada: El servicio del comercio se encuentra pausado por facturación';
-    btn.innerHTML = '<i class="ri-lock-line"></i> Crear Pedido (Bloqueado)';
+    if (btn) {
+      btn.disabled = true;
+      btn.classList.remove('btn-primary');
+      btn.style.cssText = 'background: #94a3b8; color: #ffffff; border: 1px solid #94a3b8; opacity: 0.78; cursor: not-allowed; display: inline-flex; align-items: center; gap: 0.35rem;';
+      btn.title = lockedTitle;
+      btn.innerHTML = '<i class="ri-lock-line"></i> Crear Pedido (Bloqueado)';
+    }
+    if (csvBtn) {
+      csvBtn.disabled = true;
+      csvBtn.style.opacity = '0.55';
+      csvBtn.style.cursor = 'not-allowed';
+      csvBtn.title = lockedTitle;
+    }
   } else {
-    btn.disabled = false;
-    btn.classList.add('btn-primary');
-    btn.style.cssText = '';
-    btn.title = 'Crear nuevo pedido manual';
-    btn.innerHTML = '<i class="ri-add-line"></i> Crear Pedido';
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.add('btn-primary');
+      btn.style.cssText = '';
+      btn.title = 'Crear nuevo pedido manual';
+      btn.innerHTML = '<i class="ri-add-line"></i> Crear Pedido';
+    }
+    if (csvBtn) {
+      csvBtn.disabled = false;
+      csvBtn.style.opacity = '';
+      csvBtn.style.cursor = '';
+      csvBtn.title = 'Crear múltiples pedidos subiendo una planilla CSV o Excel';
+    }
   }
 }
 

@@ -16,16 +16,113 @@ const corsHeaders = {
 };
 
 // =========================================================================
-// HELPER DE RESPUESTAS JSON
+// HELPER DE RESPUESTAS JSON (CON REQUEST_ID)
 // =========================================================================
-function jsonResponse(data: any, status = 200) {
-  return new Response(JSON.stringify(data), {
+function jsonResponse(data: any, status = 200, requestId?: string) {
+  const payload = requestId && data && typeof data === "object" && !Array.isArray(data)
+    ? { request_id: requestId, ...data }
+    : data;
+  const headers: Record<string, string> = {
+    ...corsHeaders,
+    "Content-Type": "application/json"
+  };
+  if (requestId) {
+    headers["x-request-id"] = requestId;
+  }
+  return new Response(JSON.stringify(payload), {
     status,
-    headers: {
-      ...corsHeaders,
-      "Content-Type": "application/json"
-    }
+    headers
   });
+}
+
+// =========================================================================
+// NORMALIZACIÓN DE COURIER, FLETE Y VERIFICACIÓN DE GUÍA
+// =========================================================================
+function normalizeCourier(raw: unknown): string | null {
+  const cleaned = String(raw ?? "").trim().toUpperCase();
+  if (!cleaned) return null;
+  if (["BLUEX", "BLUE EXPRESS", "BLUEXPRESS", "BLUEEXPRESS", "BX"].includes(cleaned)) {
+    return "BLUEXPRESS";
+  }
+  if (cleaned === "STARKEN") return "STARKEN";
+  if (cleaned === "CHILEXPRESS") return "CHILEXPRESS";
+  return cleaned;
+}
+
+function parseFreightMode(raw: unknown, isWarehousePickup: boolean): { value: "pagado" | "por_pagar" | "no_aplica"; error?: string } {
+  if (isWarehousePickup) {
+    return { value: "no_aplica" };
+  }
+  if (raw === undefined || raw === null || String(raw).trim() === "") {
+    return { value: "pagado" }; // Por defecto: flete pagado (Stocka paga al courier y factura a fin de mes)
+  }
+  const norm = String(raw)
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[\s-]+/g, "_");
+
+  if (["pagado", "prepago", "prepaid", "origen", "pagado_origen"].includes(norm)) {
+    return { value: "pagado" };
+  }
+  if (["por_pagar", "porpagar", "collect", "destino", "por_pagar_destino", "envio_por_pagar"].includes(norm)) {
+    return { value: "por_pagar" };
+  }
+  return {
+    value: "pagado",
+    error: `El valor '${raw}' en 'modalidad_flete' no es válido. Usa 'pagado' o 'por_pagar'.`
+  };
+}
+
+function extractShippingVerification(order: any) {
+  const apiCfg = order?.raw_shopify_data?.api_shipping_config || null;
+  const methodStr = String(order?.shipping_method || "").toLowerCase();
+  const catUpper = String(order?.categoria_entrega || "").toUpperCase();
+
+  if (apiCfg) {
+    return {
+      tipo_entrega: apiCfg.tipo_entrega || "despacho",
+      modalidad_flete: apiCfg.modalidad_flete || (catUpper === "RETIRO" ? "no_aplica" : (methodStr.includes("por pagar") ? "por_pagar" : "pagado")),
+      courier_solicitado: apiCfg.courier_solicitado || null,
+      destino_guia: apiCfg.destino_guia || {
+        tipo: apiCfg.tipo_entrega === "retiro_sucursal" ? "sucursal" : (apiCfg.tipo_entrega === "retiro" ? "bodega_stocka" : "domicilio"),
+        direccion: order?.shipping_address || null,
+        departamento: null,
+        comuna: order?.shipping_city || null,
+        region: null,
+        sucursal_nombre: null,
+        sucursal_codigo: null
+      },
+      metodo_envio_wms: order?.shipping_method || null
+    };
+  }
+
+  const isRetiroBodega = catUpper === "RETIRO";
+  const isSucursal = !isRetiroBodega && (methodStr.includes("sucursal") || methodStr.includes("agencia"));
+  const tipoEntrega = isRetiroBodega ? "retiro" : (isSucursal ? "retiro_sucursal" : "despacho");
+  const modalidadFlete = isRetiroBodega
+    ? "no_aplica"
+    : (methodStr.includes("por pagar") || String(order?.operador || "").toUpperCase() === "POR PAGAR" ? "por_pagar" : "pagado");
+  const courierSolicitado = isRetiroBodega
+    ? null
+    : normalizeCourier(order?.courier || (String(order?.operador || "").toUpperCase() !== "POR PAGAR" ? order?.operador : null));
+
+  return {
+    tipo_entrega: tipoEntrega,
+    modalidad_flete: modalidadFlete,
+    courier_solicitado: courierSolicitado,
+    destino_guia: {
+      tipo: isSucursal ? "sucursal" : (isRetiroBodega ? "bodega_stocka" : "domicilio"),
+      direccion: order?.shipping_address || null,
+      departamento: null,
+      comuna: order?.shipping_city || null,
+      region: null,
+      sucursal_nombre: isSucursal ? (order?.shipping_address || null) : null,
+      sucursal_codigo: null
+    },
+    metodo_envio_wms: order?.shipping_method || null
+  };
 }
 
 // =========================================================================
@@ -75,6 +172,9 @@ serve(async (req: Request) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  const requestId = `req_${crypto.randomUUID()}`;
+  const respond = (data: any, status = 200) => jsonResponse(data, status, requestId);
+
   try {
     const url = new URL(req.url);
     const rawPath = url.pathname;
@@ -95,14 +195,15 @@ serve(async (req: Request) => {
     // =========================================================================
     // 1. AUTENTICACIÓN POR API KEY
     // =========================================================================
-    const apiKey = 
-      req.headers.get("x-api-key") || 
-      req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") || 
-      url.searchParams.get("api_key") || 
-      "";
+    const rawApiKeyHeader = req.headers.get("x-api-key") || "";
+    const rawAuthHeader = req.headers.get("authorization") || "";
+    const rawQueryKey = url.searchParams.get("api_key") || "";
+    const rawApiKey = rawApiKeyHeader || rawAuthHeader || rawQueryKey;
+    const apiKey = rawApiKey.trim().replace(/^Bearer\s+/i, "").trim();
 
     if (!apiKey) {
-      return jsonResponse({
+      console.warn(`[API 401] req=${requestId} method=${req.method} path=${path} reason=missing_api_key`);
+      return respond({
         success: false,
         error: "Unauthorized",
         message: "Falta la cabecera 'x-api-key' con tu API Key autorizada."
@@ -118,7 +219,10 @@ serve(async (req: Request) => {
       .maybeSingle();
 
     if (authErr || !clientAuth) {
-      return jsonResponse({
+      console.warn(
+        `[API 403] req=${requestId} method=${req.method} path=${path} keyLen=${apiKey.length} prefix=${apiKey.slice(0, 7)}... source=${rawApiKeyHeader ? "x-api-key" : rawAuthHeader ? "authorization" : "query"} dbErr=${authErr?.message || "none"}`
+      );
+      return respond({
         success: false,
         error: "Forbidden",
         message: "API Key inválida o inactiva."
@@ -129,7 +233,7 @@ serve(async (req: Request) => {
     const isReadOnlyKey = apiKey.startsWith("stk_ro_");
 
     if (isReadOnlyKey && req.method !== "GET" && req.method !== "OPTIONS") {
-      return jsonResponse({
+      return respond({
         success: false,
         error: "Forbidden (Read-Only Key)",
         message: "Esta API Key tiene permisos exclusivos de Solo Lectura (GET). No se permiten operaciones de escritura o modificación."
@@ -151,7 +255,7 @@ serve(async (req: Request) => {
     // RUTA: GET / o GET /health
     // -------------------------------------------------------------------------
     if (req.method === "GET" && (path === "" || path === "health")) {
-      return jsonResponse({
+      return respond({
         success: true,
         service: "WMS Stocka - Client Integration API",
         comercio: comercio,
@@ -204,7 +308,7 @@ serve(async (req: Request) => {
         const florPids = (florProds || []).map((x: any) => x.id);
 
         if (florPids.length === 0) {
-          return jsonResponse({
+          return respond({
             success: true,
             comercio: comercio,
             total: 0,
@@ -222,7 +326,7 @@ serve(async (req: Request) => {
         if (recentPids.length > 0) {
           prodQuery = prodQuery.in("id", recentPids);
         } else {
-          return jsonResponse({
+          return respond({
             success: true,
             comercio: comercio,
             total: 0,
@@ -235,11 +339,11 @@ serve(async (req: Request) => {
 
       if (prodErr) {
         console.error("Error consultando productos:", prodErr);
-        return jsonResponse({ success: false, error: prodErr.message }, 500);
+        return respond({ success: false, error: prodErr.message }, 500);
       }
 
       if (!products || products.length === 0) {
-        return jsonResponse({
+        return respond({
           success: true,
           comercio: comercio,
           total: 0,
@@ -256,7 +360,7 @@ serve(async (req: Request) => {
 
       if (invErr) {
         console.error("Error consultando inventario:", invErr);
-        return jsonResponse({ success: false, error: invErr.message }, 500);
+        return respond({ success: false, error: invErr.message }, 500);
       }
 
       // 2.5 Consultar mercadería en recepción (declaraciones de ingreso activas)
@@ -324,7 +428,7 @@ serve(async (req: Request) => {
         };
       });
 
-      return jsonResponse({
+      return respond({
         success: true,
         comercio: comercio,
         total: responseData.length,
@@ -345,7 +449,7 @@ serve(async (req: Request) => {
 
       let ordQuery = supabase
         .from("orders")
-        .select("id, external_order_number, external_platform, origen, status, estado_wms, courier, tracking_number, tracking_url, customer_name, shipping_city, categoria_entrega, total_value, created_at, fecha_procesamiento, item, cantidad, sku")
+        .select("id, external_order_number, external_platform, origen, status, estado_wms, courier, operador, tracking_number, tracking_url, customer_name, shipping_address, shipping_city, shipping_method, categoria_entrega, raw_shopify_data, total_value, created_at, fecha_procesamiento, item, cantidad, sku")
         .eq("comercio", comercio)
         .order("created_at", { ascending: false })
         .range(offset, offset + limit - 1);
@@ -374,29 +478,37 @@ serve(async (req: Request) => {
       const { data: ordersList, error: ordErr } = await ordQuery;
 
       if (ordErr) {
-        return jsonResponse({ success: false, error: ordErr.message }, 500);
+        return respond({ success: false, error: ordErr.message }, 500);
       }
 
-      const mappedOrders = (ordersList || []).map(order => ({
-        order_id: order.id,
-        numero_pedido: order.external_order_number,
-        plataforma: order.external_platform || order.origen || "Manual",
-        estado: mapWmsStatus(order.estado_wms, order.status),
-        estado_wms: order.estado_wms || "En procesamiento",
-        categoria_entrega: order.categoria_entrega || "DISTRIBUCIÓN",
-        courier: order.courier || null,
-        tracking_number: order.tracking_number || null,
-        tracking_url: order.tracking_url || null,
-        cliente: order.customer_name || null,
-        ciudad: order.shipping_city || null,
-        total_unidades: order.cantidad || 0,
-        resumen_items: order.item || null,
-        sku: order.sku || null,
-        fecha_creacion: order.created_at,
-        fecha_procesamiento: order.fecha_procesamiento || null
-      }));
+      const mappedOrders = (ordersList || []).map(order => {
+        const shipInfo = extractShippingVerification(order);
+        return {
+          order_id: order.id,
+          numero_pedido: order.external_order_number,
+          plataforma: order.external_platform || order.origen || "Manual",
+          estado: mapWmsStatus(order.estado_wms, order.status),
+          estado_wms: order.estado_wms || "En procesamiento",
+          categoria_entrega: order.categoria_entrega || "DISTRIBUCIÓN",
+          tipo_entrega: shipInfo.tipo_entrega,
+          modalidad_flete: shipInfo.modalidad_flete,
+          courier_solicitado: shipInfo.courier_solicitado,
+          courier: order.courier || null,
+          tracking_number: order.tracking_number || null,
+          tracking_url: order.tracking_url || null,
+          destino_guia: shipInfo.destino_guia,
+          metodo_envio_wms: shipInfo.metodo_envio_wms,
+          cliente: order.customer_name || null,
+          ciudad: order.shipping_city || null,
+          total_unidades: order.cantidad || 0,
+          resumen_items: order.item || null,
+          sku: order.sku || null,
+          fecha_creacion: order.created_at,
+          fecha_procesamiento: order.fecha_procesamiento || null
+        };
+      });
 
-      return jsonResponse({
+      return respond({
         success: true,
         comercio: comercio,
         total: mappedOrders.length,
@@ -429,11 +541,11 @@ serve(async (req: Request) => {
 
       const { data: prods, error: pErr } = await prodQuery;
       if (pErr) {
-        return jsonResponse({ success: false, error: pErr.message }, 500);
+        return respond({ success: false, error: pErr.message }, 500);
       }
 
       if (!prods || prods.length === 0) {
-        return jsonResponse({
+        return respond({
           success: true,
           comercio: comercio,
           total: 0,
@@ -471,7 +583,7 @@ serve(async (req: Request) => {
 
       const { data: movs, error: mErr } = await movQuery;
       if (mErr) {
-        return jsonResponse({ success: false, error: mErr.message }, 500);
+        return respond({ success: false, error: mErr.message }, 500);
       }
 
       const mappedMovs = (movs || []).map(m => {
@@ -488,7 +600,7 @@ serve(async (req: Request) => {
         };
       });
 
-      return jsonResponse({
+      return respond({
         success: true,
         comercio: comercio,
         total: mappedMovs.length,
@@ -529,7 +641,7 @@ serve(async (req: Request) => {
 
       const { data: decls, error: dErr } = await declQuery;
       if (dErr) {
-        return jsonResponse({ success: false, error: dErr.message }, 500);
+        return respond({ success: false, error: dErr.message }, 500);
       }
 
       const mappedDecls = (decls || []).map(d => {
@@ -564,7 +676,7 @@ serve(async (req: Request) => {
         };
       });
 
-      return jsonResponse({
+      return respond({
         success: true,
         comercio: comercio,
         total: mappedDecls.length,
@@ -584,7 +696,7 @@ serve(async (req: Request) => {
       }
 
       if (!orderNumber) {
-        return jsonResponse({
+        return respond({
           success: false,
           error: "Bad Request",
           message: "Debes especificar el número de pedido en la URL (/orders/:numero_pedido)"
@@ -593,32 +705,39 @@ serve(async (req: Request) => {
 
       const { data: order, error: ordErr } = await supabase
         .from("orders")
-        .select("id, external_order_number, status, estado_wms, courier, tracking_number, tracking_url, customer_name, total_value, created_at, item, cantidad, sku")
+        .select("id, external_order_number, status, estado_wms, courier, operador, tracking_number, tracking_url, customer_name, shipping_address, shipping_city, shipping_complement, shipping_method, categoria_entrega, raw_shopify_data, total_value, created_at, item, cantidad, sku")
         .eq("comercio", comercio)
         .eq("external_order_number", orderNumber)
         .maybeSingle();
 
       if (ordErr) {
-        return jsonResponse({ success: false, error: ordErr.message }, 500);
+        return respond({ success: false, error: ordErr.message }, 500);
       }
 
       if (!order) {
-        return jsonResponse({
+        return respond({
           success: false,
           error: "Not Found",
           message: `El pedido '${orderNumber}' no fue encontrado en WMS Stocka para la cuenta ${comercio}.`
         }, 404);
       }
 
-      return jsonResponse({
+      const shipInfo = extractShippingVerification(order);
+
+      return respond({
         success: true,
         order_id: order.id,
         numero_pedido: order.external_order_number,
         estado: mapWmsStatus(order.estado_wms, order.status),
         estado_wms: order.estado_wms || "En procesamiento",
+        tipo_entrega: shipInfo.tipo_entrega,
+        modalidad_flete: shipInfo.modalidad_flete,
+        courier_solicitado: shipInfo.courier_solicitado,
         courier: order.courier || null,
         tracking_number: order.tracking_number || null,
         tracking_url: order.tracking_url || null,
+        destino_guia: shipInfo.destino_guia,
+        metodo_envio_wms: shipInfo.metodo_envio_wms,
         cliente: order.customer_name,
         resumen_items: order.item,
         total_unidades: order.cantidad,
@@ -639,7 +758,7 @@ serve(async (req: Request) => {
       }
 
       if (!orderNumber) {
-        return jsonResponse({
+        return respond({
           success: false,
           error: "Bad Request",
           message: "Debes indicar el 'numero_pedido' a cancelar."
@@ -654,7 +773,7 @@ serve(async (req: Request) => {
         .maybeSingle();
 
       if (ordErr || !order) {
-        return jsonResponse({
+        return respond({
           success: false,
           error: "Not Found",
           message: `El pedido '${orderNumber}' no fue encontrado en WMS Stocka.`
@@ -666,7 +785,7 @@ serve(async (req: Request) => {
 
       // Si ya está despachado, NO se puede cancelar
       if (currentWms === "despachado" || currentStatus === "despachado") {
-        return jsonResponse({
+        return respond({
           success: false,
           error: "Conflict",
           message: `El pedido '${orderNumber}' ya fue despachado (Courier: ${order.courier || 'N/A'}, Tracking: ${order.tracking_number || 'N/A'}) y no puede ser cancelado en WMS.`,
@@ -677,7 +796,7 @@ serve(async (req: Request) => {
 
       // Si ya estaba cancelado
       if (currentWms === "cancelado" || currentStatus === "cancelado") {
-        return jsonResponse({
+        return respond({
           success: true,
           message: `El pedido '${orderNumber}' ya se encontraba cancelado previamente.`,
           numero_pedido: orderNumber,
@@ -697,7 +816,7 @@ serve(async (req: Request) => {
         .eq("id", order.id);
 
       if (upErr) {
-        return jsonResponse({
+        return respond({
           success: false,
           error: "Database Error",
           message: `Error al actualizar estado del pedido: ${upErr.message}`
@@ -706,7 +825,7 @@ serve(async (req: Request) => {
 
       console.log(`🚫 [Floractive API] Pedido ${orderNumber} cancelado exitosamente en WMS.`);
 
-      return jsonResponse({
+      return respond({
         success: true,
         message: `El pedido '${orderNumber}' fue cancelado exitosamente en WMS Stocka. El inventario comprometido fue liberado.`,
         numero_pedido: orderNumber,
@@ -724,7 +843,7 @@ serve(async (req: Request) => {
       try {
         payload = JSON.parse(rawText);
       } catch (_e) {
-        return jsonResponse({
+        return respond({
           success: false,
           error: "Bad Request",
           message: "El cuerpo de la petición debe ser un JSON válido."
@@ -736,7 +855,7 @@ serve(async (req: Request) => {
       const numeroPedido = String(rawOrderNumber).trim();
 
       if (!numeroPedido) {
-        return jsonResponse({
+        return respond({
           success: false,
           error: "Bad Request",
           message: "El campo 'numero_pedido' es obligatorio."
@@ -745,7 +864,7 @@ serve(async (req: Request) => {
 
       const rawItems = payload.items || payload.line_items || [];
       if (!Array.isArray(rawItems) || rawItems.length === 0) {
-        return jsonResponse({
+        return respond({
           success: false,
           error: "Bad Request",
           message: "El pedido debe contener al menos un ítem en la lista 'items'."
@@ -756,7 +875,7 @@ serve(async (req: Request) => {
       for (let i = 0; i < rawItems.length; i++) {
         const it = rawItems[i];
         if (!it.sku || typeof it.sku !== "string" || !it.sku.trim()) {
-          return jsonResponse({
+          return respond({
             success: false,
             error: "Bad Request",
             message: `El ítem en la posición ${i} no tiene un 'sku' válido.`
@@ -764,7 +883,7 @@ serve(async (req: Request) => {
         }
         const qty = Number(it.cantidad ?? it.quantity ?? 1);
         if (isNaN(qty) || qty <= 0) {
-          return jsonResponse({
+          return respond({
             success: false,
             error: "Bad Request",
             message: `La cantidad del ítem '${it.sku}' debe ser un número entero mayor a 0.`
@@ -775,13 +894,14 @@ serve(async (req: Request) => {
       // 2. IDEMPOTENCIA: Verificar si el pedido ya existe en Stocka
       const { data: existingOrder } = await supabase
         .from("orders")
-        .select("id, external_order_number, status, estado_wms, courier, tracking_number, created_at")
+        .select("id, external_order_number, status, estado_wms, courier, operador, tracking_number, tracking_url, shipping_address, shipping_city, shipping_method, categoria_entrega, raw_shopify_data, created_at")
         .eq("comercio", comercio)
         .eq("external_order_number", numeroPedido)
         .maybeSingle();
 
       if (existingOrder) {
-        return jsonResponse({
+        const existingShip = extractShippingVerification(existingOrder);
+        return respond({
           success: true,
           already_exists: true,
           message: "El pedido ya fue registrado previamente en WMS Stocka.",
@@ -789,8 +909,14 @@ serve(async (req: Request) => {
           numero_pedido: existingOrder.external_order_number,
           estado: mapWmsStatus(existingOrder.estado_wms, existingOrder.status),
           estado_wms: existingOrder.estado_wms || "En procesamiento",
+          tipo_entrega: existingShip.tipo_entrega,
+          modalidad_flete: existingShip.modalidad_flete,
+          courier_solicitado: existingShip.courier_solicitado,
           courier: existingOrder.courier || null,
           tracking_number: existingOrder.tracking_number || null,
+          tracking_url: existingOrder.tracking_url || null,
+          destino_guia: existingShip.destino_guia,
+          metodo_envio_wms: existingShip.metodo_envio_wms,
           fecha_creacion: existingOrder.created_at
         }, 200);
       }
@@ -807,28 +933,122 @@ serve(async (req: Request) => {
       const customerEmail = (cliente.email || `no-email@${comercio.toLowerCase().replace(/[^a-z0-9]/g, "")}.cl`).trim();
       const customerPhone = (cliente.telefono || cliente.phone || "No especificado").trim();
 
-      // 4. Tipo de entrega y dirección
-      const tipoEntregaRaw = String(payload.tipo_entrega || payload.shipping_type || "despacho").toLowerCase();
-      const isPickup = tipoEntregaRaw.includes("retiro") || tipoEntregaRaw.includes("pickup");
-
+      // 4. Tipo de entrega, courier preferido, sucursal y modalidad de flete
       const dirData = payload.direccion_entrega || payload.shipping_address || payload.direccion || {};
+      const sucursalObj = payload.sucursal_courier || payload.sucursal || dirData.sucursal_courier || dirData.sucursal || null;
+      const tipoEntregaRaw = String(payload.tipo_entrega || payload.shipping_type || "despacho").trim().toLowerCase();
+
+      const hasSucursalPayload = Boolean(
+        sucursalObj && (sucursalObj.nombre || sucursalObj.name || sucursalObj.codigo || sucursalObj.code)
+      );
+      const isBranchPickup =
+        tipoEntregaRaw.includes("sucursal") ||
+        tipoEntregaRaw.includes("agencia") ||
+        (hasSucursalPayload && !tipoEntregaRaw.includes("bodega"));
+      const isWarehousePickup =
+        !isBranchPickup &&
+        (tipoEntregaRaw.includes("retiro") || tipoEntregaRaw.includes("pickup") || tipoEntregaRaw.includes("bodega"));
+
+      const canonicalTipoEntrega: "despacho" | "retiro_sucursal" | "retiro" = isBranchPickup
+        ? "retiro_sucursal"
+        : (isWarehousePickup ? "retiro" : "despacho");
+
+      // Modalidad de flete: "pagado" | "por_pagar" (default: "pagado"; en retiro bodega: "no_aplica")
+      const rawFreight =
+        payload.modalidad_flete ??
+        payload.flete ??
+        payload.condicion_flete ??
+        payload.pago_flete ??
+        dirData.modalidad_flete ??
+        dirData.flete;
+      const freightParsed = parseFreightMode(rawFreight, isWarehousePickup);
+      if (freightParsed.error) {
+        return respond({
+          success: false,
+          error: "Bad Request",
+          message: freightParsed.error
+        }, 400);
+      }
+      const modalidadFlete = freightParsed.value;
+      const fleteLabel = modalidadFlete === "por_pagar" ? "Por Pagar" : "Pagado";
+
+      // Courier preferido (ej: STARKEN, CHILEXPRESS, BLUEX -> BLUEXPRESS)
+      const rawCourier = dirData.courier_preferido || payload.courier_preferido || payload.courier || sucursalObj?.courier || "";
+      const normalizedCourier = isWarehousePickup ? null : normalizeCourier(rawCourier);
+
+      const sucursalNombre = String(sucursalObj?.nombre || sucursalObj?.name || "").trim();
+      const sucursalCodigo = String(sucursalObj?.codigo || sucursalObj?.code || "").trim();
+      const sucursalDireccion = String(sucursalObj?.direccion || sucursalObj?.address || dirData.direccion || "").trim();
+
+      if (isBranchPickup && !sucursalNombre && !sucursalCodigo) {
+        return respond({
+          success: false,
+          error: "Bad Request",
+          message: "Para 'tipo_entrega: retiro_sucursal' debes enviar el objeto 'sucursal_courier' con al menos 'nombre' o 'codigo'."
+        }, 400);
+      }
+
       let shippingAddress = "No especificada";
       let shippingCity = "Santiago";
       let shippingComplement = "";
+      let shippingMethodWms = "";
+      let wmsOperador: string | null = null;
+      let wmsAgenda: string | null = null;
 
-      if (isPickup) {
-        shippingAddress = "Retiro en Bodega Central (WMS Stocka)";
-        shippingCity = "Santiago";
-        shippingComplement = isTestMode ? "[MODO PRUEBA - NO DESPACHAR] RETIRO EN BODEGA" : "RETIRO EN BODEGA";
+      const departamentoVal = String(dirData.departamento || dirData.depto || dirData.address_2 || dirData.complemento || "").trim();
+      const regionVal = String(dirData.region || dirData.state || sucursalObj?.region || "").trim();
+      const notasVal = String(payload.notas || payload.notes || "").trim();
+
+      if (isWarehousePickup) {
+        shippingAddress = "Retiro en Punto STOCKA (Avenida Campo de Deportes 405, Ñuñoa)";
+        shippingCity = "Ñuñoa";
+        shippingMethodWms = "Retiro en Punto STOCKA";
+        wmsOperador = "SUCURSAL ÑUÑOA";
+        wmsAgenda = "RETIRO";
+        shippingComplement = [
+          isTestMode ? "[MODO PRUEBA - NO DESPACHAR]" : "",
+          "RETIRO EN PUNTO STOCKA",
+          notasVal
+        ].filter(Boolean).join(" | ");
+      } else if (isBranchPickup) {
+        const courierTag = normalizedCourier || "COURIER";
+        const branchLabel = [
+          sucursalNombre || "Sucursal",
+          sucursalCodigo ? `[Cod: ${sucursalCodigo}]` : ""
+        ].filter(Boolean).join(" ");
+
+        shippingAddress = `SUCURSAL ${courierTag}: ${branchLabel}${sucursalDireccion ? ` - ${sucursalDireccion}` : ""}`;
+        shippingCity = (dirData.comuna || dirData.ciudad || dirData.city || sucursalObj?.comuna || "Santiago").trim();
+        // Importante: NO usar la palabra "Retiro" en shipping_method para que el trigger de BD
+        // mantenga categoria_entrega = 'DISTRIBUCIÓN' y permita asignar courier y tracking.
+        shippingMethodWms = `Despacho a Sucursal ${courierTag} - ${branchLabel} (${fleteLabel})`;
+        wmsOperador = normalizedCourier || (modalidadFlete === "por_pagar" ? "POR PAGAR" : null);
+
+        const complementParts = [
+          isTestMode ? "[MODO PRUEBA - NO DESPACHAR]" : "",
+          `[SUCURSAL ${courierTag}: ${branchLabel}]`,
+          `[FLETE: ${fleteLabel.toUpperCase()}]`,
+          normalizedCourier ? `[RESPETAR COURIER: ${normalizedCourier}]` : "",
+          regionVal,
+          notasVal
+        ].filter(Boolean);
+
+        shippingComplement = complementParts.join(" | ");
       } else {
         shippingAddress = (dirData.direccion || dirData.address_1 || dirData.calle || "No especificada").trim();
         shippingCity = (dirData.comuna || dirData.ciudad || dirData.city || "Santiago").trim();
-        
+        shippingMethodWms = normalizedCourier
+          ? `Despacho Domicilio - ${normalizedCourier} (${fleteLabel})`
+          : `Despacho Domicilio (${fleteLabel})`;
+        wmsOperador = normalizedCourier || (modalidadFlete === "por_pagar" ? "POR PAGAR" : null);
+
         const complementParts = [
           isTestMode ? "[MODO PRUEBA - NO DESPACHAR]" : "",
-          dirData.departamento || dirData.depto || dirData.address_2 || dirData.complemento,
-          dirData.region || dirData.state,
-          payload.notas || payload.notes
+          `[FLETE: ${fleteLabel.toUpperCase()}]`,
+          normalizedCourier ? `[RESPETAR COURIER: ${normalizedCourier}]` : "",
+          departamentoVal,
+          regionVal,
+          notasVal
         ].filter(Boolean);
 
         shippingComplement = complementParts.join(" | ");
@@ -870,8 +1090,21 @@ serve(async (req: Request) => {
       const flatQuantity = Object.values(itemQuantities).reduce((sum, q) => sum + q, 0);
       const finalTotalValue = Number(payload.total ?? payload.total_value ?? calculatedTotal);
 
-      const rawCourier = String(dirData.courier_preferido || payload.courier || "").trim().toUpperCase();
-      const chosenCourier = rawCourier || "Por definir (WMS Asigna)";
+      const apiShippingConfig = {
+        tipo_entrega: canonicalTipoEntrega,
+        modalidad_flete: modalidadFlete,
+        courier_solicitado: normalizedCourier,
+        respetar_courier: Boolean(normalizedCourier),
+        destino_guia: {
+          tipo: isBranchPickup ? "sucursal" : (isWarehousePickup ? "bodega_stocka" : "domicilio"),
+          direccion: isBranchPickup ? (sucursalDireccion || shippingAddress) : shippingAddress,
+          departamento: canonicalTipoEntrega === "despacho" ? (departamentoVal || null) : null,
+          comuna: shippingCity,
+          region: regionVal || null,
+          sucursal_nombre: isBranchPickup ? (sucursalNombre || null) : null,
+          sucursal_codigo: isBranchPickup ? (sucursalCodigo || null) : null
+        }
+      };
 
       // 7. Insertar orden en public.orders
       const platformLabel = comercio === "FLORACTIVE" ? "Floractive API" : `${comercio} API`;
@@ -888,15 +1121,20 @@ serve(async (req: Request) => {
         shipping_address: shippingAddress,
         shipping_city: shippingCity,
         shipping_complement: shippingComplement,
-        shipping_method: isPickup ? "Retiro en Bodega" : chosenCourier,
+        shipping_method: shippingMethodWms,
+        operador: wmsOperador,
+        agenda: wmsAgenda,
         origen: platformLabel,
         item: flatItemName,
         cantidad: flatQuantity,
         sku: flatSku,
         status: "para procesar",
         estado_wms: "En procesamiento",
-        categoria_entrega: isPickup ? "RETIRO" : "DISTRIBUCIÓN",
-        raw_shopify_data: payload // Guarda copia del payload completo para trazabilidad
+        categoria_entrega: isWarehousePickup ? "RETIRO" : "DISTRIBUCIÓN",
+        raw_shopify_data: {
+          ...payload,
+          api_shipping_config: apiShippingConfig
+        }
       };
 
       const { data: newOrder, error: insErr } = await supabase
@@ -907,7 +1145,7 @@ serve(async (req: Request) => {
 
       if (insErr || !newOrder) {
         console.error("❌ Error al insertar pedido en WMS:", insErr);
-        return jsonResponse({
+        return respond({
           success: false,
           error: "Database Error",
           message: `No se pudo registrar el pedido en WMS: ${insErr?.message}`
@@ -997,13 +1235,18 @@ serve(async (req: Request) => {
       }
 
       // 9. Respuesta exitosa
-      return jsonResponse({
+      return respond({
         success: true,
         message: "Pedido recibido exitosamente en WMS Stocka",
         order_id: newOrder.id,
         numero_pedido: numeroPedido,
         estado: "recibido",
         estado_wms: "En procesamiento",
+        tipo_entrega: canonicalTipoEntrega,
+        modalidad_flete: modalidadFlete,
+        courier_solicitado: normalizedCourier,
+        destino_guia: apiShippingConfig.destino_guia,
+        metodo_envio_wms: shippingMethodWms,
         fecha_creacion: newOrder.created_at
       }, 201);
     }
@@ -1016,7 +1259,7 @@ serve(async (req: Request) => {
       const targetWebhookUrl = (reqBody.webhook_url || clientAuth.webhook_url || "").trim();
 
       if (!targetWebhookUrl) {
-        return jsonResponse({
+        return respond({
           success: false,
           error: "Webhook Not Configured",
           message: "No tienes una URL de webhook configurada en Stocka. Puedes enviarla en el body {\"webhook_url\": \"https://...\"} o indicarla al equipo de Stocka."
@@ -1042,14 +1285,14 @@ serve(async (req: Request) => {
           /^172\.(1[6-9]|2\d|3[0-1])\./.test(host);
 
         if (isPrivateOrLocal) {
-          return jsonResponse({
+          return respond({
             success: false,
             error: "Invalid Webhook URL",
             message: "La URL del webhook debe utilizar HTTPS y apuntar a un dominio público válido."
           }, 400);
         }
       } catch {
-        return jsonResponse({
+        return respond({
           success: false,
           error: "Invalid Webhook URL",
           message: "El formato de 'webhook_url' no es una URL HTTPS válida."
@@ -1091,7 +1334,7 @@ serve(async (req: Request) => {
           body: payloadText
         });
 
-        return jsonResponse({
+        return respond({
           success: true,
           webhook_url: targetWebhookUrl,
           response_status: destRes.status,
@@ -1100,7 +1343,7 @@ serve(async (req: Request) => {
           raw_body_sent: payloadText
         });
       } catch (err: any) {
-        return jsonResponse({
+        return respond({
           success: false,
           error: "Webhook Delivery Failed",
           message: err.message
@@ -1109,7 +1352,7 @@ serve(async (req: Request) => {
     }
 
     // Ruta no encontrada
-    return jsonResponse({
+    return respond({
       success: false,
       error: "Not Found",
       message: `Ruta '${path}' no encontrada para el método ${req.method}.`
@@ -1117,7 +1360,7 @@ serve(async (req: Request) => {
 
   } catch (err: any) {
     console.error("❌ Excepción no controlada en floractive-api:", err);
-    return jsonResponse({
+    return respond({
       success: false,
       error: "Internal Server Error",
       message: err.message || "Error interno al procesar la solicitud"

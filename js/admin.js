@@ -14028,16 +14028,16 @@ window.toggleWmsFiltersBar = function() {
     content.style.display = 'block';
     if (icon) icon.className = 'ri-arrow-up-s-line';
     if (text) text.textContent = 'Ocultar filtros';
-    if (card) card.style.padding = '1rem 1.25rem';
-    if (headerWrapper) headerWrapper.style.marginBottom = '0.75rem';
-    localStorage.setItem('wms_filters_collapsed', 'false');
+    if (card) card.style.padding = '0.6rem 0.95rem 0.7rem';
+    if (headerWrapper) headerWrapper.style.marginBottom = '0.55rem';
+    localStorage.setItem('wms_filters_collapsed_v2', 'false');
   } else {
     content.style.display = 'none';
     if (icon) icon.className = 'ri-arrow-down-s-line';
     if (text) text.textContent = 'Mostrar filtros';
-    if (card) card.style.padding = '0.55rem 1.25rem';
+    if (card) card.style.padding = '0.42rem 0.95rem';
     if (headerWrapper) headerWrapper.style.marginBottom = '0';
-    localStorage.setItem('wms_filters_collapsed', 'true');
+    localStorage.setItem('wms_filters_collapsed_v2', 'true');
   }
 };
 
@@ -14812,7 +14812,7 @@ window.updateWmsStickyHeaderPositions = function() {
   if (!controlBar || !card) return;
 
   let bulkH = 0;
-  if (bulkContainer && bulkContainer.firstElementChild && bulkContainer.firstElementChild.offsetHeight > 0) {
+  if (bulkContainer && !controlBar.contains(bulkContainer) && bulkContainer.firstElementChild && bulkContainer.firstElementChild.offsetHeight > 0) {
     bulkH = bulkContainer.offsetHeight;
   }
 
@@ -14832,7 +14832,7 @@ async function renderAdminOrders() {
   const appContent = document.getElementById('app-content');
 
   // Reset/Init WMS state
-  window.wmsActiveTab = window.wmsActiveTab || 'Todos';
+  window.wmsActiveTab = window.wmsActiveTab || 'En procesamiento';
   window.wmsPageSize = window.wmsPageSize !== undefined ? window.wmsPageSize : 25;
   window.wmsCurrentPage = window.wmsCurrentPage || 1;
   window.wmsSelectedOrderIds = window.wmsSelectedOrderIds || new Set();
@@ -14847,7 +14847,7 @@ async function renderAdminOrders() {
   const initialDateFrom = sevenDaysAgoStr;
   const initialDateTo = todayStr;
   window.wmsActiveDatePreset = window.wmsActiveDatePreset || '7days';
-  const isFiltersCollapsed = localStorage.getItem('wms_filters_collapsed') === 'true';
+  const isFiltersCollapsed = localStorage.getItem('wms_filters_collapsed_v2') !== 'false';
 
   // Verificar si tenemos caché local inmediata en IndexedDB (Stale-While-Revalidate)
   let hasCachedOrders = false;
@@ -17484,6 +17484,14 @@ async function renderAdminOrders() {
             <span class="tab-badge" id="radar-tab-count">${new Set((window.loadedOrders || []).filter(o => !o._isOverdueBacklog).map(o => o.comercio).filter(Boolean)).size} activos</span>
           </button>
         </div>
+        <!-- Indicadores compactos de sincronización y último refresh (aprovechan el espacio derecho) -->
+        <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
+          <span id="wms-cache-sync-indicator" style="display: none; align-items: center; gap: 0.3rem; font-size: 0.72rem; padding: 0.16rem 0.5rem; border-radius: 6px; font-weight: 600; border: 1px solid transparent; transition: all 0.2s;"></span>
+          <span id="wms-last-global-refresh-badge" class="badge" onclick="window.triggerWmsGlobal7DaysRefresh(this)" style="background: rgba(79, 70, 229, 0.08); color: #4338ca; border: 1px solid rgba(79, 70, 229, 0.22); font-size: 0.72rem; font-weight: 600; padding: 0.18rem 0.5rem; border-radius: 6px; display: inline-flex; align-items: center; gap: 0.3rem; cursor: pointer; transition: all 0.2s;" title="Último refresh global (últimos 7 días). Clic para volver a sincronizar este período.">
+            <i class="ri-refresh-line" id="wms-last-global-refresh-icon" style="font-size: 0.82rem;"></i>
+            <span>Refresh: <b id="wms-last-global-refresh-time">${window.getWmsLastGlobalRefreshText ? window.getWmsLastGlobalRefreshText() : '--'}</b></span>
+          </span>
+        </div>
       </div>
 
       <!-- Contenedor 1: Torre de Control (Vista Actual Completa) -->
@@ -17897,46 +17905,7 @@ async function renderAdminOrders() {
           color: #c084fc !important;
           border-color: rgba(168, 85, 247, 0.36) !important;
         }
-        /* Botón split Actualizar Rápido + Opciones y botones outline de la barra del Panel de Control en modo oscuro */
-        [data-theme="dark"] #btn-wms-refresh-main {
-          background: rgba(99, 102, 241, 0.16) !important;
-          color: #a5b4fc !important;
-          border-color: rgba(129, 140, 248, 0.48) !important;
-        }
-        [data-theme="dark"] #btn-wms-refresh-main:hover {
-          background: rgba(99, 102, 241, 0.26) !important;
-          color: #e0e7ff !important;
-        }
-        [data-theme="dark"] #btn-wms-refresh-toggle {
-          background: rgba(99, 102, 241, 0.22) !important;
-          color: #c7d2fe !important;
-          border-color: rgba(129, 140, 248, 0.48) !important;
-          border-left-color: rgba(129, 140, 248, 0.35) !important;
-        }
-        [data-theme="dark"] #btn-wms-refresh-toggle:hover {
-          background: #4f46e5 !important;
-          color: #ffffff !important;
-        }
-        [data-theme="dark"] #wms-orders-control-bar button[style*="#7117eb" i] {
-          color: #c084fc !important;
-          border-color: rgba(168, 85, 247, 0.45) !important;
-          background: rgba(168, 85, 247, 0.12) !important;
-        }
-        [data-theme="dark"] #wms-orders-control-bar button[style*="#2e7d32" i] {
-          color: #4ade80 !important;
-          border-color: rgba(34, 197, 94, 0.42) !important;
-          background: rgba(34, 197, 94, 0.12) !important;
-        }
-        [data-theme="dark"] #wms-orders-control-bar button[style*="#2563eb" i] {
-          color: #60a5fa !important;
-          border-color: rgba(59, 130, 246, 0.45) !important;
-          background: rgba(59, 130, 246, 0.12) !important;
-        }
-        [data-theme="dark"] #wms-orders-control-bar button[style*="#059669" i] {
-          color: #34d399 !important;
-          border-color: rgba(16, 185, 129, 0.45) !important;
-          background: rgba(16, 185, 129, 0.12) !important;
-        }
+        /* Estilos del Panel de Control y botón Actualizar ahora viven en css/layout.css (.wms-ctrl-btn) */
         .wms-admin-orders-table > tbody > tr.wms-overdue-divider-row > td {
           padding: 0 !important;
           border-top: 3px solid #64748b !important;
@@ -18051,87 +18020,154 @@ async function renderAdminOrders() {
         }
       </style>
 
-      <!-- Panel de Filtros -->
+      <!-- Panel de Filtros Compacto -->
       <style>
         .wms-filters-grid {
           display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-          gap: 0.65rem;
+          grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+          gap: 0.5rem;
           align-items: end;
         }
-        @media (min-width: 1360px) {
+        @media (min-width: 1200px) {
           .wms-filters-grid {
-            grid-template-columns: minmax(110px, 1.05fr) minmax(115px, 1.3fr) minmax(75px, 0.75fr) minmax(90px, 0.9fr) minmax(100px, 1fr) minmax(70px, 0.7fr) minmax(100px, 1fr) minmax(135px, 1.4fr);
+            grid-template-columns: minmax(120px, 1.05fr) minmax(140px, 1.45fr) minmax(95px, 0.85fr) minmax(115px, 1fr) minmax(125px, 1.1fr) minmax(120px, 1.1fr);
           }
         }
-        @media (max-width: 1359px) and (min-width: 900px) {
+        @media (max-width: 1199px) and (min-width: 760px) {
           .wms-filters-grid {
-            grid-template-columns: repeat(4, minmax(0, 1fr));
+            grid-template-columns: repeat(3, minmax(0, 1fr));
           }
         }
-        @media (max-width: 899px) and (min-width: 500px) {
+        @media (max-width: 759px) {
           .wms-filters-grid {
             grid-template-columns: repeat(2, minmax(0, 1fr));
           }
         }
-        @media (max-width: 499px) {
-          .wms-filters-grid {
-            grid-template-columns: 1fr;
-          }
+        .wms-date-preset-btn {
+          padding: 0.24rem 0.45rem;
+          font-size: 0.74rem;
+          font-weight: 500;
+          border-radius: 5px;
+          border: 1px solid var(--color-border);
+          background: var(--color-bg);
+          color: var(--color-text-main);
+          cursor: pointer;
+          transition: all 0.15s ease-in-out;
+        }
+        .wms-date-preset-btn:hover {
+          border-color: var(--color-primary);
+          color: var(--color-primary);
+        }
+        .wms-date-preset-btn.active {
+          background: var(--color-primary) !important;
+          color: #ffffff !important;
+          border-color: var(--color-primary) !important;
+          font-weight: 600;
         }
       </style>
-      <div class="filters-card" style="background: var(--color-surface); padding: ${isFiltersCollapsed ? '0.55rem 1.25rem' : '0.85rem 1.25rem 1rem'}; border-radius: var(--radius-lg); border: 1px solid var(--color-border); margin-bottom: 1rem; box-shadow: var(--shadow-sm); transition: padding 0.2s ease;">
-        <!-- Cabecera de Filtros con Buscador Integrado y Controles -->
-        <div id="wms-filters-card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: ${isFiltersCollapsed ? '0' : '0.75rem'};">
-          <div style="display: flex; align-items: center; gap: 0.85rem; flex: 1 1 320px; min-width: 0; flex-wrap: wrap;">
-            <span style="font-size: 0.78rem; font-weight: 700; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.04em; display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap;">
-              <i class="ri-filter-3-line" style="color: var(--color-primary); font-size: 0.9rem;"></i> Filtros de Pedidos
-            </span>
-            <div class="wms-inline-search-box">
-              <i class="ri-search-line" style="font-size: 1rem; color: var(--color-primary); flex-shrink: 0;"></i>
-              <input type="text" id="search-orders" placeholder="Buscar por ID, SKU, Cliente, Tracking..." style="width: 100%; border: none; background: transparent; outline: none; font-size: 0.83rem; color: var(--color-text-main); font-weight: 500;" autocomplete="off">
-              <button type="button" id="btn-clear-search" onclick="window.clearWmsSearchOrders()" style="border: none; background: transparent; color: var(--color-text-muted); cursor: pointer; padding: 2px 4px; display: none; font-size: 1.05rem; line-height: 1; align-items: center; justify-content: center;" title="Limpiar búsqueda">
+      <div class="filters-card" style="background: var(--color-surface); padding: ${isFiltersCollapsed ? '0.42rem 0.95rem' : '0.6rem 0.95rem 0.7rem'}; border-radius: var(--radius-md); border: 1px solid var(--color-border); margin-bottom: 0.5rem; box-shadow: var(--shadow-sm); transition: padding 0.2s ease;">
+        <!-- Cabecera Compacta: Buscador + Rango de Fechas siempre visible + Controles -->
+        <div id="wms-filters-card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 0.55rem; flex-wrap: wrap; margin-bottom: ${isFiltersCollapsed ? '0' : '0.55rem'};">
+          <div style="display: flex; align-items: center; gap: 0.55rem; flex: 1 1 360px; min-width: 0; flex-wrap: wrap;">
+            <div class="wms-inline-search-box" style="height: 32px; padding: 0 0.65rem;">
+              <i class="ri-search-line" style="font-size: 0.95rem; color: var(--color-primary); flex-shrink: 0;"></i>
+              <input type="text" id="search-orders" placeholder="Buscar por ID, SKU, Cliente, Tracking..." style="width: 100%; border: none; background: transparent; outline: none; font-size: 0.81rem; color: var(--color-text-main); font-weight: 500;" autocomplete="off">
+              <button type="button" id="btn-clear-search" onclick="window.clearWmsSearchOrders()" style="border: none; background: transparent; color: var(--color-text-muted); cursor: pointer; padding: 2px 4px; display: none; font-size: 1rem; line-height: 1; align-items: center; justify-content: center;" title="Limpiar búsqueda">
                 <i class="ri-close-circle-fill"></i>
               </button>
             </div>
+
+            <!-- Rango de Fechas accesible siempre (con los 6 presets dentro del popover) -->
+            <div class="wms-date-range-picker-container" style="position: relative; flex-shrink: 0;">
+              <button type="button" id="btn-wms-date-range-toggle" class="form-input" onclick="window.toggleWmsDateRangePicker(event)" style="padding: 0 0.55rem; font-size: 0.77rem; height: 32px; display: inline-flex; align-items: center; justify-content: space-between; gap: 0.35rem; cursor: pointer; text-align: left; border: 1px solid var(--color-border); background-color: var(--color-surface); color: var(--color-text-main); transition: all 0.2s; border-radius: 6px; white-space: nowrap;" title="Rango activo: ${initialDateFrom} al ${initialDateTo}. Clic para cambiar rango o elegir presets (Hoy, 7d, 14d, 30d, Este mes)">
+                <span style="display: inline-flex; align-items: center; gap: 0.3rem;">
+                  <i class="ri-calendar-event-line" style="color: var(--color-primary); font-size: 0.92rem; flex-shrink: 0;"></i>
+                  <span id="wms-date-range-summary-text" style="font-weight: 600;">${window.formatWmsDateRangeSummary(initialDateFrom, initialDateTo)}</span>
+                </span>
+                <i class="ri-arrow-down-s-line" id="wms-date-range-chevron" style="color: var(--color-text-muted); transition: transform 0.2s; flex-shrink: 0;"></i>
+              </button>
+
+              <!-- Popover flotante del catálogo de fechas -->
+              <div id="wms-date-range-popover" style="display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 1200; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); box-shadow: 0 12px 32px -4px rgba(0, 0, 0, 0.2), 0 6px 12px -2px rgba(0, 0, 0, 0.1); width: 300px; max-width: 90vw; padding: 0.9rem; flex-direction: column; gap: 0.65rem;">
+                <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--color-border); padding-bottom: 0.45rem;">
+                  <span style="font-size: 0.83rem; font-weight: 700; color: var(--color-text-main); display: flex; align-items: center; gap: 0.35rem;">
+                    <i class="ri-calendar-line" style="color: var(--color-primary);"></i> Rango de Fechas
+                  </span>
+                  <button type="button" onclick="window.closeWmsDateRangePicker()" style="border: none; background: transparent; color: var(--color-text-muted); cursor: pointer; font-size: 1.05rem; line-height: 1; padding: 2px;">
+                    <i class="ri-close-line"></i>
+                  </button>
+                </div>
+
+                <!-- Atajos Rápidos -->
+                <div>
+                  <label style="font-size: 0.7rem; font-weight: 600; color: var(--color-text-muted); margin-bottom: 0.3rem; display: block; text-transform: uppercase; letter-spacing: 0.3px;">Rangos rápidos:</label>
+                  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.32rem;">
+                    <button type="button" class="btn btn-sm wms-date-preset-btn ${window.wmsActiveDatePreset === 'today' ? 'active' : ''}" data-preset="today" onclick="window.selectDateRangePresetFromPopover('today')">Hoy</button>
+                    <button type="button" class="btn btn-sm wms-date-preset-btn ${window.wmsActiveDatePreset === 'yesterday' ? 'active' : ''}" data-preset="yesterday" onclick="window.selectDateRangePresetFromPopover('yesterday')">Ayer</button>
+                    <button type="button" class="btn btn-sm wms-date-preset-btn ${(!window.wmsActiveDatePreset || window.wmsActiveDatePreset === '7days') ? 'active' : ''}" data-preset="7days" onclick="window.selectDateRangePresetFromPopover('7days')">Últimos 7 días</button>
+                    <button type="button" class="btn btn-sm wms-date-preset-btn ${window.wmsActiveDatePreset === '14days' ? 'active' : ''}" data-preset="14days" onclick="window.selectDateRangePresetFromPopover('14days')">Últimos 14 días</button>
+                    <button type="button" class="btn btn-sm wms-date-preset-btn ${window.wmsActiveDatePreset === '30days' ? 'active' : ''}" data-preset="30days" onclick="window.selectDateRangePresetFromPopover('30days')">Últimos 30 días</button>
+                    <button type="button" class="btn btn-sm wms-date-preset-btn ${window.wmsActiveDatePreset === 'month' ? 'active' : ''}" data-preset="month" onclick="window.selectDateRangePresetFromPopover('month')">Este mes</button>
+                  </div>
+                </div>
+
+                <!-- Inputs de Rango Desde / Hasta -->
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.45rem;">
+                  <div>
+                    <label style="font-size: 0.72rem; font-weight: 600; color: var(--color-text-muted); margin-bottom: 0.15rem; display: block;">Desde:</label>
+                    <input type="date" id="filter-date-from" class="form-input" value="${initialDateFrom}" style="width: 100%; height: 32px; font-size: 0.78rem; padding: 0.2rem 0.4rem; border-radius: 5px; box-sizing: border-box;">
+                  </div>
+                  <div>
+                    <label style="font-size: 0.72rem; font-weight: 600; color: var(--color-text-muted); margin-bottom: 0.15rem; display: block;">Hasta:</label>
+                    <input type="date" id="filter-date-to" class="form-input" value="${initialDateTo}" style="width: 100%; height: 32px; font-size: 0.78rem; padding: 0.2rem 0.4rem; border-radius: 5px; box-sizing: border-box;">
+                  </div>
+                </div>
+
+                <div style="display: flex; gap: 0.45rem; justify-content: flex-end; border-top: 1px solid var(--color-border); padding-top: 0.45rem;">
+                  <button type="button" class="btn btn-sm" style="padding: 0.28rem 0.6rem; font-size: 0.76rem; background: transparent; border: 1px solid var(--color-border); border-radius: 5px; cursor: pointer;" onclick="window.closeWmsDateRangePicker()">Cerrar</button>
+                  <button type="button" class="btn btn-sm btn-primary" style="padding: 0.28rem 0.7rem; font-size: 0.76rem; background: var(--color-primary); color: white; border: none; border-radius: 5px; font-weight: 600; cursor: pointer;" onclick="window.applyWmsCustomDateRange()">Aplicar</button>
+                </div>
+              </div>
+            </div>
           </div>
-          <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
-            <button type="button" id="btn-open-wms-drawer-filters" onclick="window.openWmsDrawerFilters()" style="background: rgba(79, 70, 229, 0.08); border: 1.5px solid rgba(79, 70, 229, 0.35); border-radius: 6px; padding: 0.2rem 0.65rem; font-size: 0.74rem; color: #4338ca; font-weight: 700; display: inline-flex; align-items: center; gap: 0.35rem; cursor: pointer; transition: all 0.2s;" onmouseover="this.style.background='rgba(79, 70, 229, 0.16)'; this.style.borderColor='var(--color-primary)';" onmouseout="this.style.background='rgba(79, 70, 229, 0.08)'; this.style.borderColor='rgba(79, 70, 229, 0.35)';" title="Abrir panel lateral para configurar múltiples filtros a demanda y aplicarlos en un solo paso">
-              <i class="ri-sound-module-line" style="font-size: 0.9rem;"></i>
+
+          <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+            <button type="button" id="btn-open-wms-drawer-filters" onclick="window.openWmsDrawerFilters()" style="height: 30px; background: rgba(79, 70, 229, 0.08); border: 1px solid rgba(79, 70, 229, 0.3); border-radius: 6px; padding: 0 0.6rem; font-size: 0.74rem; color: #4338ca; font-weight: 700; display: inline-flex; align-items: center; gap: 0.3rem; cursor: pointer; transition: all 0.2s;" onmouseover="this.style.background='rgba(79, 70, 229, 0.16)'; this.style.borderColor='var(--color-primary)';" onmouseout="this.style.background='rgba(79, 70, 229, 0.08)'; this.style.borderColor='rgba(79, 70, 229, 0.3)';" title="Abrir panel lateral para configurar múltiples filtros a demanda y aplicarlos en un solo paso">
+              <i class="ri-sound-module-line" style="font-size: 0.88rem;"></i>
               <span>Filtros a Demanda</span>
-              <span id="wms-drawer-applied-badge" style="display: none; background: #4f46e5; color: white; border-radius: 99px; font-size: 0.68rem; padding: 0.05rem 0.4rem; font-weight: 700; margin-left: 0.15rem;">0</span>
+              <span id="wms-drawer-applied-badge" style="display: none; background: #4f46e5; color: white; border-radius: 99px; font-size: 0.66rem; padding: 0.05rem 0.38rem; font-weight: 700; margin-left: 0.1rem;">0</span>
             </button>
-            <button type="button" id="btn-reset-wms-filters" onclick="window.resetWmsAllFilters()" style="background: transparent; border: 1px solid var(--color-border); border-radius: 6px; padding: 0.2rem 0.55rem; font-size: 0.74rem; color: var(--color-text-muted); display: inline-flex; align-items: center; gap: 0.3rem; cursor: pointer; transition: all 0.2s;" onmouseover="this.style.color='#ef4444'; this.style.borderColor='#fca5a5'; this.style.background='rgba(239, 68, 68, 0.04)';" onmouseout="this.style.color='var(--color-text-muted)'; this.style.borderColor='var(--color-border)'; this.style.background='transparent';" title="Restablecer todos los filtros a sus valores iniciales">
-              <i class="ri-restart-line" style="font-size: 0.85rem;"></i>
-              <span>Restablecer filtros</span>
+            <button type="button" id="btn-reset-wms-filters" onclick="window.resetWmsAllFilters()" style="height: 30px; background: transparent; border: 1px solid var(--color-border); border-radius: 6px; padding: 0 0.55rem; font-size: 0.74rem; color: var(--color-text-muted); display: inline-flex; align-items: center; gap: 0.28rem; cursor: pointer; transition: all 0.2s;" onmouseover="this.style.color='#ef4444'; this.style.borderColor='#fca5a5'; this.style.background='rgba(239, 68, 68, 0.04)';" onmouseout="this.style.color='var(--color-text-muted)'; this.style.borderColor='var(--color-border)'; this.style.background='transparent';" title="Restablecer todos los filtros a sus valores iniciales">
+              <i class="ri-restart-line" style="font-size: 0.84rem;"></i>
+              <span>Restablecer</span>
             </button>
-            <button type="button" id="btn-toggle-wms-filters-bar" onclick="window.toggleWmsFiltersBar()" style="background: transparent; border: 1px solid var(--color-border); border-radius: 6px; padding: 0.2rem 0.55rem; font-size: 0.74rem; color: var(--color-text-muted); display: inline-flex; align-items: center; gap: 0.3rem; cursor: pointer; transition: all 0.2s;" onmouseover="this.style.color='var(--color-primary)'; this.style.borderColor='var(--color-primary)';" onmouseout="this.style.color='var(--color-text-muted)'; this.style.borderColor='var(--color-border)';" title="${isFiltersCollapsed ? 'Mostrar panel de filtros' : 'Ocultar panel de filtros'}">
+            <button type="button" id="btn-toggle-wms-filters-bar" onclick="window.toggleWmsFiltersBar()" style="height: 30px; background: transparent; border: 1px solid var(--color-border); border-radius: 6px; padding: 0 0.55rem; font-size: 0.74rem; color: var(--color-text-muted); font-weight: 600; display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer; transition: all 0.2s;" onmouseover="this.style.color='var(--color-primary)'; this.style.borderColor='var(--color-primary)';" onmouseout="this.style.color='var(--color-text-muted)'; this.style.borderColor='var(--color-border)';" title="${isFiltersCollapsed ? 'Mostrar filtros avanzados' : 'Ocultar filtros avanzados'}">
               <span id="text-toggle-wms-filters-bar">${isFiltersCollapsed ? 'Mostrar filtros' : 'Ocultar filtros'}</span>
-              <i class="${isFiltersCollapsed ? 'ri-arrow-down-s-line' : 'ri-arrow-up-s-line'}" id="icon-toggle-wms-filters-bar" style="font-size: 0.95rem; transition: transform 0.2s;"></i>
+              <i class="${isFiltersCollapsed ? 'ri-arrow-down-s-line' : 'ri-arrow-up-s-line'}" id="icon-toggle-wms-filters-bar" style="font-size: 0.92rem; transition: transform 0.2s;"></i>
             </button>
           </div>
         </div>
 
         <div id="wms-filters-collapsible-content" style="display: ${isFiltersCollapsed ? 'none' : 'block'};">
           <div class="wms-filters-grid">
-            <!-- 1. Multiselección con Botón de Limpieza Integrado y Encuadrado -->
+            <!-- 1. Multiselección -->
             <div class="form-group" style="margin-bottom: 0;">
-              <label class="form-label" style="font-size: 0.78rem; margin-bottom: 0.25rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 0.25rem;"><i class="ri-file-list-3-line"></i> Multiselección</label>
-              <div id="wms-multiselect-box" style="display: flex; align-items: center; border: 1px solid var(--color-border); border-radius: 6px; background-color: var(--color-surface); height: 38px; overflow: hidden; transition: border-color 0.2s;">
-                <button type="button" id="btn-wms-multiselect" style="flex: 1; min-width: 0; height: 100%; border: none; background: transparent; padding: 0 0.45rem; font-size: 0.8rem; display: flex; align-items: center; justify-content: center; gap: 0.3rem; cursor: pointer; color: var(--color-text); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" onclick="window.openWmsMultiselectModal()" title="Filtrar por lista múltiple de pedidos">
+              <label class="form-label" style="font-size: 0.72rem; margin-bottom: 0.15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 0.2rem;"><i class="ri-file-list-3-line"></i> Multiselección</label>
+              <div id="wms-multiselect-box" style="display: flex; align-items: center; border: 1px solid var(--color-border); border-radius: 6px; background-color: var(--color-surface); height: 32px; overflow: hidden; transition: border-color 0.2s;">
+                <button type="button" id="btn-wms-multiselect" style="flex: 1; min-width: 0; height: 100%; border: none; background: transparent; padding: 0 0.4rem; font-size: 0.78rem; display: flex; align-items: center; justify-content: center; gap: 0.25rem; cursor: pointer; color: var(--color-text); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" onclick="window.openWmsMultiselectModal()" title="Filtrar por lista múltiple de pedidos">
                   <i class="ri-file-list-3-line" id="wms-multiselect-icon" style="flex-shrink: 0;"></i>
                   <span id="wms-multiselect-label" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Multiselección</span>
                 </button>
-                <button type="button" id="btn-wms-clear-filters" onclick="window.resetWmsAllFilters()" title="Limpiar todos los filtros y restablecer vista" style="width: 32px; min-width: 32px; height: 100%; border: none; border-left: 1px solid var(--color-border); background: rgba(239, 68, 68, 0.04); color: #ef4444; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: background 0.15s, color 0.15s;" onmouseover="this.style.background='rgba(239, 68, 68, 0.12)'; this.style.color='#dc2626';" onmouseout="this.style.background='rgba(239, 68, 68, 0.04)'; this.style.color='#ef4444';">
-                  <i class="ri-filter-off-line" style="font-size: 0.95rem;"></i>
+                <button type="button" id="btn-wms-clear-filters" onclick="window.resetWmsAllFilters()" title="Limpiar todos los filtros y restablecer vista" style="width: 28px; min-width: 28px; height: 100%; border: none; border-left: 1px solid var(--color-border); background: rgba(239, 68, 68, 0.04); color: #ef4444; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: background 0.15s, color 0.15s;" onmouseover="this.style.background='rgba(239, 68, 68, 0.12)'; this.style.color='#dc2626';" onmouseout="this.style.background='rgba(239, 68, 68, 0.04)'; this.style.color='#ef4444';">
+                  <i class="ri-filter-off-line" style="font-size: 0.88rem;"></i>
                 </button>
               </div>
             </div>
 
             <!-- 2. Comercio / Cliente -->
             <div class="form-group" style="margin-bottom: 0;">
-              <label class="form-label" style="font-size: 0.78rem; margin-bottom: 0.25rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><i class="ri-store-2-line"></i> Comercio / Cliente</label>
-              <select id="filter-merchant" class="form-input" style="padding: 0.45rem 0.6rem; font-size: 0.82rem; height: 38px;">
+              <label class="form-label" style="font-size: 0.72rem; margin-bottom: 0.15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><i class="ri-store-2-line"></i> Comercio / Cliente</label>
+              <select id="filter-merchant" class="form-input" style="padding: 0 0.5rem; font-size: 0.78rem; height: 32px;">
                 <option value="">Todos los comercios</option>
                 ${merchantOptions}
               </select>
@@ -18139,8 +18175,8 @@ async function renderAdminOrders() {
 
             <!-- 3. Bodega -->
             <div class="form-group" style="margin-bottom: 0;">
-              <label class="form-label" style="font-size: 0.78rem; margin-bottom: 0.25rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><i class="ri-map-pin-line"></i> Bodega</label>
-              <select id="filter-warehouse" class="form-input" style="padding: 0.45rem 0.5rem; font-size: 0.82rem; height: 38px;">
+              <label class="form-label" style="font-size: 0.72rem; margin-bottom: 0.15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><i class="ri-map-pin-line"></i> Bodega</label>
+              <select id="filter-warehouse" class="form-input" style="padding: 0 0.45rem; font-size: 0.78rem; height: 32px;">
                 <option value="">Todas</option>
                 ${warehouseOptions}
               </select>
@@ -18148,8 +18184,8 @@ async function renderAdminOrders() {
 
             <!-- 4. Origen / Integración -->
             <div class="form-group" style="margin-bottom: 0;">
-              <label class="form-label" style="font-size: 0.78rem; margin-bottom: 0.25rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><i class="ri-plug-line"></i> Origen / Integración</label>
-              <select id="filter-origen" class="form-input" style="padding: 0.45rem 0.6rem; font-size: 0.82rem; height: 38px;">
+              <label class="form-label" style="font-size: 0.72rem; margin-bottom: 0.15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><i class="ri-plug-line"></i> Origen / Integración</label>
+              <select id="filter-origen" class="form-input" style="padding: 0 0.5rem; font-size: 0.78rem; height: 32px;">
                 <option value="">Todos los orígenes</option>
                 <option value="Shopify">Shopify</option>
                 <option value="WooCommerce">WooCommerce</option>
@@ -18164,19 +18200,16 @@ async function renderAdminOrders() {
               </select>
             </div>
 
-            <!-- 5. Estado Origen (Ocultado temporalmente según solicitud) -->
+            <!-- Estado Origen & Exportación (ocultos para compatibilidad sin ocupar espacio) -->
             <div class="form-group" style="margin-bottom: 0; display: none;">
-              <label class="form-label" style="font-size: 0.78rem; margin-bottom: 0.25rem;"><i class="ri-checkbox-circle-line"></i> Estado Origen</label>
-              <select id="filter-status" class="form-input" style="padding: 0.45rem 0.6rem; font-size: 0.82rem; height: 38px;">
-                <option value="">Todos los estados</option>
-                ${statusOptions}
-              </select>
+              <select id="filter-status" class="form-input"><option value="">Todos los estados</option>${statusOptions}</select>
+              <input type="hidden" id="filter-export-status" value="">
             </div>
 
-            <!-- 6. Categoría de Entrega -->
+            <!-- 5. Categoría de Entrega -->
             <div class="form-group" style="margin-bottom: 0;">
-              <label class="form-label" style="font-size: 0.78rem; margin-bottom: 0.25rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><i class="ri-truck-line"></i> Categoría Entrega</label>
-              <select id="filter-categoria-entrega" class="form-input" style="padding: 0.45rem 0.6rem; font-size: 0.82rem; height: 38px;">
+              <label class="form-label" style="font-size: 0.72rem; margin-bottom: 0.15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><i class="ri-truck-line"></i> Categoría Entrega</label>
+              <select id="filter-categoria-entrega" class="form-input" style="padding: 0 0.5rem; font-size: 0.78rem; height: 32px;">
                 <option value="">Todas las categorías</option>
                 <option value="DISTRIBUCIÓN">DISTRIBUCIÓN</option>
                 <option value="RETIRO">RETIRO</option>
@@ -18185,137 +18218,22 @@ async function renderAdminOrders() {
               </select>
             </div>
 
-            <!-- 7. Exportación -->
+            <!-- 6. Filtrar por Tag / Etiqueta -->
             <div class="form-group" style="margin-bottom: 0;">
-              <label class="form-label" style="font-size: 0.78rem; margin-bottom: 0.25rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><i class="ri-download-2-line"></i> Exportación</label>
-              <select id="filter-export-status" class="form-input" style="padding: 0.45rem 0.5rem; font-size: 0.82rem; height: 38px;">
-                <option value="">Todos</option>
-                <option value="pending">Pendiente</option>
-                <option value="exported">Exportado</option>
-              </select>
-            </div>
-
-            <!-- 8. Filtrar por Tag / Etiqueta -->
-            <div class="form-group" style="margin-bottom: 0;">
-              <label class="form-label" style="font-size: 0.78rem; margin-bottom: 0.25rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><i class="ri-price-tag-3-line"></i> Filtrar por Tag</label>
-              <select id="filter-order-tag" class="form-input" style="padding: 0.45rem 0.6rem; font-size: 0.82rem; height: 38px;">
+              <label class="form-label" style="font-size: 0.72rem; margin-bottom: 0.15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><i class="ri-price-tag-3-line"></i> Filtrar por Tag</label>
+              <select id="filter-order-tag" class="form-input" style="padding: 0 0.5rem; font-size: 0.78rem; height: 32px;">
                 <option value="">Todas las etiquetas</option>
               </select>
-            </div>
-
-            <!-- 9. Rango de Fechas Consolidado con Popover inteligente -->
-            <div class="form-group wms-date-range-picker-container" style="margin-bottom: 0; position: relative;">
-              <label class="form-label" style="font-size: 0.78rem; margin-bottom: 0.25rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><i class="ri-calendar-2-line"></i> Rango de Fechas</label>
-              <button type="button" id="btn-wms-date-range-toggle" class="form-input" onclick="window.toggleWmsDateRangePicker(event)" style="padding: 0.45rem 0.55rem; font-size: 0.78rem; height: 38px; display: flex; align-items: center; justify-content: space-between; gap: 0.35rem; width: 100%; cursor: pointer; text-align: left; border: 1px solid var(--color-border); background-color: var(--color-surface); color: var(--color-text); transition: all 0.2s; border-radius: 6px;" title="Rango: ${initialDateFrom} al ${initialDateTo}. Clic para cambiar en catálogo">
-                <span style="display: inline-flex; align-items: center; gap: 0.3rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;">
-                  <i class="ri-calendar-event-line" style="color: var(--color-primary); font-size: 0.95rem; flex-shrink: 0;"></i>
-                  <span id="wms-date-range-summary-text" style="font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${window.formatWmsDateRangeSummary(initialDateFrom, initialDateTo)}</span>
-                </span>
-                <i class="ri-arrow-down-s-line" id="wms-date-range-chevron" style="color: var(--color-text-muted); transition: transform 0.2s; flex-shrink: 0;"></i>
-              </button>
-
-              <!-- Popover flotante del catálogo de fechas (Z-index alto y posicionamiento dinámico) -->
-              <div id="wms-date-range-popover" style="display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 1200; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); box-shadow: 0 12px 32px -4px rgba(0, 0, 0, 0.2), 0 6px 12px -2px rgba(0, 0, 0, 0.1); width: 310px; max-width: 90vw; padding: 1rem; flex-direction: column; gap: 0.75rem;">
-                <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--color-border); padding-bottom: 0.5rem;">
-                  <span style="font-size: 0.85rem; font-weight: 700; color: var(--color-text-main); display: flex; align-items: center; gap: 0.35rem;">
-                    <i class="ri-calendar-line" style="color: var(--color-primary);"></i> Catálogo de Fechas
-                  </span>
-                  <button type="button" onclick="window.closeWmsDateRangePicker()" style="border: none; background: transparent; color: var(--color-text-muted); cursor: pointer; font-size: 1.1rem; line-height: 1; padding: 2px;">
-                    <i class="ri-close-line"></i>
-                  </button>
-                </div>
-
-                <!-- Inputs de Rango Desde / Hasta -->
-                <div style="display: flex; flex-direction: column; gap: 0.5rem;">
-                  <div>
-                    <label style="font-size: 0.75rem; font-weight: 600; color: var(--color-text-muted); margin-bottom: 0.2rem; display: block;">Desde:</label>
-                    <input type="date" id="filter-date-from" class="form-input" value="${initialDateFrom}" style="width: 100%; height: 34px; font-size: 0.82rem; padding: 0.25rem 0.5rem; border-radius: 4px; box-sizing: border-box;">
-                  </div>
-                  <div>
-                    <label style="font-size: 0.75rem; font-weight: 600; color: var(--color-text-muted); margin-bottom: 0.2rem; display: block;">Hasta:</label>
-                    <input type="date" id="filter-date-to" class="form-input" value="${initialDateTo}" style="width: 100%; height: 34px; font-size: 0.82rem; padding: 0.25rem 0.5rem; border-radius: 4px; box-sizing: border-box;">
-                  </div>
-                </div>
-
-                <!-- Atajos Rápidos -->
-                <div>
-                  <label style="font-size: 0.72rem; font-weight: 600; color: var(--color-text-muted); margin-bottom: 0.35rem; display: block; text-transform: uppercase; letter-spacing: 0.3px;">Rangos preestablecidos:</label>
-                  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.35rem;">
-                    <button type="button" class="btn btn-sm" style="font-size: 0.75rem; padding: 0.25rem 0.4rem; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 4px; color: var(--color-text-main); cursor: pointer;" onclick="window.selectDateRangePresetFromPopover('today')">Hoy</button>
-                    <button type="button" class="btn btn-sm" style="font-size: 0.75rem; padding: 0.25rem 0.4rem; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 4px; color: var(--color-text-main); cursor: pointer;" onclick="window.selectDateRangePresetFromPopover('yesterday')">Ayer</button>
-                    <button type="button" class="btn btn-sm" style="font-size: 0.75rem; padding: 0.25rem 0.4rem; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 4px; color: var(--color-text-main); cursor: pointer;" onclick="window.selectDateRangePresetFromPopover('7days')">Últimos 7 días</button>
-                    <button type="button" class="btn btn-sm" style="font-size: 0.75rem; padding: 0.25rem 0.4rem; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 4px; color: var(--color-text-main); cursor: pointer;" onclick="window.selectDateRangePresetFromPopover('14days')">Últimos 14 días</button>
-                    <button type="button" class="btn btn-sm" style="font-size: 0.75rem; padding: 0.25rem 0.4rem; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 4px; color: var(--color-text-main); cursor: pointer;" onclick="window.selectDateRangePresetFromPopover('30days')">Últimos 30 días</button>
-                    <button type="button" class="btn btn-sm" style="font-size: 0.75rem; padding: 0.25rem 0.4rem; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 4px; color: var(--color-text-main); cursor: pointer;" onclick="window.selectDateRangePresetFromPopover('month')">Este mes</button>
-                  </div>
-                </div>
-
-                <!-- Botones de Acción -->
-                <div style="display: flex; gap: 0.5rem; justify-content: flex-end; border-top: 1px solid var(--color-border); margin-top: 0.25rem; padding-top: 0.5rem;">
-                  <button type="button" class="btn btn-sm" style="padding: 0.35rem 0.65rem; font-size: 0.78rem; background: transparent; border: 1px solid var(--color-border); border-radius: 4px; cursor: pointer;" onclick="window.closeWmsDateRangePicker()">Cerrar</button>
-                  <button type="button" class="btn btn-sm btn-primary" style="padding: 0.35rem 0.75rem; font-size: 0.78rem; background: var(--color-primary); color: white; border: none; border-radius: 4px; font-weight: 600; cursor: pointer;" onclick="window.applyWmsCustomDateRange()">Aplicar Rango</button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Pastillas de Filtros Rápidos de Fecha (Presets) -->
-          <style>
-            .wms-date-preset-btn {
-              padding: 0.2rem 0.55rem;
-              font-size: 0.75rem;
-              font-weight: 500;
-              border-radius: 9999px;
-              border: 1px solid var(--color-border);
-              background: var(--color-surface);
-              color: var(--color-text-muted);
-              cursor: pointer;
-              transition: all 0.15s ease-in-out;
-            }
-            .wms-date-preset-btn:hover {
-              border-color: var(--color-primary);
-              color: var(--color-primary);
-              background: rgba(79, 70, 229, 0.05);
-            }
-            .wms-date-preset-btn.active {
-              background: var(--color-primary) !important;
-              color: #ffffff !important;
-              border-color: var(--color-primary) !important;
-              font-weight: 600;
-              box-shadow: 0 1px 3px rgba(79, 70, 229, 0.3);
-            }
-          </style>
-          <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-top: 0.85rem; padding-top: 0.75rem; border-top: 1px dashed var(--color-border); flex-wrap: wrap;">
-            <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
-              <span style="font-size: 0.78rem; font-weight: 600; color: var(--color-text-muted); display: inline-flex; align-items: center; gap: 0.25rem;">
-                <i class="ri-calendar-event-line"></i> Rangos predeterminados:
-              </span>
-              <button type="button" class="btn btn-sm wms-date-preset-btn ${window.wmsActiveDatePreset === 'today' ? 'active' : ''}" data-preset="today" onclick="window.setWmsDatePreset('today')">Hoy</button>
-              <button type="button" class="btn btn-sm wms-date-preset-btn ${window.wmsActiveDatePreset === 'yesterday' ? 'active' : ''}" data-preset="yesterday" onclick="window.setWmsDatePreset('yesterday')">Ayer</button>
-              <button type="button" class="btn btn-sm wms-date-preset-btn ${(!window.wmsActiveDatePreset || window.wmsActiveDatePreset === '7days') ? 'active' : ''}" data-preset="7days" onclick="window.setWmsDatePreset('7days')">Últimos 7 días</button>
-              <button type="button" class="btn btn-sm wms-date-preset-btn ${window.wmsActiveDatePreset === '14days' ? 'active' : ''}" data-preset="14days" onclick="window.setWmsDatePreset('14days')">Últimos 14 días</button>
-              <button type="button" class="btn btn-sm wms-date-preset-btn ${window.wmsActiveDatePreset === '30days' ? 'active' : ''}" data-preset="30days" onclick="window.setWmsDatePreset('30days')">Últimos 30 días</button>
-              <button type="button" class="btn btn-sm wms-date-preset-btn ${window.wmsActiveDatePreset === 'month' ? 'active' : ''}" data-preset="month" onclick="window.setWmsDatePreset('month')">Este mes</button>
-            </div>
-            <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
-              <span id="wms-cache-sync-indicator" style="display: none; align-items: center; gap: 0.35rem; font-size: 0.73rem; padding: 0.2rem 0.55rem; border-radius: 6px; font-weight: 600; border: 1px solid transparent; transition: all 0.2s;"></span>
-              <div id="wms-date-preset-indicator" style="font-size: 0.75rem; color: var(--color-text-muted); font-weight: 500;">
-                <i class="ri-information-line"></i> Carga inicial: últimos 7 días (${initialDateFrom} al ${initialDateTo})
-              </div>
-              <span id="wms-last-global-refresh-badge" class="badge" onclick="window.triggerWmsGlobal7DaysRefresh(this)" style="background: rgba(79, 70, 229, 0.08); color: #4338ca; border: 1px solid rgba(79, 70, 229, 0.25); font-size: 0.75rem; font-weight: 600; padding: 0.2rem 0.55rem; border-radius: 6px; display: inline-flex; align-items: center; gap: 0.35rem; cursor: pointer; transition: all 0.2s;" title="Último refresh global (últimos 7 días). Clic para volver a sincronizar este período.">
-                <i class="ri-refresh-line" id="wms-last-global-refresh-icon" style="font-size: 0.85rem;"></i>
-                <span>Último refresh global: <b id="wms-last-global-refresh-time">${window.getWmsLastGlobalRefreshText ? window.getWmsLastGlobalRefreshText() : '--'}</b></span>
-              </span>
             </div>
           </div>
         </div>
       </div>
 
       <!-- Banner Informativo de Filtros a Demanda Activos -->
-      <div id="wms-active-drawer-filter-container" style="display: none; margin-bottom: 0.85rem;"></div>
+      <div id="wms-active-drawer-filter-container" style="display: none; margin-bottom: 0.45rem;"></div>
 
-      <!-- Agrupación por Pestañas de Estado WMS -->
-      <div id="wms-tabs-container" style="margin-bottom: 1.25rem;"></div>
+      <!-- Agrupación por Pestañas de Estado WMS (1 fila + Otros ▾) -->
+      <div id="wms-tabs-container" style="margin-bottom: 0.45rem;"></div>
 
       <!-- Banner Informativo de Filtro SLA Activo -->
       <div id="wms-active-sla-filter-container"></div>
@@ -18326,125 +18244,115 @@ async function renderAdminOrders() {
       <!-- Banner de Oportunidad de Consolidado de Pedidos (<24h Correo + Dirección) -->
       <div id="wms-active-consolidation-banner-container"></div>
 
-      <!-- Barra de Acciones Masivas Flotante (Azul) -->
-      <div id="wms-bulk-actions-container" style="position: sticky; top: 0; z-index: 950;"></div>
+      <!-- Card Unificada de Pedidos (Panel de Control con Reemplazo Contextual In-Place + Tabla Pegada) -->
+      <div class="card" id="wms-orders-card" style="margin-top: 0.25rem; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06); overflow: visible;">
+        <!-- Cabecera Sticky: muestra Panel de Control por defecto y se transforma en Acciones Masivas al seleccionar pedidos -->
+        <div id="wms-orders-control-bar" class="card-header wms-control-panel-bar">
+          <div id="wms-control-bar-default" class="wms-control-panel-bar__default">
+            <h3 class="wms-control-panel-bar__title">Panel de Control de Pedidos</h3>
+            <div class="wms-control-panel-bar__actions">
+              <!-- CTA Protagonista: Crear Pedido -->
+              <button type="button" onclick="window.openCreateOrderModal()" class="wms-ctrl-btn wms-ctrl-btn--create" title="Crear un nuevo pedido manual en el sistema">
+                <i class="ri-add-circle-fill"></i>
+                <span>Crear Pedido</span>
+              </button>
 
-      <!-- Card Unificada de Pedidos (Panel de Control + Tabla Pegada) -->
-      <div class="card" id="wms-orders-card" style="margin-top: 0.5rem; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06); overflow: visible;">
-        <!-- Panel 2: Barra de Control de Pedidos Flotante (Cabecera de la Card) -->
-        <div id="wms-orders-control-bar" class="card-header wms-control-panel-bar" style="display: flex; justify-content: space-between; align-items: center; background: var(--color-surface); border: none; border-bottom: 1px solid var(--color-border); border-top-left-radius: var(--radius-lg); border-top-right-radius: var(--radius-lg); border-bottom-left-radius: 0; border-bottom-right-radius: 0; padding: 0.75rem 1.25rem; position: sticky; top: var(--wms-control-bar-top, 0px); z-index: 920; margin: 0;">
-          <h3 style="margin: 0; font-size: 1.1rem; color: var(--color-text-main); font-weight: 700;">Panel de Control de Pedidos</h3>
-          <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-            <button onclick="window.openCreateOrderModal()" class="btn btn-primary" style="padding: 0.25rem 0.65rem; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 600; cursor: pointer; background: var(--color-primary); color: white;" title="Crear un nuevo pedido manual en el sistema">
-              <i class="ri-add-circle-line"></i> Crear Pedido
-            </button>
-            <button onclick="window.openStoxControlTowerMessageModal()" class="btn btn-outline" style="padding: 0.25rem 0.6rem; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 0.28rem; font-weight: 700; cursor: pointer; border-color: #10b981; color: #059669; background: rgba(16, 185, 129, 0.08);" title="Contactar al cliente desde Stox por WhatsApp o Correo (info@stocka.cl)">
-              <i class="ri-message-3-fill" style="color: #10b981; font-size: 0.95rem;"></i> Contacto Stox
-            </button>
-            <!-- Botón Dual / Split de Etiqueta Stocka Masiva con Opciones Rápidas -->
-            <div id="wms-bulk-print-labels-btn" class="wms-bulk-labels-split-btn" style="display: none; position: relative; vertical-align: middle; box-shadow: 0 1px 3px rgba(37, 99, 235, 0.25); border-radius: 6px;">
-              <button id="btn-wms-bulk-labels-main" type="button" onclick="window.showBulkShippingLabelModal()" class="btn btn-primary" style="padding: 0.25rem 0.55rem; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 600; cursor: pointer; border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: none;" title="Abrir configurador de Etiqueta Stocka Masiva">
-                <i class="ri-printer-line"></i> Etiqueta Stocka Masiva (<span id="wms-bulk-labels-count">0</span>)
+              <!-- Carga Masiva vía CSV / Excel -->
+              <button type="button" onclick="window.openBulkOrdersCsvModal && window.openBulkOrdersCsvModal('admin')" class="wms-ctrl-btn" title="Importar múltiples pedidos masivamente desde un archivo CSV o Excel">
+                <i class="ri-file-upload-line" style="color: #2563eb;"></i>
+                <span>Importar CSV</span>
               </button>
-              <button id="btn-wms-bulk-labels-toggle" type="button" onclick="window.toggleWmsBulkLabelsMenu(event)" class="btn btn-primary" style="padding: 0.25rem 0.45rem; font-size: 0.8rem; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; cursor: pointer; border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 1px solid rgba(255, 255, 255, 0.35); background: #1d4ed8;" onmouseover="this.style.background='#1e40af'" onmouseout="if(document.getElementById('wms-bulk-labels-dropdown-menu')?.style.display !== 'block'){ this.style.background='#1d4ed8'; }" title="Opciones rápidas: Imprimir directo o Descargar PDF">
-                <i class="ri-arrow-down-s-fill" id="wms-bulk-labels-arrow-icon" style="font-size: 0.9rem; transition: transform 0.2s;"></i>
+
+              <span class="wms-ctrl-divider" aria-hidden="true"></span>
+
+              <!-- Contacto Stox -->
+              <button type="button" onclick="window.openStoxControlTowerMessageModal()" class="wms-ctrl-btn" title="Contactar al cliente desde Stox por WhatsApp o Correo (info@stocka.cl)">
+                <i class="ri-message-3-fill wms-ctrl-icon--stox"></i>
+                <span>Contacto Stox</span>
               </button>
-              <div id="wms-bulk-labels-dropdown-menu" style="display: none; position: absolute; top: calc(100% + 6px); left: 0; background: var(--color-surface, #ffffff); border: 1.5px solid #2563eb; border-radius: 10px; box-shadow: 0 12px 30px -4px rgba(37, 99, 235, 0.28), 0 6px 12px -2px rgba(0, 0, 0, 0.12); z-index: 1050; min-width: 300px; padding: 0.45rem 0; text-align: left;">
-                <div style="padding: 0.4rem 0.85rem; font-size: 0.72rem; font-weight: 700; color: #2563eb; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid var(--color-border); display: flex; align-items: center; justify-content: space-between;">
-                  <span><i class="ri-printer-line"></i> Etiquetas Stocka Masivas</span>
-                  <span style="font-size: 0.65rem; background: rgba(37, 99, 235, 0.1); color: #2563eb; padding: 0.1rem 0.35rem; border-radius: 4px; font-weight: 700;">Acción Rápida</span>
+
+              <!-- Menú Desplegable: Sincronizar (LightData y Envíame) -->
+              <div class="wms-sync-menu-wrapper" style="position: relative; display: inline-flex; vertical-align: middle;">
+                <button id="btn-wms-sync-toggle" type="button" onclick="window.toggleWmsSyncMenu(event)" class="wms-ctrl-btn" title="Sincronizar trackings y estados desde LightData o Envíame">
+                  <i class="ri-radar-line wms-ctrl-icon--sync"></i>
+                  <span>Sincronizar</span>
+                  <i class="ri-arrow-down-s-fill" id="wms-sync-arrow-icon" style="font-size: 0.85rem; transition: transform 0.2s;"></i>
+                </button>
+                <div id="wms-sync-dropdown-menu" class="wms-bulk-dropdown wms-bulk-dropdown--right" style="min-width: 290px;">
+                  <div class="wms-bulk-dropdown__section">Sincronizar trackings</div>
+                  <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsSyncMenu(); window.bulkSyncLightDataTracking(document.getElementById('btn-wms-sync-toggle'));">
+                    <i class="ri-radar-line" style="color: #7117eb;"></i>
+                    <span class="wms-bulk-dropdown__item-text">
+                      <span class="wms-bulk-dropdown__item-title">Sincronizar LightData</span>
+                      <span class="wms-bulk-dropdown__item-desc">Busca y vincula trackings de pedidos ALPHA en LightData.</span>
+                    </span>
+                  </button>
+                  <div class="wms-bulk-dropdown__divider"></div>
+                  <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsSyncMenu(); window.bulkSyncEnviameTracking(document.getElementById('btn-wms-sync-toggle'));">
+                    <i class="ri-truck-line" style="color: #ea580c;"></i>
+                    <span class="wms-bulk-dropdown__item-text">
+                      <span class="wms-bulk-dropdown__item-title">Sincronizar Envíame</span>
+                      <span class="wms-bulk-dropdown__item-desc">Consulta API en vivo de Envíame y vincula trackings y etiquetas.</span>
+                    </span>
+                    <span class="wms-bulk-dropdown__badge">En vivo</span>
+                  </button>
                 </div>
-                <a href="#" onclick="event.preventDefault(); window.closeWmsBulkLabelsMenu(); window.quickPrintBulkShippingLabels();" style="display: flex; flex-direction: column; padding: 0.6rem 0.85rem; text-decoration: none; color: var(--color-text-main); transition: background 0.15s;" onmouseover="this.style.background='rgba(37, 99, 235, 0.08)'" onmouseout="this.style.background='transparent'">
-                  <div style="display: flex; align-items: center; gap: 0.45rem; font-weight: 700; font-size: 0.84rem; color: #1d4ed8;">
-                    <i class="ri-flashlight-fill" style="color: #2563eb; font-size: 1rem;"></i>
-                    <span>Impresión Rápida (10x15 cm)</span>
-                    <span style="background: rgba(37, 99, 235, 0.12); color: #1d4ed8; font-size: 0.68rem; padding: 0.1rem 0.4rem; border-radius: 99px; font-weight: 700; margin-left: auto;">Directo</span>
-                  </div>
-                  <span style="font-size: 0.73rem; color: var(--color-text-muted); margin-top: 0.2rem; line-height: 1.3;">Envía las etiquetas directo a la cola de impresión sin abrir el modal de configuración.</span>
-                </a>
-                <a href="#" onclick="event.preventDefault(); window.closeWmsBulkLabelsMenu(); window.quickDownloadBulkShippingLabels();" style="display: flex; flex-direction: column; padding: 0.6rem 0.85rem; text-decoration: none; color: var(--color-text-main); transition: background 0.15s; border-top: 1px solid var(--color-border);" onmouseover="this.style.background='rgba(16, 185, 129, 0.08)'" onmouseout="this.style.background='transparent'">
-                  <div style="display: flex; align-items: center; gap: 0.45rem; font-weight: 700; font-size: 0.84rem; color: #059669;">
-                    <i class="ri-file-download-line" style="color: #10b981; font-size: 1rem;"></i>
-                    <span>Descargar PDF Rápido (10x15 cm)</span>
-                    <span style="background: rgba(16, 185, 129, 0.15); color: #059669; font-size: 0.68rem; padding: 0.1rem 0.4rem; border-radius: 99px; font-weight: 700; margin-left: auto;">PDF</span>
-                  </div>
-                  <span style="font-size: 0.73rem; color: var(--color-text-muted); margin-top: 0.2rem; line-height: 1.3;">Genera y descarga automáticamente un archivo PDF único con todas las etiquetas seleccionadas.</span>
-                </a>
-                <a href="#" onclick="event.preventDefault(); window.closeWmsBulkLabelsMenu(); window.showBulkShippingLabelModal();" style="display: flex; flex-direction: column; padding: 0.6rem 0.85rem; text-decoration: none; color: var(--color-text-main); transition: background 0.15s; border-top: 1px solid var(--color-border);" onmouseover="this.style.background='rgba(99, 102, 241, 0.08)'" onmouseout="this.style.background='transparent'">
-                  <div style="display: flex; align-items: center; gap: 0.45rem; font-weight: 700; font-size: 0.84rem; color: var(--color-text-main);">
-                    <i class="ri-equalizer-line" style="color: #6366f1; font-size: 1rem;"></i>
-                    <span>Configurar e Imprimir / Descargar...</span>
-                    <span style="background: rgba(99, 102, 241, 0.12); color: #4f46e5; font-size: 0.68rem; padding: 0.1rem 0.4rem; border-radius: 99px; font-weight: 700; margin-left: auto;">10x15 / 5x5</span>
-                  </div>
-                  <span style="font-size: 0.73rem; color: var(--color-text-muted); margin-top: 0.2rem; line-height: 1.3;">Personaliza formato (10x15 o 5x5 cm), courier y comentarios antes de imprimir o descargar.</span>
-                </a>
               </div>
-            </div>
-            <button onclick="window.wmsOpenCreateManifestModal()" class="btn btn-outline" style="padding: 0.25rem 0.5rem; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 600; cursor: pointer; border-color: #2563eb; color: #2563eb; background: rgba(37, 99, 235, 0.05);" title="Generar o consultar manifiestos de retiro">
-              <i class="ri-file-paper-2-line"></i> Manifiesto
-            </button>
-            <button onclick="window.bulkSyncLightDataTracking(this)" class="btn btn-outline" style="padding: 0.25rem 0.5rem; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 600; cursor: pointer; border-color: #7117eb; color: #7117eb; background: rgba(113, 23, 235, 0.05);" title="Buscar y vincular tracking de LightData para pedidos seleccionados">
-              <i class="ri-radar-line"></i> Sincronizar LightData
-            </button>
-            <button onclick="window.previewAndCopyExportData()" class="btn btn-outline" style="padding: 0.25rem 0.5rem; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 600; cursor: pointer; border-color: #2e7d32; color: #2e7d32; background: rgba(46, 125, 50, 0.05);" title="Previsualizar y copiar datos en formato planilla de pedidos seleccionados">
-              <i class="ri-file-copy-2-line"></i> Previsualizar / Copiar
-            </button>
-            <!-- Botón Dual / Split de Actualización con Opciones Visibles -->
-            <div class="wms-refresh-split-btn" style="position: relative; display: inline-flex; vertical-align: middle; box-shadow: 0 1px 3px rgba(79, 70, 229, 0.2); border-radius: 6px;">
-              <button id="btn-wms-refresh-main" onclick="window.refreshWmsOrders(this, 'filtered')" class="btn" style="padding: 0.3rem 0.65rem; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 0.4rem; font-weight: 700; cursor: pointer; border: 1.5px solid #4f46e5; border-right: none; border-top-right-radius: 0; border-bottom-right-radius: 0; background: #eef2ff; color: #4338ca; transition: all 0.15s;" onmouseover="this.style.background='#e0e7ff'" onmouseout="this.style.background='#eef2ff'" title="Actualización Rápida: Refresca pedidos aplicando los filtros activos y pestaña actual (< 1s)">
-                <i class="ri-refresh-line" id="icon-wms-refresh-main" style="font-size: 0.95rem; font-weight: bold;"></i>
-                <span>Actualizar</span>
-                <span style="font-size: 0.67rem; font-weight: 700; background: #4f46e5; color: #ffffff; padding: 0.1rem 0.42rem; border-radius: 99px; display: inline-flex; align-items: center; gap: 0.2rem; letter-spacing: 0.02em; box-shadow: 0 1px 2px rgba(79, 70, 229, 0.25);">
-                  <i class="ri-flashlight-fill" style="font-size: 0.72rem; color: #fbbf24;"></i> Rápido
-                </span>
-              </button>
-              <button id="btn-wms-refresh-toggle" type="button" onclick="window.toggleWmsRefreshMenu(event)" class="btn" style="padding: 0.3rem 0.55rem; font-size: 0.78rem; display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem; font-weight: 600; cursor: pointer; border: 1.5px solid #4f46e5; border-left: 1px solid rgba(79, 70, 229, 0.3); border-top-left-radius: 0; border-bottom-left-radius: 0; background: #e0e7ff; color: #4338ca; transition: all 0.15s;" onmouseover="this.style.background='#4f46e5'; this.style.color='#ffffff';" onmouseout="if(document.getElementById('wms-refresh-dropdown-menu')?.style.display !== 'block'){ this.style.background='#e0e7ff'; this.style.color='#4338ca'; }" title="Desplegar modos de actualización (Filtros, Página visible, Completo)">
-                <span>Opciones</span>
-                <i class="ri-arrow-down-s-fill" id="wms-refresh-arrow-icon" style="font-size: 0.9rem; transition: transform 0.2s;"></i>
-              </button>
-              <div id="wms-refresh-dropdown-menu" style="display: none; position: absolute; top: calc(100% + 6px); right: 0; background: var(--color-surface, #ffffff); border: 1.5px solid #4f46e5; border-radius: 10px; box-shadow: 0 12px 30px -4px rgba(79, 70, 229, 0.25), 0 6px 12px -2px rgba(0, 0, 0, 0.1); z-index: 1050; min-width: 290px; padding: 0.45rem 0; text-align: left;">
-                <div style="padding: 0.4rem 0.85rem; font-size: 0.72rem; font-weight: 700; color: #4f46e5; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid var(--color-border); display: flex; align-items: center; justify-content: space-between;">
-                  <span><i class="ri-refresh-line"></i> Modos de Actualización</span>
-                  <span style="font-size: 0.65rem; background: rgba(79, 70, 229, 0.1); color: #4f46e5; padding: 0.1rem 0.35rem; border-radius: 4px; font-weight: 700;">4 opciones</span>
+
+              <!-- Botón Split: Actualizar con modos -->
+              <div class="wms-refresh-split-btn wms-ctrl-split">
+                <button id="btn-wms-refresh-main" type="button" onclick="window.refreshWmsOrders(this, 'filtered')" class="wms-ctrl-btn" title="Actualización Rápida: Refresca pedidos aplicando los filtros activos y pestaña actual (< 1s)">
+                  <i class="ri-refresh-line wms-ctrl-icon--refresh" id="icon-wms-refresh-main"></i>
+                  <span>Actualizar</span>
+                </button>
+                <button id="btn-wms-refresh-toggle" type="button" onclick="window.toggleWmsRefreshMenu(event)" class="wms-ctrl-btn" title="Desplegar modos de actualización (Filtros, Página visible, Completo, Optiroute)" aria-label="Modos de actualización">
+                  <i class="ri-arrow-down-s-fill" id="wms-refresh-arrow-icon" style="font-size: 0.85rem; transition: transform 0.2s;"></i>
+                </button>
+                <div id="wms-refresh-dropdown-menu" class="wms-bulk-dropdown wms-bulk-dropdown--right" style="min-width: 295px;">
+                  <div class="wms-bulk-dropdown__section">Modos de actualización</div>
+                  <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsRefreshMenu(); window.refreshWmsOrders(document.getElementById('btn-wms-refresh-main'), 'filtered');">
+                    <i class="ri-flashlight-fill" style="color: #4f46e5;"></i>
+                    <span class="wms-bulk-dropdown__item-text">
+                      <span class="wms-bulk-dropdown__item-title">Actualizar Vista Filtrada</span>
+                      <span class="wms-bulk-dropdown__item-desc">Refresca rápido según filtros activos y pestaña actual (&lt; 1s).</span>
+                    </span>
+                    <span class="wms-bulk-dropdown__badge">Rápido</span>
+                  </button>
+                  <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsRefreshMenu(); window.refreshWmsOrders(document.getElementById('btn-wms-refresh-main'), 'page');">
+                    <i class="ri-file-list-3-line" style="color: #2563eb;"></i>
+                    <span class="wms-bulk-dropdown__item-text">
+                      <span class="wms-bulk-dropdown__item-title">Actualizar Solo Página Visible</span>
+                      <span class="wms-bulk-dropdown__item-desc">Consulta únicamente los pedidos mostrados en pantalla.</span>
+                    </span>
+                  </button>
+                  <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsRefreshMenu(); window.refreshWmsOrders(document.getElementById('btn-wms-refresh-main'), 'full');">
+                    <i class="ri-database-2-line" style="color: #d97706;"></i>
+                    <span class="wms-bulk-dropdown__item-text">
+                      <span class="wms-bulk-dropdown__item-title">Actualizar Todo el Rango (Completo)</span>
+                      <span class="wms-bulk-dropdown__item-desc">Descarga completa de todos los pedidos del período.</span>
+                    </span>
+                  </button>
+                  <div class="wms-bulk-dropdown__divider"></div>
+                  <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsRefreshMenu(); window.syncOptirouteRoutesManual(document.getElementById('btn-wms-refresh-main'));">
+                    <i class="ri-route-line" style="color: #10b981;"></i>
+                    <span class="wms-bulk-dropdown__item-text">
+                      <span class="wms-bulk-dropdown__item-title">Sincronizar Rutas Optiroute</span>
+                      <span class="wms-bulk-dropdown__item-desc">Consulta rutas y conductores asignados en vivo.</span>
+                    </span>
+                  </button>
                 </div>
-                <a href="#" onclick="event.preventDefault(); window.closeWmsRefreshMenu(); window.refreshWmsOrders(document.getElementById('btn-wms-refresh-main'), 'filtered');" style="display: flex; flex-direction: column; padding: 0.6rem 0.85rem; text-decoration: none; color: var(--color-text-main); transition: background 0.15s;" onmouseover="this.style.background='rgba(79, 70, 229, 0.08)'" onmouseout="this.style.background='transparent'">
-                  <div style="display: flex; align-items: center; gap: 0.45rem; font-weight: 700; font-size: 0.84rem; color: #4338ca;">
-                    <i class="ri-flashlight-fill" style="color: #4f46e5; font-size: 1rem;"></i>
-                    <span>Actualizar Vista Filtrada</span>
-                    <span style="background: rgba(16, 185, 129, 0.15); color: #059669; font-size: 0.68rem; padding: 0.12rem 0.4rem; border-radius: 99px; font-weight: 700; margin-left: auto;">Recomendado</span>
-                  </div>
-                  <span style="font-size: 0.73rem; color: var(--color-text-muted); margin-top: 0.2rem; line-height: 1.3;">Refresca rápido según los filtros activos y pestaña actual en pantalla (&lt; 1s).</span>
-                </a>
-                <a href="#" onclick="event.preventDefault(); window.closeWmsRefreshMenu(); window.refreshWmsOrders(document.getElementById('btn-wms-refresh-main'), 'page');" style="display: flex; flex-direction: column; padding: 0.6rem 0.85rem; text-decoration: none; color: var(--color-text-main); transition: background 0.15s; border-top: 1px solid var(--color-border);" onmouseover="this.style.background='rgba(79, 70, 229, 0.08)'" onmouseout="this.style.background='transparent'">
-                  <div style="display: flex; align-items: center; gap: 0.45rem; font-weight: 700; font-size: 0.84rem; color: var(--color-text-main);">
-                    <i class="ri-file-list-3-line" style="color: #2563eb; font-size: 1rem;"></i>
-                    <span>Actualizar Solo Página Visible</span>
-                    <span style="background: rgba(37, 99, 235, 0.1); color: #2563eb; font-size: 0.68rem; padding: 0.12rem 0.4rem; border-radius: 99px; font-weight: 700; margin-left: auto;">Página actual</span>
-                  </div>
-                  <span style="font-size: 0.73rem; color: var(--color-text-muted); margin-top: 0.2rem; line-height: 1.3;">Consulta únicamente los pedidos mostrados en la pantalla en este momento.</span>
-                </a>
-                <a href="#" onclick="event.preventDefault(); window.closeWmsRefreshMenu(); window.refreshWmsOrders(document.getElementById('btn-wms-refresh-main'), 'full');" style="display: flex; flex-direction: column; padding: 0.6rem 0.85rem; text-decoration: none; color: var(--color-text-main); transition: background 0.15s; border-top: 1px solid var(--color-border);" onmouseover="this.style.background='rgba(79, 70, 229, 0.08)'" onmouseout="this.style.background='transparent'">
-                  <div style="display: flex; align-items: center; gap: 0.45rem; font-weight: 700; font-size: 0.84rem; color: var(--color-text-main);">
-                    <i class="ri-database-2-line" style="color: #f59e0b; font-size: 1rem;"></i>
-                    <span>Actualizar Todo el Rango (Completo)</span>
-                    <span style="background: rgba(245, 158, 11, 0.12); color: #d97706; font-size: 0.68rem; padding: 0.12rem 0.4rem; border-radius: 99px; font-weight: 700; margin-left: auto;">Exhaustivo</span>
-                  </div>
-                  <span style="font-size: 0.73rem; color: var(--color-text-muted); margin-top: 0.2rem; line-height: 1.3;">Descarga completa de todos los pedidos y sus dependencias del período.</span>
-                </a>
-                <a href="#" onclick="event.preventDefault(); window.closeWmsRefreshMenu(); window.syncOptirouteRoutesManual(this);" style="display: flex; flex-direction: column; padding: 0.6rem 0.85rem; text-decoration: none; color: var(--color-text-main); transition: background 0.15s; border-top: 1px solid var(--color-border);" onmouseover="this.style.background='rgba(16, 185, 129, 0.08)'" onmouseout="this.style.background='transparent'">
-                  <div style="display: flex; align-items: center; gap: 0.45rem; font-weight: 700; font-size: 0.84rem; color: #047857;">
-                    <i class="ri-route-line" style="color: #10b981; font-size: 1rem;"></i>
-                    <span>Sincronizar Rutas Optiroute</span>
-                    <span style="background: rgba(16, 185, 129, 0.15); color: #047857; font-size: 0.68rem; padding: 0.12rem 0.4rem; border-radius: 99px; font-weight: 700; margin-left: auto;">API en vivo</span>
-                  </div>
-                  <span style="font-size: 0.73rem; color: var(--color-text-muted); margin-top: 0.2rem; line-height: 1.3;">Consulta las rutas y conductores asignados en Optiroute y actualiza las etiquetas en vivo.</span>
-                </a>
               </div>
+
+              <!-- Gestionar Opciones -->
+              <button type="button" onclick="window.manageWmsConfigOptions()" class="wms-ctrl-btn" title="Configurar opciones del gestor de pedidos">
+                <i class="ri-settings-3-line"></i>
+                <span>Gestionar Opciones</span>
+              </button>
             </div>
-            <button onclick="window.manageWmsConfigOptions()" class="btn btn-outline" style="padding: 0.25rem 0.5rem; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 600; cursor: pointer;">
-              <i class="ri-settings-3-line"></i> Gestionar Opciones
-            </button>
           </div>
+
+          <!-- Contenedor Contextual In-Place de Acciones Masivas (reemplaza la cabecera cuando hay selección) -->
+          <div id="wms-bulk-actions-container" class="wms-control-panel-bar__bulk" style="display: none;"></div>
         </div>
 
         <!-- Tabla de Pedidos Pegada al Panel -->
@@ -18797,6 +18705,216 @@ async function renderAdminOrders() {
       }
     };
 
+    window.toggleWmsSyncMenu = function(e) {
+      if (e) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+      const menu = document.getElementById('wms-sync-dropdown-menu');
+      const arrowIcon = document.getElementById('wms-sync-arrow-icon');
+      const toggleBtn = document.getElementById('btn-wms-sync-toggle');
+      if (menu) {
+        const isClosed = menu.style.display === 'none' || !menu.style.display;
+        if (isClosed) {
+          if (window.closeAllWmsBulkBarMenus) window.closeAllWmsBulkBarMenus('sync');
+          else if (window.closeWmsRefreshMenu) window.closeWmsRefreshMenu();
+        }
+        menu.style.display = isClosed ? 'block' : 'none';
+        if (arrowIcon) {
+          arrowIcon.style.transform = isClosed ? 'rotate(180deg)' : 'rotate(0deg)';
+        }
+        if (toggleBtn) {
+          toggleBtn.classList.toggle('is-open', isClosed);
+        }
+      }
+    };
+
+    window.closeWmsSyncMenu = function() {
+      const menu = document.getElementById('wms-sync-dropdown-menu');
+      const arrowIcon = document.getElementById('wms-sync-arrow-icon');
+      const toggleBtn = document.getElementById('btn-wms-sync-toggle');
+      if (menu) menu.style.display = 'none';
+      if (arrowIcon) arrowIcon.style.transform = 'rotate(0deg)';
+      if (toggleBtn) toggleBtn.classList.remove('is-open');
+    };
+
+    if (!window._wmsSyncMenuListenerAttached) {
+      window._wmsSyncMenuListenerAttached = true;
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('.wms-sync-menu-wrapper')) {
+          window.closeWmsSyncMenu();
+        }
+      });
+    }
+
+    window.bulkSyncEnviameTracking = async function(btn) {
+      const selectedIds = Array.from(window.wmsSelectedOrderIds || []);
+      const loaded = Array.isArray(window.loadedOrders) ? window.loadedOrders : [];
+      const currentView = typeof window.getWmsFilteredOrders === 'function'
+        ? window.getWmsFilteredOrders()
+        : (window.wmsLastFilteredOrders || loaded);
+
+      const isEligibleForEnviame = (o) => {
+        if (!o) return false;
+        if (o.estado_wms === 'Cancelado' || o.estado_wms === 'Archivado' || o.status === 'cancelado') return false;
+        const cat = typeof window.getOrderEffectiveCategoriaEntrega === 'function'
+          ? window.getOrderEffectiveCategoriaEntrega(o)
+          : String(o.categoria_entrega || '').toUpperCase().trim();
+        if (cat === 'RETIRO') return false;
+        return Boolean(o.comercio);
+      };
+
+      let targetOrders = [];
+      let scopeLabel = '';
+      if (selectedIds.length > 0) {
+        const selSet = new Set(selectedIds.map(String));
+        targetOrders = loaded.filter(o => selSet.has(String(o.id)) && isEligibleForEnviame(o));
+        scopeLabel = `${targetOrders.length} pedido(s) seleccionado(s)`;
+      } else {
+        targetOrders = (currentView || []).filter(isEligibleForEnviame);
+        scopeLabel = `la vista actual (${targetOrders.length} pedido(s))`;
+      }
+
+      if (targetOrders.length === 0) {
+        Swal.fire({
+          icon: 'info',
+          title: 'Sin pedidos para sincronizar',
+          text: 'No se encontraron pedidos activos con comercio asignado para consultar en Envíame.',
+          confirmButtonColor: '#5e17eb'
+        });
+        return;
+      }
+
+      const cfgMap = window.loadedCommerceConfigsMap || {};
+      const enviameConfiguredOrders = targetOrders.filter(o => {
+        if (o.enviame_delivery_id) return true;
+        const cfg = cfgMap[o.comercio];
+        return cfg ? Boolean(cfg.enviame_id) : false;
+      });
+      const effectiveOrders = enviameConfiguredOrders.length > 0 ? enviameConfiguredOrders : targetOrders;
+      const targetComercios = [...new Set(effectiveOrders.map(o => String(o.comercio || '').trim()).filter(Boolean))];
+      const targetOrderNums = [...new Set(effectiveOrders.map(o => String(o.external_order_number || '').trim()).filter(Boolean))];
+
+      if (targetComercios.length === 0) {
+        Swal.fire({
+          icon: 'info',
+          title: 'Sin comercios compatibles',
+          text: 'Ninguno de los pedidos objetivo tiene comercio configurado para Envíame.',
+          confirmButtonColor: '#5e17eb'
+        });
+        return;
+      }
+
+      const origHtml = btn ? btn.innerHTML : null;
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = `<i class="ri-loader-4-line ri-spin"></i><span>Sincronizando...</span>`;
+      }
+
+      Swal.fire({
+        title: 'Sincronizando con Envíame...',
+        html: `Consultando API en vivo para <strong>${targetComercios.length}</strong> comercio(s) de ${scopeLabel}...`,
+        allowOutsideClick: false,
+        didOpen: () => Swal.showLoading()
+      });
+
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        const token = session?.access_token || '';
+
+        const batchResp = await fetch('https://ejtjfaucnxbikrwjwwdu.supabase.co/functions/v1/enviame-webhook', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+          },
+          body: JSON.stringify({
+            mode: 'sync_stores',
+            comercios: targetComercios,
+            order_numbers: targetOrderNums,
+            limit_per_store: 100,
+            max_pages: 2
+          })
+        });
+
+        const batchJson = await batchResp.json().catch(() => ({}));
+        if (!batchResp.ok || batchJson?.error) {
+          throw new Error(batchJson?.error || `Error HTTP ${batchResp.status} al consultar Envíame`);
+        }
+
+        // Si había pedidos seleccionados con delivery_id específico y sin tracking aún, intentar resync individual
+        let extraResynced = 0;
+        if (selectedIds.length > 0) {
+          const isBlank = (v) => {
+            const s = String(v || '').trim().toLowerCase();
+            return !s || s === 'no informado' || s === 'null' || s === 'undefined';
+          };
+          const selectedWithDeliveryId = effectiveOrders.filter(o => o.enviame_delivery_id && isBlank(o.tracking_number));
+          for (let i = 0; i < selectedWithDeliveryId.length; i += 4) {
+            const chunk = selectedWithDeliveryId.slice(i, i + 4);
+            await Promise.all(chunk.map(async (ord) => {
+              try {
+                const r = await fetch('https://ejtjfaucnxbikrwjwwdu.supabase.co/functions/v1/resync-enviame-order', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+                  },
+                  body: JSON.stringify({
+                    order_id: ord.id,
+                    delivery_id: ord.enviame_delivery_id,
+                    comercio: ord.comercio
+                  })
+                });
+                const rj = await r.json().catch(() => ({}));
+                if (r.ok && rj?.success && !isBlank(rj.trackingNumber)) extraResynced++;
+              } catch (_) {}
+            }));
+          }
+        }
+
+        if (typeof window.refreshWmsOrders === 'function') {
+          await window.refreshWmsOrders(document.getElementById('btn-wms-refresh-main'), 'filtered');
+        } else if (typeof window.applyWmsFiltersAndRender === 'function') {
+          window.applyWmsFiltersAndRender();
+        }
+
+        const totalTrackings = (Number(batchJson.trackingsDiscovered) || 0) + extraResynced;
+        const storesPolled = Number(batchJson.storesPolled) || 0;
+        const deliveriesScanned = Number(batchJson.deliveriesScanned) || 0;
+        const changesApplied = Number(batchJson.storeChangesApplied) || 0;
+        const durationSec = ((Number(batchJson.durationMs) || 0) / 1000).toFixed(1);
+
+        Swal.fire({
+          icon: totalTrackings > 0 || changesApplied > 0 ? 'success' : 'info',
+          title: 'Sincronización Envíame completada',
+          html: `
+            <div style="text-align: left; font-size: 0.88rem; line-height: 1.55;">
+              <div>• <strong>Tiendas consultadas:</strong> ${storesPolled} / ${targetComercios.length}</div>
+              <div>• <strong>Envíos escaneados:</strong> ${deliveriesScanned}</div>
+              <div>• <strong>Trackings vinculados / actualizados:</strong> ${totalTrackings}</div>
+              <div>• <strong>Cambios aplicados en BD:</strong> ${changesApplied}</div>
+              <div style="margin-top: 0.35rem; font-size: 0.78rem; color: var(--color-text-muted);">Tiempo de consulta: ${durationSec}s</div>
+            </div>
+          `,
+          confirmButtonColor: '#5e17eb'
+        });
+      } catch (err) {
+        console.error('[bulkSyncEnviameTracking] Error:', err);
+        Swal.fire({
+          icon: 'error',
+          title: 'Error al sincronizar Envíame',
+          text: err?.message || 'No se pudo completar la consulta con Envíame.',
+          confirmButtonColor: '#5e17eb'
+        });
+      } finally {
+        if (btn && origHtml !== null) {
+          btn.disabled = false;
+          btn.innerHTML = origHtml;
+        }
+      }
+    };
+
     window.toggleWmsRefreshMenu = function(e) {
       if (e) {
         e.stopPropagation();
@@ -18807,18 +18925,16 @@ async function renderAdminOrders() {
       const toggleBtn = document.getElementById('btn-wms-refresh-toggle');
       if (menu) {
         const isClosed = menu.style.display === 'none' || !menu.style.display;
+        if (isClosed) {
+          if (window.closeAllWmsBulkBarMenus) window.closeAllWmsBulkBarMenus('refresh');
+          else if (window.closeWmsSyncMenu) window.closeWmsSyncMenu();
+        }
         menu.style.display = isClosed ? 'block' : 'none';
         if (arrowIcon) {
           arrowIcon.style.transform = isClosed ? 'rotate(180deg)' : 'rotate(0deg)';
         }
         if (toggleBtn) {
-          if (isClosed) {
-            toggleBtn.style.background = '#4f46e5';
-            toggleBtn.style.color = '#ffffff';
-          } else {
-            toggleBtn.style.background = '#e0e7ff';
-            toggleBtn.style.color = '#4338ca';
-          }
+          toggleBtn.classList.toggle('is-open', isClosed);
         }
       }
     };
@@ -18829,10 +18945,7 @@ async function renderAdminOrders() {
       const toggleBtn = document.getElementById('btn-wms-refresh-toggle');
       if (menu) menu.style.display = 'none';
       if (arrowIcon) arrowIcon.style.transform = 'rotate(0deg)';
-      if (toggleBtn) {
-        toggleBtn.style.background = '#e0e7ff';
-        toggleBtn.style.color = '#4338ca';
-      }
+      if (toggleBtn) toggleBtn.classList.remove('is-open');
     };
 
     if (!window._wmsRefreshMenuListenerAttached) {
@@ -19629,8 +19742,11 @@ window.applyWmsFiltersAndRender = function() {
   const isHoldFilterActive = selectedTag === 'EN ESPERA (BLOQUEADO)';
   const isPriorityFilterActive = selectedTag === 'PRIORIDAD PREPARACIÓN';
   const totalPriorityActiveCount = prepPriorityCount + procPriorityCount;
-  const tabs = ['Todos', 'En procesamiento', 'En preparación', 'Pickeado', 'Listo para retiro', 'Despachado', 'Entregado', 'Incidencia', 'Cancelado', 'Archivado'];
-  const tabsHtml = tabs.map(tab => {
+
+  const primaryTabs = ['Todos', 'En procesamiento', 'En preparación', 'Pickeado', 'Listo para retiro', 'Despachado', 'Entregado'];
+  const secondaryTabs = ['Incidencia', 'Cancelado', 'Archivado'];
+
+  const renderStatusTabBtn = (tab) => {
     const isActive = window.wmsActiveTab === tab;
     const count = tabCounts[tab] || 0;
     let badgeClass = 'status-gray';
@@ -19638,45 +19754,41 @@ window.applyWmsFiltersAndRender = function() {
       badgeClass = 'status-red';
     } else if (tab === 'Pickeado' || tab === 'Despachado' || tab === 'Entregado') {
       badgeClass = 'status-green';
-    } else if (tab === 'Listo para retiro') {
+    } else if (tab === 'Listo para retiro' || tab === 'En procesamiento') {
       badgeClass = 'status-blue';
     } else if (tab === 'En preparación') {
       badgeClass = 'status-yellow';
-    } else if (tab === 'En procesamiento') {
-      badgeClass = 'status-blue';
-    } else if (tab === 'Cancelado' || tab === 'Archivado') {
-      badgeClass = 'status-gray';
     }
 
-    const activeSpanStyle = `background: rgba(255,255,255,0.2); color: #ffffff; padding: 0.15rem 0.45rem; border-radius: 9999px; font-size: 0.75rem; font-weight: 700; border: none;`;
+    const activeSpanStyle = `background: rgba(255,255,255,0.22); color: #ffffff; padding: 0.08rem 0.38rem; border-radius: 9999px; font-size: 0.7rem; font-weight: 700; border: none;`;
     const inactiveSpanStyle = tab === 'Entregado'
-      ? `background: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; padding: 0.15rem 0.45rem; border-radius: 9999px; font-size: 0.75rem; font-weight: 800;`
+      ? `background: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; padding: 0.08rem 0.38rem; border-radius: 9999px; font-size: 0.7rem; font-weight: 800;`
       : (tab === 'Listo para retiro'
-          ? `background: #f5f3ff; color: #6d28d9; border: 1px solid #c4b5fd; padding: 0.15rem 0.45rem; border-radius: 9999px; font-size: 0.75rem; font-weight: 800;`
-          : `padding: 0.15rem 0.45rem; border-radius: 9999px; font-size: 0.75rem; font-weight: 700;`);
+          ? `background: #f5f3ff; color: #6d28d9; border: 1px solid #c4b5fd; padding: 0.08rem 0.38rem; border-radius: 9999px; font-size: 0.7rem; font-weight: 800;`
+          : `padding: 0.08rem 0.38rem; border-radius: 9999px; font-size: 0.7rem; font-weight: 700;`);
 
     const procOnHoldPillHtml = (tab === 'En procesamiento' && procOnHoldCount > 0)
-      ? `<span onclick="event.stopPropagation(); window.toggleWmsHoldFilter(event);" style="background: ${isHoldFilterActive ? '#d97706' : '#fffbeb'}; color: ${isHoldFilterActive ? '#ffffff' : '#b45309'}; border: 1px solid ${isHoldFilterActive ? '#b45309' : '#fcd34d'}; padding: 0.12rem 0.42rem; border-radius: 9999px; font-size: 0.68rem; font-weight: 800; display: inline-flex; align-items: center; gap: 0.2rem; box-shadow: 0 1px 3px rgba(217,119,6,0.22); cursor: pointer;" title="⏸️ ${procOnHoldCount} pedido(s) en 'En procesamiento' están EN ESPERA (avance a preparación bloqueado). Clic para filtrarlos."><i class="ri-pause-circle-fill" style="font-size: 0.76rem; color: ${isHoldFilterActive ? '#ffffff' : '#d97706'};"></i> ${procOnHoldCount} en espera</span>`
+      ? `<span onclick="event.stopPropagation(); window.toggleWmsHoldFilter(event);" style="background: ${isHoldFilterActive ? '#d97706' : '#fffbeb'}; color: ${isHoldFilterActive ? '#ffffff' : '#b45309'}; border: 1px solid ${isHoldFilterActive ? '#b45309' : '#fcd34d'}; padding: 0.06rem 0.35rem; border-radius: 9999px; font-size: 0.65rem; font-weight: 800; display: inline-flex; align-items: center; gap: 0.16rem; cursor: pointer;" title="⏸️ ${procOnHoldCount} pedido(s) en 'En procesamiento' están EN ESPERA. Clic para filtrarlos."><i class="ri-pause-circle-fill" style="font-size: 0.72rem; color: ${isHoldFilterActive ? '#ffffff' : '#d97706'};"></i>${procOnHoldCount}</span>`
       : '';
 
     const prepPriorityPillCount = tab === 'En preparación' ? prepPriorityCount : (tab === 'En procesamiento' ? procPriorityCount : 0);
     const prepPriorityPillHtml = prepPriorityPillCount > 0
-      ? `<span onclick="event.stopPropagation(); window.togglePrepPriorityFilter(event, '${tab}');" style="background: ${isPriorityFilterActive ? '#dc2626' : '#fef2f2'}; color: ${isPriorityFilterActive ? '#ffffff' : '#b91c1c'}; border: 1px solid ${isPriorityFilterActive ? '#991b1b' : '#fca5a5'}; padding: 0.12rem 0.42rem; border-radius: 9999px; font-size: 0.68rem; font-weight: 800; display: inline-flex; align-items: center; gap: 0.2rem; box-shadow: 0 1px 3px rgba(220,38,38,0.24); cursor: pointer;" title="🔥 ${prepPriorityPillCount} pedido(s) en '${tab}' tienen PRIORIDAD DE PREPARACIÓN (urgentes en Picker). Clic para filtrarlos."><i class="ri-fire-fill" style="font-size: 0.76rem; color: ${isPriorityFilterActive ? '#ffffff' : '#ef4444'};"></i> ${prepPriorityPillCount} prioridad</span>`
+      ? `<span onclick="event.stopPropagation(); window.togglePrepPriorityFilter(event, '${tab}');" style="background: ${isPriorityFilterActive ? '#dc2626' : '#fef2f2'}; color: ${isPriorityFilterActive ? '#ffffff' : '#b91c1c'}; border: 1px solid ${isPriorityFilterActive ? '#991b1b' : '#fca5a5'}; padding: 0.06rem 0.35rem; border-radius: 9999px; font-size: 0.65rem; font-weight: 800; display: inline-flex; align-items: center; gap: 0.16rem; cursor: pointer;" title="🔥 ${prepPriorityPillCount} pedido(s) en '${tab}' con PRIORIDAD DE PREPARACIÓN. Clic para filtrarlos."><i class="ri-fire-fill" style="font-size: 0.72rem; color: ${isPriorityFilterActive ? '#ffffff' : '#ef4444'};"></i>${prepPriorityPillCount}</span>`
       : '';
 
     const prepMissingAlertPillHtml = (tab === 'En preparación' && prepMissingPickerCount > 0)
-      ? `<span onclick="event.stopPropagation(); window.togglePrepMissingPickerFilter(event);" style="background: ${isSinRegFilterActive ? '#dc2626' : '#fef2f2'}; color: ${isSinRegFilterActive ? '#ffffff' : '#dc2626'}; border: 1px solid ${isSinRegFilterActive ? '#b91c1c' : '#fca5a5'}; padding: 0.12rem 0.42rem; border-radius: 9999px; font-size: 0.68rem; font-weight: 800; display: inline-flex; align-items: center; gap: 0.2rem; box-shadow: 0 1px 3px rgba(220,38,38,0.22); cursor: pointer;" title="⚠️ Alerta: ${prepMissingPickerCount} pedido(s) en 'En preparación' tienen 'Picker: Sin registro' (no existen en la bodega física asignada). Clic para filtrarlos."><i class="ri-error-warning-fill" style="font-size: 0.75rem; color: ${isSinRegFilterActive ? '#ffffff' : '#dc2626'};"></i> ${prepMissingPickerCount} sin registro</span>`
+      ? `<span onclick="event.stopPropagation(); window.togglePrepMissingPickerFilter(event);" style="background: ${isSinRegFilterActive ? '#dc2626' : '#fef2f2'}; color: ${isSinRegFilterActive ? '#ffffff' : '#dc2626'}; border: 1px solid ${isSinRegFilterActive ? '#b91c1c' : '#fca5a5'}; padding: 0.06rem 0.35rem; border-radius: 9999px; font-size: 0.65rem; font-weight: 800; display: inline-flex; align-items: center; gap: 0.16rem; cursor: pointer;" title="⚠️ ${prepMissingPickerCount} pedido(s) en 'En preparación' sin registro en Picker. Clic para filtrarlos."><i class="ri-error-warning-fill" style="font-size: 0.72rem; color: ${isSinRegFilterActive ? '#ffffff' : '#dc2626'};"></i>${prepMissingPickerCount}</span>`
       : '';
 
     const olderReadyPickupsPillHtml = (tab === 'Listo para retiro' && olderReadyPickupsForTab.length > 0)
-      ? `<span style="background: ${isActive ? 'rgba(255,255,255,0.22)' : '#fffbeb'}; color: ${isActive ? '#ffffff' : '#b45309'}; border: 1px solid ${isActive ? 'rgba(255,255,255,0.4)' : '#fcd34d'}; padding: 0.1rem 0.4rem; border-radius: 9999px; font-size: 0.66rem; font-weight: 800; display: inline-flex; align-items: center; gap: 0.18rem;" title="${olderReadyPickupsForTab.length} pedido(s) en mesón de fechas anteriores pendientes de retiro por el cliente">+${olderReadyPickupsForTab.length} en mesón</span>`
+      ? `<span style="background: ${isActive ? 'rgba(255,255,255,0.22)' : '#fffbeb'}; color: ${isActive ? '#ffffff' : '#b45309'}; border: 1px solid ${isActive ? 'rgba(255,255,255,0.4)' : '#fcd34d'}; padding: 0.06rem 0.35rem; border-radius: 9999px; font-size: 0.64rem; font-weight: 800; display: inline-flex; align-items: center;" title="${olderReadyPickupsForTab.length} pedido(s) en mesón de fechas anteriores pendientes de retiro">+${olderReadyPickupsForTab.length}</span>`
       : '';
 
     const tabLabelHtml = tab === 'Entregado'
-      ? `<i class="ri-verified-badge-fill" style="color: ${isActive ? '#ffffff' : '#059669'}; font-size: 0.92rem;"></i> Entregado`
+      ? `<i class="ri-verified-badge-fill" style="color: ${isActive ? '#ffffff' : '#059669'}; font-size: 0.86rem;"></i><span>Entregado</span>`
       : (tab === 'Listo para retiro'
-          ? `<i class="ri-store-2-fill" style="color: ${isActive ? '#ffffff' : '#7c3aed'}; font-size: 0.92rem;"></i> Listo para retiro`
-          : tab);
+          ? `<i class="ri-store-2-fill" style="color: ${isActive ? '#ffffff' : '#7c3aed'}; font-size: 0.86rem;"></i><span>Retiro</span>`
+          : `<span>${tab}</span>`);
 
     const activeBgColor = tab === 'Entregado' ? '#059669' : (tab === 'Listo para retiro' ? '#7c3aed' : 'var(--color-primary)');
     const inactiveBorder = tab === 'En preparación' && prepMissingPickerCount > 0
@@ -19684,74 +19796,126 @@ window.applyWmsFiltersAndRender = function() {
       : (tab === 'Entregado' ? '1px solid #6ee7b7' : (tab === 'Listo para retiro' ? '1px solid #c4b5fd' : '1px solid var(--color-border)'));
 
     return `
-      <button onclick="window.setWmsTab('${tab}')" style="background: ${isActive ? activeBgColor : 'transparent'}; color: ${isActive ? '#ffffff' : 'var(--color-text-main)'}; border: ${isActive ? 'none' : inactiveBorder}; padding: 0.5rem 1rem; border-radius: var(--radius-md); font-weight: 600; font-size: 0.825rem; cursor: pointer; display: flex; align-items: center; gap: 0.45rem; transition: all 0.2s;">
+      <button type="button" class="wms-status-tab-btn" onclick="window.setWmsTab('${tab}')" style="background: ${isActive ? activeBgColor : 'var(--color-surface)'}; color: ${isActive ? '#ffffff' : 'var(--color-text-main)'}; border: ${isActive ? '1px solid transparent' : inactiveBorder};" title="${tab} (${count})">
         ${tabLabelHtml}
         <span class="${isActive || tab === 'Entregado' || tab === 'Listo para retiro' ? '' : badgeClass}" style="${isActive ? activeSpanStyle : inactiveSpanStyle}">${count}</span>
         ${procOnHoldPillHtml}${prepPriorityPillHtml}${prepMissingAlertPillHtml}${olderReadyPickupsPillHtml}
       </button>
     `;
+  };
+
+  const tabsHtml = primaryTabs.map(renderStatusTabBtn).join('');
+
+  // Menú desplegable "Otros ▾" para seleccionar individualmente Incidencia, Cancelado o Archivado
+  const isSecondaryActive = secondaryTabs.includes(window.wmsActiveTab);
+  const secondaryTotalCount = secondaryTabs.reduce((acc, t) => acc + (tabCounts[t] || 0), 0);
+  const incCount = tabCounts['Incidencia'] || 0;
+  const activeSecBg = window.wmsActiveTab === 'Incidencia' ? '#dc2626' : 'var(--color-primary)';
+  const otherBtnLabel = isSecondaryActive ? window.wmsActiveTab : 'Otros';
+  const otherBtnCount = isSecondaryActive ? (tabCounts[window.wmsActiveTab] || 0) : secondaryTotalCount;
+  const otherDropdownItemsHtml = [
+    { tab: 'Incidencia', icon: 'ri-error-warning-line', color: '#dc2626', desc: 'Pedidos con incidencias operativas' },
+    { tab: 'Cancelado', icon: 'ri-close-circle-line', color: '#64748b', desc: 'Pedidos cancelados' },
+    { tab: 'Archivado', icon: 'ri-archive-2-line', color: '#64748b', desc: 'Pedidos archivados' }
+  ].map(item => {
+    const c = tabCounts[item.tab] || 0;
+    const selected = window.wmsActiveTab === item.tab;
+    return `
+      <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsOtherTabsMenu(); window.setWmsTab('${item.tab}');" style="${selected ? 'background: rgba(94, 23, 235, 0.08);' : ''}">
+        <i class="${item.icon}" style="color: ${item.color};"></i>
+        <span class="wms-bulk-dropdown__item-text">
+          <span class="wms-bulk-dropdown__item-title" style="${selected ? 'color: var(--color-accent, #5e17eb);' : ''}">${item.tab}</span>
+          <span class="wms-bulk-dropdown__item-desc">${item.desc}</span>
+        </span>
+        <span style="margin-left: auto; font-size: 0.72rem; font-weight: 700; padding: 0.08rem 0.45rem; border-radius: 99px; background: ${item.tab === 'Incidencia' && c > 0 ? '#fee2e2' : 'var(--color-bg)'}; color: ${item.tab === 'Incidencia' && c > 0 ? '#dc2626' : 'var(--color-text-muted)'};">${c}</span>
+      </button>
+    `;
   }).join('');
 
-  const prepPriorityAlertBarHtml = (totalPriorityActiveCount > 0 && (window.wmsActiveTab === 'En preparación' || window.wmsActiveTab === 'En procesamiento' || window.wmsActiveTab === 'Todos' || isPriorityFilterActive))
-    ? `
-      <div style="margin-top: 0.6rem; background: #fef2f2; border: 1px solid #fca5a5; border-left: 4px solid #dc2626; border-radius: var(--radius-sm); padding: 0.45rem 0.8rem; display: flex; align-items: center; justify-content: space-between; gap: 0.65rem; flex-wrap: wrap;">
-        <div style="display: flex; align-items: center; gap: 0.45rem; font-size: 0.78rem; color: #991b1b; line-height: 1.35;">
-          <i class="ri-fire-fill" style="font-size: 1.05rem; color: #dc2626; flex-shrink: 0;"></i>
-          <span><strong>Prioridad de Preparación (Urgente en Picker):</strong> Hay <strong>${totalPriorityActiveCount}</strong> pedido(s) marcados como prioritarios${prepPriorityCount > 0 ? ` (<strong>${prepPriorityCount}</strong> actualmente destacados en la lista urgente del Picker)` : ''}${procPriorityCount > 0 ? ` · ${procPriorityCount} en procesamiento` : ''}.</span>
-        </div>
-        <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
-          <button type="button" onclick="window.togglePrepPriorityFilter(event)" class="btn btn-sm" style="background: ${isPriorityFilterActive ? '#dc2626' : '#ffffff'}; color: ${isPriorityFilterActive ? '#ffffff' : '#b91c1c'}; border: 1px solid #ef4444; padding: 0.2rem 0.55rem; font-size: 0.72rem; font-weight: 700; border-radius: 5px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem;">
-            <i class="${isPriorityFilterActive ? 'ri-close-circle-line' : 'ri-fire-fill'}"></i> ${isPriorityFilterActive ? 'Quitar filtro Prioridad' : `Ver los ${totalPriorityActiveCount} prioritarios`}
-          </button>
-        </div>
+  const otherTabsDropdownHtml = `
+    <div class="wms-status-other-wrapper">
+      <button type="button" id="btn-wms-other-tabs-toggle" class="wms-status-tab-btn" onclick="window.toggleWmsOtherTabsMenu(event)" style="background: ${isSecondaryActive ? activeSecBg : 'var(--color-surface)'}; color: ${isSecondaryActive ? '#ffffff' : 'var(--color-text-muted)'}; border: ${isSecondaryActive ? '1px solid transparent' : '1px solid var(--color-border)'};" title="Ver estados secundarios individualmente: Incidencia (${tabCounts['Incidencia'] || 0}), Cancelado (${tabCounts['Cancelado'] || 0}), Archivado (${tabCounts['Archivado'] || 0})">
+        ${!isSecondaryActive && incCount > 0 ? '<span class="wms-status-other-dot" title="Hay incidencias activas"></span>' : ''}
+        <span>${otherBtnLabel}</span>
+        <span style="${isSecondaryActive ? 'background: rgba(255,255,255,0.22); color: #ffffff;' : 'background: var(--color-bg); color: var(--color-text-muted);'} padding: 0.08rem 0.38rem; border-radius: 9999px; font-size: 0.7rem; font-weight: 700;">${otherBtnCount}</span>
+        <i class="ri-arrow-down-s-fill" id="wms-other-tabs-arrow-icon" style="font-size: 0.85rem; transition: transform 0.2s;"></i>
+      </button>
+      <div id="wms-other-tabs-dropdown-menu" class="wms-bulk-dropdown wms-bulk-dropdown--right" style="min-width: 245px;">
+        <div class="wms-bulk-dropdown__section">Otros estados</div>
+        ${otherDropdownItemsHtml}
       </div>
-    `
-    : '';
+    </div>
+  `;
 
-  const procOnHoldAlertBarHtml = (procOnHoldCount > 0 && (window.wmsActiveTab === 'En procesamiento' || isHoldFilterActive))
-    ? `
-      <div style="margin-top: 0.6rem; background: #fffbeb; border: 1px solid #fcd34d; border-left: 4px solid #d97706; border-radius: var(--radius-sm); padding: 0.45rem 0.8rem; display: flex; align-items: center; justify-content: space-between; gap: 0.65rem; flex-wrap: wrap;">
-        <div style="display: flex; align-items: center; gap: 0.45rem; font-size: 0.78rem; color: #78350f; line-height: 1.35;">
-          <i class="ri-pause-circle-fill" style="font-size: 1.05rem; color: #d97706; flex-shrink: 0;"></i>
-          <span><strong>Pedidos en Espera (Avance Bloqueado):</strong> Hay <strong>${procOnHoldCount}</strong> pedido(s) en <em>"En procesamiento"</em> marcados en espera que <strong>no deben avanzar a preparación</strong> hasta liberar su bloqueo.</span>
-        </div>
-        <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
-          <button type="button" onclick="window.toggleWmsHoldFilter(event)" class="btn btn-sm" style="background: ${isHoldFilterActive ? '#d97706' : '#ffffff'}; color: ${isHoldFilterActive ? '#ffffff' : '#b45309'}; border: 1px solid #f59e0b; padding: 0.2rem 0.55rem; font-size: 0.72rem; font-weight: 700; border-radius: 5px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem;">
-            <i class="${isHoldFilterActive ? 'ri-close-circle-line' : 'ri-filter-3-line'}"></i> ${isHoldFilterActive ? 'Quitar filtro En Espera' : `Ver los ${procOnHoldCount} en espera`}
-          </button>
-        </div>
-      </div>
-    `
-    : '';
+  if (!window.toggleWmsOtherTabsMenu) {
+    window.toggleWmsOtherTabsMenu = function(e) {
+      if (e) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+      const menu = document.getElementById('wms-other-tabs-dropdown-menu');
+      const arrow = document.getElementById('wms-other-tabs-arrow-icon');
+      if (!menu) return;
+      const isClosed = menu.style.display === 'none' || !menu.style.display;
+      menu.style.display = isClosed ? 'block' : 'none';
+      if (arrow) arrow.style.transform = isClosed ? 'rotate(180deg)' : 'rotate(0deg)';
+    };
+    window.closeWmsOtherTabsMenu = function() {
+      const menu = document.getElementById('wms-other-tabs-dropdown-menu');
+      const arrow = document.getElementById('wms-other-tabs-arrow-icon');
+      if (menu) menu.style.display = 'none';
+      if (arrow) arrow.style.transform = 'rotate(0deg)';
+    };
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.wms-status-other-wrapper')) {
+        window.closeWmsOtherTabsMenu();
+      }
+    });
+  }
 
-  const prepMissingAlertBarHtml = (prepMissingPickerCount > 0 && (window.wmsActiveTab === 'En preparación' || isSinRegFilterActive))
-    ? `
-      <div style="margin-top: 0.6rem; background: #fef2f2; border: 1px solid #fecaca; border-left: 4px solid #dc2626; border-radius: var(--radius-sm); padding: 0.45rem 0.8rem; display: flex; align-items: center; justify-content: space-between; gap: 0.65rem; flex-wrap: wrap;">
-        <div style="display: flex; align-items: center; gap: 0.45rem; font-size: 0.78rem; color: #991b1b; line-height: 1.35;">
-          <i class="ri-error-warning-fill" style="font-size: 1rem; color: #dc2626; flex-shrink: 0;"></i>
-          <span><strong>Alerta de Bodega / Picker:</strong> Hay <strong>${prepMissingPickerCount}</strong> pedido(s) en <em>"En preparación"</em> con estado <strong>Picker: Sin registro</strong> (no figuran en ninguna bodega física asignada).</span>
-        </div>
-        <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
-          <button type="button" onclick="window.togglePrepMissingPickerFilter(event)" class="btn btn-sm" style="background: ${isSinRegFilterActive ? '#dc2626' : '#ffffff'}; color: ${isSinRegFilterActive ? '#ffffff' : '#b91c1c'}; border: 1px solid #fca5a5; padding: 0.2rem 0.55rem; font-size: 0.72rem; font-weight: 700; border-radius: 5px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem;">
-            <i class="${isSinRegFilterActive ? 'ri-close-circle-line' : 'ri-filter-3-line'}"></i> ${isSinRegFilterActive ? 'Quitar filtro Sin registro' : `Ver los ${prepMissingPickerCount} sin registro`}
-          </button>
-          <button type="button" onclick="window.resyncMissingPickerOrders(this)" class="btn btn-sm" style="background: #dc2626; color: #ffffff; border: 1px solid #b91c1c; padding: 0.2rem 0.6rem; font-size: 0.72rem; font-weight: 700; border-radius: 5px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem;" title="Reenviar automáticamente estos pedidos al sistema Picker de su bodega asignada">
-            <i class="ri-refresh-line"></i> Reinyectar al Picker (${prepMissingPickerCount})
-          </button>
-        </div>
-      </div>
-    `
+  // Franja única ultra-compacta de alertas activas (Prioridad / En Espera / Sin registro Picker)
+  const slimAlertChips = [];
+  if (totalPriorityActiveCount > 0 && (window.wmsActiveTab === 'En preparación' || window.wmsActiveTab === 'En procesamiento' || window.wmsActiveTab === 'Todos' || isPriorityFilterActive)) {
+    slimAlertChips.push(`
+      <button type="button" onclick="window.togglePrepPriorityFilter(event)" class="wms-slim-alert-chip wms-slim-alert-chip--danger ${isPriorityFilterActive ? 'is-active' : ''}" title="Prioridad de Preparación: ${totalPriorityActiveCount} pedido(s) urgentes${prepPriorityCount > 0 ? ` (${prepPriorityCount} en Picker)` : ''}${procPriorityCount > 0 ? ` · ${procPriorityCount} en procesamiento` : ''}. Clic para filtrar.">
+        <i class="${isPriorityFilterActive ? 'ri-close-circle-line' : 'ri-fire-fill'}"></i>
+        <span><strong>${totalPriorityActiveCount}</strong> urgente${totalPriorityActiveCount === 1 ? '' : 's'} en Picker${isPriorityFilterActive ? ' (filtrado)' : ''}</span>
+      </button>
+    `);
+  }
+  if (procOnHoldCount > 0 && (window.wmsActiveTab === 'En procesamiento' || isHoldFilterActive)) {
+    slimAlertChips.push(`
+      <button type="button" onclick="window.toggleWmsHoldFilter(event)" class="wms-slim-alert-chip wms-slim-alert-chip--warning ${isHoldFilterActive ? 'is-active' : ''}" title="Pedidos en Espera (avance a preparación bloqueado). Clic para filtrar.">
+        <i class="${isHoldFilterActive ? 'ri-close-circle-line' : 'ri-pause-circle-fill'}"></i>
+        <span><strong>${procOnHoldCount}</strong> en espera${isHoldFilterActive ? ' (filtrado)' : ''}</span>
+      </button>
+    `);
+  }
+  if (prepMissingPickerCount > 0 && (window.wmsActiveTab === 'En preparación' || isSinRegFilterActive)) {
+    slimAlertChips.push(`
+      <button type="button" onclick="window.togglePrepMissingPickerFilter(event)" class="wms-slim-alert-chip wms-slim-alert-chip--danger ${isSinRegFilterActive ? 'is-active' : ''}" title="Pedidos en 'En preparación' con estado Picker: Sin registro. Clic para filtrar.">
+        <i class="${isSinRegFilterActive ? 'ri-close-circle-line' : 'ri-error-warning-fill'}"></i>
+        <span><strong>${prepMissingPickerCount}</strong> sin registro Picker</span>
+      </button>
+      <button type="button" onclick="window.resyncMissingPickerOrders(this)" class="wms-slim-alert-chip wms-slim-alert-chip--danger is-active" title="Reenviar automáticamente estos pedidos al sistema Picker de su bodega asignada">
+        <i class="ri-refresh-line"></i>
+        <span>Reinyectar (${prepMissingPickerCount})</span>
+      </button>
+    `);
+  }
+
+  const unifiedSlimAlertsHtml = slimAlertChips.length > 0
+    ? `<div class="wms-slim-alerts-strip"><div class="wms-slim-alerts-strip__items">${slimAlertChips.join('')}</div></div>`
     : '';
   
   const tabsContainer = document.getElementById('wms-tabs-container');
   if (tabsContainer) {
     tabsContainer.innerHTML = `
-      <div style="display: flex; gap: 0.5rem; border-bottom: 1px solid var(--color-border); padding-bottom: 0.75rem; flex-wrap: wrap;">
+      <div class="wms-status-tabs-row">
         ${tabsHtml}
+        ${otherTabsDropdownHtml}
       </div>
-      ${prepPriorityAlertBarHtml}
-      ${procOnHoldAlertBarHtml}
-      ${prepMissingAlertBarHtml}
+      ${unifiedSlimAlertsHtml}
     `;
   }
 
@@ -23349,15 +23513,15 @@ window.getWmsCopyNumbersMainButtonHtml = function(mode, separator) {
   const activeMode = mode || window.getWmsCopyNumbersMode();
   const activeSep = separator || window.getWmsCopyNumbersSeparator();
   const parts = [];
-  if (activeMode === 'without_prefix') parts.push('Sin Prefijo');
-  else if (activeMode === 'digits_only') parts.push('Solo Números');
-  if (activeSep === 'comma') parts.push('Con coma');
+  if (activeMode === 'without_prefix') parts.push('Sin pref.');
+  else if (activeMode === 'digits_only') parts.push('Solo N°');
+  if (activeSep === 'comma') parts.push('Coma');
 
   const badgeHtml = parts.length > 0
-    ? `<span style="font-size: 0.65rem; background: #0369a1; color: #ffffff; padding: 0.05rem 0.4rem; border-radius: 99px; border: 1px solid rgba(255,255,255,0.3); font-weight: 700;">${parts.join(' · ')}</span>`
+    ? `<span class="wms-bulk-copy-badge">${parts.join(' · ')}</span>`
     : '';
 
-  return `<i class="ri-file-copy-line"></i> <span>Copiar Números</span> ${badgeHtml}`;
+  return `<i class="ri-file-copy-line"></i><span>Copiar N°</span>${badgeHtml}`;
 };
 
 window.getWmsCopyNumbersTooltip = function(mode, separator) {
@@ -23606,6 +23770,16 @@ window.copySelectedOrderNumbers = async function(btn, options = {}) {
   }
 };
 
+window.closeAllWmsBulkBarMenus = function(exceptMenu) {
+  if (exceptMenu !== 'copy' && window.closeWmsCopyNumbersMenu) window.closeWmsCopyNumbersMenu();
+  if (exceptMenu !== 'labels' && window.closeWmsBulkLabelsMenu) window.closeWmsBulkLabelsMenu();
+  if (exceptMenu !== 'alpha' && window.closeWmsAlphaMenu) window.closeWmsAlphaMenu();
+  if (exceptMenu !== 'more' && window.closeWmsMoreActionsMenu) window.closeWmsMoreActionsMenu();
+  if (exceptMenu !== 'sync' && window.closeWmsSyncMenu) window.closeWmsSyncMenu();
+  if (exceptMenu !== 'refresh' && window.closeWmsRefreshMenu) window.closeWmsRefreshMenu();
+  if (exceptMenu !== 'otherTabs' && window.closeWmsOtherTabsMenu) window.closeWmsOtherTabsMenu();
+};
+
 window.toggleWmsCopyNumbersMenu = function(e) {
   if (e) {
     e.stopPropagation();
@@ -23617,6 +23791,7 @@ window.toggleWmsCopyNumbersMenu = function(e) {
   if (menu) {
     const isClosed = menu.style.display === 'none' || !menu.style.display;
     if (isClosed) {
+      window.closeAllWmsBulkBarMenus('copy');
       menu.innerHTML = window.buildWmsCopyNumbersDropdownHtml();
     }
     menu.style.display = isClosed ? 'block' : 'none';
@@ -23624,7 +23799,7 @@ window.toggleWmsCopyNumbersMenu = function(e) {
       arrowIcon.style.transform = isClosed ? 'rotate(180deg)' : 'rotate(0deg)';
     }
     if (toggleBtn) {
-      toggleBtn.style.background = isClosed ? '#075985' : '#0369a1';
+      toggleBtn.classList.toggle('is-open', isClosed);
     }
   }
 };
@@ -23635,7 +23810,7 @@ window.closeWmsCopyNumbersMenu = function() {
   const toggleBtn = document.getElementById('btn-wms-copy-numbers-toggle');
   if (menu) menu.style.display = 'none';
   if (arrowIcon) arrowIcon.style.transform = 'rotate(0deg)';
-  if (toggleBtn) toggleBtn.style.background = '#0369a1';
+  if (toggleBtn) toggleBtn.classList.remove('is-open');
 };
 
 window.selectWmsCopyNumbersMode = function(mode, separator) {
@@ -23683,12 +23858,15 @@ window.toggleWmsAlphaMenu = function(e) {
   const toggleBtn = document.getElementById('btn-wms-alpha-toggle');
   if (menu) {
     const isClosed = menu.style.display === 'none' || !menu.style.display;
+    if (isClosed) {
+      window.closeAllWmsBulkBarMenus('alpha');
+    }
     menu.style.display = isClosed ? 'block' : 'none';
     if (arrowIcon) {
       arrowIcon.style.transform = isClosed ? 'rotate(180deg)' : 'rotate(0deg)';
     }
     if (toggleBtn) {
-      toggleBtn.style.background = isClosed ? '#ad1457' : '#c2185b';
+      toggleBtn.classList.toggle('is-open', isClosed);
     }
   }
 };
@@ -23699,7 +23877,7 @@ window.closeWmsAlphaMenu = function() {
   const toggleBtn = document.getElementById('btn-wms-alpha-toggle');
   if (menu) menu.style.display = 'none';
   if (arrowIcon) arrowIcon.style.transform = 'rotate(0deg)';
-  if (toggleBtn) toggleBtn.style.background = '#c2185b';
+  if (toggleBtn) toggleBtn.classList.remove('is-open');
 };
 
 if (!window._wmsAlphaMenuListenerAttached) {
@@ -23707,6 +23885,58 @@ if (!window._wmsAlphaMenuListenerAttached) {
   document.addEventListener('click', (e) => {
     if (!e.target.closest('.wms-alpha-split-btn')) {
       window.closeWmsAlphaMenu();
+    }
+  });
+}
+
+window.toggleWmsMoreActionsMenu = function(e) {
+  if (e) {
+    e.stopPropagation();
+    e.preventDefault();
+  }
+  const menu = document.getElementById('wms-more-actions-dropdown-menu');
+  const arrowIcon = document.getElementById('wms-more-actions-arrow-icon');
+  const toggleBtn = document.getElementById('btn-wms-more-actions-toggle');
+  if (menu) {
+    const isClosed = menu.style.display === 'none' || !menu.style.display;
+    if (isClosed) {
+      window.closeAllWmsBulkBarMenus('more');
+    }
+    menu.style.display = isClosed ? 'block' : 'none';
+    if (arrowIcon) {
+      arrowIcon.style.transform = isClosed ? 'rotate(180deg)' : 'rotate(0deg)';
+    }
+    if (toggleBtn) {
+      toggleBtn.classList.toggle('is-open', isClosed);
+    }
+  }
+};
+
+window.closeWmsMoreActionsMenu = function() {
+  const menu = document.getElementById('wms-more-actions-dropdown-menu');
+  const arrowIcon = document.getElementById('wms-more-actions-arrow-icon');
+  const toggleBtn = document.getElementById('btn-wms-more-actions-toggle');
+  if (menu) menu.style.display = 'none';
+  if (arrowIcon) arrowIcon.style.transform = 'rotate(0deg)';
+  if (toggleBtn) toggleBtn.classList.remove('is-open');
+};
+
+window.onBulkWmsStatusSelectChange = function(selectEl) {
+  const applyBtn = document.getElementById('btn-wms-apply-status');
+  if (!applyBtn || !selectEl) return;
+  applyBtn.disabled = !selectEl.value;
+};
+
+if (!window._wmsMoreActionsMenuListenerAttached) {
+  window._wmsMoreActionsMenuListenerAttached = true;
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.wms-more-actions-wrapper')) {
+      window.closeWmsMoreActionsMenu();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      window.closeAllWmsBulkBarMenus();
     }
   });
 }
@@ -23721,12 +23951,15 @@ window.toggleWmsBulkLabelsMenu = function(e) {
   const toggleBtn = document.getElementById('btn-wms-bulk-labels-toggle');
   if (menu) {
     const isClosed = menu.style.display === 'none' || !menu.style.display;
+    if (isClosed) {
+      window.closeAllWmsBulkBarMenus('labels');
+    }
     menu.style.display = isClosed ? 'block' : 'none';
     if (arrowIcon) {
       arrowIcon.style.transform = isClosed ? 'rotate(180deg)' : 'rotate(0deg)';
     }
     if (toggleBtn) {
-      toggleBtn.style.background = isClosed ? '#1e40af' : '#1d4ed8';
+      toggleBtn.classList.toggle('is-open', isClosed);
     }
   }
 };
@@ -23737,7 +23970,7 @@ window.closeWmsBulkLabelsMenu = function() {
   const toggleBtn = document.getElementById('btn-wms-bulk-labels-toggle');
   if (menu) menu.style.display = 'none';
   if (arrowIcon) arrowIcon.style.transform = 'rotate(0deg)';
-  if (toggleBtn) toggleBtn.style.background = '#1d4ed8';
+  if (toggleBtn) toggleBtn.classList.remove('is-open');
 };
 
 if (!window._wmsBulkLabelsMenuListenerAttached) {
@@ -23751,17 +23984,6 @@ if (!window._wmsBulkLabelsMenuListenerAttached) {
 
 function renderWmsBulkActionsBar() {
   const selectedCount = window.wmsSelectedOrderIds.size;
-  const bulkPrintBtn = document.getElementById('wms-bulk-print-labels-btn');
-  const bulkPrintCount = document.getElementById('wms-bulk-labels-count');
-  if (bulkPrintBtn) {
-    if (selectedCount > 0) {
-      bulkPrintBtn.style.display = 'inline-flex';
-      if (bulkPrintCount) bulkPrintCount.textContent = selectedCount;
-    } else {
-      bulkPrintBtn.style.display = 'none';
-      if (window.closeWmsBulkLabelsMenu) window.closeWmsBulkLabelsMenu();
-    }
-  }
 
   const headerCopyBtn = document.getElementById('wms-copy-selected-ids-header-btn');
   if (headerCopyBtn) {
@@ -23769,123 +23991,264 @@ function renderWmsBulkActionsBar() {
   }
 
   const container = document.getElementById('wms-bulk-actions-container');
+  const controlBar = document.getElementById('wms-orders-control-bar');
+  const defaultBar = document.getElementById('wms-control-bar-default');
   if (!container) return;
   
   if (selectedCount === 0) {
+    if (window.closeAllWmsBulkBarMenus) window.closeAllWmsBulkBarMenus();
     container.innerHTML = '';
+    container.style.display = 'none';
+    if (defaultBar) defaultBar.style.display = 'flex';
+    if (controlBar) controlBar.classList.remove('is-bulk-active');
     if (window.updateWmsStickyHeaderPositions) window.updateWmsStickyHeaderPositions();
     return;
   }
+
+  if (window.closeWmsSyncMenu) window.closeWmsSyncMenu();
+  if (window.closeWmsRefreshMenu) window.closeWmsRefreshMenu();
+  if (defaultBar) defaultBar.style.display = 'none';
+  container.style.display = 'flex';
+  if (controlBar) controlBar.classList.add('is-bulk-active');
   
+  const prevSelectedStatus = document.getElementById('bulk-wms-status')?.value || '';
   const currentCopyMode = window.getWmsCopyNumbersMode();
   const currentCopySep = window.getWmsCopyNumbersSeparator();
+  const statusOptions = [
+    { value: 'En procesamiento', label: 'En procesamiento' },
+    { value: 'En preparación', label: 'En preparación' },
+    { value: 'Pickeado', label: 'Pickeado' },
+    { value: 'Listo para retiro', label: '🏪 Listo para retiro (Solo RETIRO)' },
+    { value: 'Despachado', label: 'Despachado' },
+    { value: 'Entregado', label: '🏁 Entregado (Finalizado)' },
+    { value: 'Incidencia', label: 'Incidencia' },
+    { value: 'Cancelado', label: 'Cancelado' },
+    { value: 'Archivado', label: 'Archivado' }
+  ];
+  const statusOptionsHtml = statusOptions
+    .map(opt => `<option value="${opt.value}"${prevSelectedStatus === opt.value ? ' selected' : ''}>${opt.label}</option>`)
+    .join('');
 
   container.innerHTML = `
-    <div class="bulk-actions-bar" style="background: var(--color-primary); color: #ffffff; padding: 0.75rem 1.25rem; border-radius: var(--radius-lg); display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3), 0 8px 10px -6px rgba(0, 0, 0, 0.2); animation: bulkSlideDown 0.2s ease; flex-wrap: wrap; gap: 1rem; border: 1px solid rgba(255, 255, 255, 0.2);">
-      <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
-        <i class="ri-checkbox-multiple-line" style="font-size: 1.25rem;"></i>
-        <span style="font-weight: 600; font-size: 0.9rem;">${selectedCount} pedidos seleccionados</span>
-        <button onclick="window.clearWmsSelection()" class="btn btn-outline" style="border-color: rgba(255,255,255,0.3); color: #ffffff; padding: 0.25rem 0.5rem; font-size: 0.75rem; background: transparent; cursor: pointer;">Limpiar</button>
+    <div class="wms-bulk-bar" role="toolbar" aria-label="Acciones masivas de pedidos">
+      <div class="wms-bulk-bar__cluster">
+        <!-- Contador compacto + limpiar -->
+        <div class="wms-bulk-count-pill" title="${selectedCount} pedido(s) seleccionado(s)">
+          <span class="wms-bulk-count-pill__dot"></span>
+          <span><strong>${selectedCount}</strong> sel.</span>
+          <button type="button" onclick="window.clearWmsSelection()" class="wms-bulk-clear-btn" title="Limpiar selección" aria-label="Limpiar selección">
+            <i class="ri-close-line"></i>
+          </button>
+        </div>
+
+        <span class="wms-bulk-divider" aria-hidden="true"></span>
+
+        <!-- Acción TOP: Cambiar estado WMS -->
+        <div class="wms-bulk-status-group">
+          <select id="bulk-wms-status" class="wms-bulk-select" aria-label="Cambiar estado WMS" onchange="window.onBulkWmsStatusSelectChange(this)">
+            <option value="" disabled${!prevSelectedStatus ? ' selected' : ''}>Cambiar estado...</option>
+            ${statusOptionsHtml}
+          </select>
+          <button id="btn-wms-apply-status" type="button" onclick="window.applyBulkWmsStatus()" class="wms-bulk-btn wms-bulk-btn--primary" ${!prevSelectedStatus ? 'disabled' : ''} title="Aplicar el estado WMS seleccionado a los pedidos marcados">
+            Aplicar
+          </button>
+        </div>
+
+        <span class="wms-bulk-divider" aria-hidden="true"></span>
+
+        <!-- Acciones principales (estilo uniforme neutro sobre Morado Stocka) -->
+        <div class="wms-copy-numbers-split-btn wms-bulk-split">
+          <button id="btn-wms-copy-numbers-main" type="button" onclick="window.copySelectedOrderNumbers(this)" class="wms-bulk-btn" title="${window.getWmsCopyNumbersTooltip(currentCopyMode, currentCopySep)}">
+            ${window.getWmsCopyNumbersMainButtonHtml(currentCopyMode, currentCopySep)}
+          </button>
+          <button id="btn-wms-copy-numbers-toggle" type="button" onclick="window.toggleWmsCopyNumbersMenu(event)" class="wms-bulk-btn wms-bulk-split__toggle" title="Opciones de formato de copia (prefijo, solo números, separador)" aria-label="Opciones de formato de copia">
+            <i class="ri-arrow-down-s-fill" id="wms-copy-numbers-arrow-icon" style="transition: transform 0.2s;"></i>
+          </button>
+          <div id="wms-copy-numbers-dropdown-menu" class="wms-bulk-dropdown wms-bulk-dropdown--wide">
+            ${window.buildWmsCopyNumbersDropdownHtml(currentCopyMode, currentCopySep)}
+          </div>
+        </div>
+
+        <!-- Split Button: Etiqueta Stocka Masiva (movido desde el Panel de Control) -->
+        <div id="wms-bulk-print-labels-btn" class="wms-bulk-labels-split-btn wms-bulk-split">
+          <button id="btn-wms-bulk-labels-main" type="button" onclick="window.showBulkShippingLabelModal()" class="wms-bulk-btn" title="Abrir configurador de Etiqueta Stocka Masiva (${selectedCount} seleccionados)">
+            <i class="ri-printer-line wms-bulk-icon--labels"></i><span>Etiquetas</span>
+          </button>
+          <button id="btn-wms-bulk-labels-toggle" type="button" onclick="window.toggleWmsBulkLabelsMenu(event)" class="wms-bulk-btn wms-bulk-split__toggle" title="Opciones rápidas: Imprimir directo o Descargar PDF" aria-label="Opciones rápidas de etiquetas">
+            <i class="ri-arrow-down-s-fill" id="wms-bulk-labels-arrow-icon" style="transition: transform 0.2s;"></i>
+          </button>
+          <div id="wms-bulk-labels-dropdown-menu" class="wms-bulk-dropdown" style="min-width: 300px;">
+            <div class="wms-bulk-dropdown__section">Etiquetas Stocka (${selectedCount})</div>
+            <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsBulkLabelsMenu(); window.quickPrintBulkShippingLabels();">
+              <i class="ri-flashlight-fill" style="color: #2563eb;"></i>
+              <span class="wms-bulk-dropdown__item-text">
+                <span class="wms-bulk-dropdown__item-title">Impresión Rápida (10x15 cm)</span>
+                <span class="wms-bulk-dropdown__item-desc">Envía directo a impresión sin abrir el modal.</span>
+              </span>
+              <span class="wms-bulk-dropdown__badge">Directo</span>
+            </button>
+            <div class="wms-bulk-dropdown__divider"></div>
+            <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsBulkLabelsMenu(); window.quickDownloadBulkShippingLabels();">
+              <i class="ri-file-download-line" style="color: #10b981;"></i>
+              <span class="wms-bulk-dropdown__item-text">
+                <span class="wms-bulk-dropdown__item-title">Descargar PDF Rápido (10x15 cm)</span>
+                <span class="wms-bulk-dropdown__item-desc">Descarga un PDF único con las etiquetas seleccionadas.</span>
+              </span>
+            </button>
+            <div class="wms-bulk-dropdown__divider"></div>
+            <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsBulkLabelsMenu(); window.showBulkShippingLabelModal();">
+              <i class="ri-equalizer-line" style="color: #6366f1;"></i>
+              <span class="wms-bulk-dropdown__item-text">
+                <span class="wms-bulk-dropdown__item-title">Configurar e Imprimir / Descargar...</span>
+                <span class="wms-bulk-dropdown__item-desc">Personaliza formato (10x15 o 5x5 cm), courier y comentarios.</span>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <button type="button" onclick="window.openBulkPrepPriorityModal()" class="wms-bulk-btn" title="Dar o quitar Prioridad de Preparación masivamente (destacar en Sistema Picker)">
+          <i class="ri-fire-fill wms-bulk-icon--danger"></i><span>Prioridad</span>
+        </button>
+
+        <button type="button" onclick="window.openBulkWmsHoldModal()" class="wms-bulk-btn" title="Establecer o liberar masivamente el estado EN ESPERA (bloquear avance a preparación)">
+          <i class="ri-pause-circle-line wms-bulk-icon--warning"></i><span>En Espera</span>
+        </button>
+
+        <!-- Par conectado: Agenda + Operador -->
+        <div class="wms-bulk-btn-group">
+          <button type="button" onclick="window.bulkSetWmsOrderAgenda()" class="wms-bulk-btn" title="Asignar agenda a los pedidos seleccionados">
+            <i class="ri-calendar-check-line"></i><span>Agenda</span>
+          </button>
+          <button type="button" onclick="window.bulkSetWmsOrderOperador()" class="wms-bulk-btn" title="Asignar operador logístico / courier a los pedidos seleccionados">
+            <i class="ri-truck-line"></i><span>Operador</span>
+          </button>
+        </div>
+
+        <button type="button" onclick="window.bulkSetWmsOrderBillingPeriod()" class="wms-bulk-btn" title="Asignar período de facturación a los pedidos seleccionados">
+          <i class="ri-price-tag-3-line"></i><span>Facturación</span>
+        </button>
+
+        <!-- Split Button Alpha (Automatizado + Excel Manual) -->
+        <div class="wms-alpha-split-btn wms-bulk-split">
+          <button id="btn-wms-alpha-main" type="button" onclick="window.bulkCreateLightDataLabels(this)" class="wms-bulk-btn" title="Crear etiquetas automáticamente en LightData (robot GitHub Actions)">
+            <i class="ri-barcode-box-line wms-bulk-icon--alpha"></i><span>Alpha</span>
+          </button>
+          <button id="btn-wms-alpha-toggle" type="button" onclick="window.toggleWmsAlphaMenu(event)" class="wms-bulk-btn wms-bulk-split__toggle" title="Opciones de Alpha (Crear etiquetas o descargar Excel manual)" aria-label="Opciones de Alpha">
+            <i class="ri-arrow-down-s-fill" id="wms-alpha-arrow-icon" style="transition: transform 0.2s;"></i>
+          </button>
+          <div id="wms-alpha-dropdown-menu" class="wms-bulk-dropdown wms-bulk-dropdown--right" style="min-width: 310px;">
+            <div class="wms-bulk-dropdown__section">Operador Alpha / LightData</div>
+            <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsAlphaMenu(); window.bulkCreateLightDataLabels(document.getElementById('btn-wms-alpha-main'));">
+              <i class="ri-play-circle-line"></i>
+              <span class="wms-bulk-dropdown__item-text">
+                <span class="wms-bulk-dropdown__item-title">Crear Etiquetas Automáticas</span>
+                <span class="wms-bulk-dropdown__item-desc">Dispara el robot para generar etiquetas directo en LightData.</span>
+              </span>
+            </button>
+            <div class="wms-bulk-dropdown__divider"></div>
+            <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsAlphaMenu(); window.bulkExportAlphaExcel(this);">
+              <i class="ri-file-excel-2-line"></i>
+              <span class="wms-bulk-dropdown__item-text">
+                <span class="wms-bulk-dropdown__item-title">Descargar Excel (Formato Alpha Manual)</span>
+                <span class="wms-bulk-dropdown__item-desc">Planilla oficial FORMATO ALPHA para carga manual de emergencia.</span>
+              </span>
+              <span class="wms-bulk-dropdown__badge">Manual</span>
+            </button>
+          </div>
+        </div>
       </div>
-      <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
-        <label style="font-size: 0.8rem; font-weight: 500;">Cambiar estado WMS a:</label>
-        <select id="bulk-wms-status" class="form-input" style="width: auto; padding: 0.25rem 0.5rem; font-size: 0.8rem; height: auto; margin: 0; background: var(--color-surface); color: var(--color-text-main); border: 1px solid var(--color-border);">
-          <option value="En procesamiento">En procesamiento</option>
-          <option value="En preparación">En preparación</option>
-          <option value="Pickeado">Pickeado</option>
-          <option value="Listo para retiro">🏪 Listo para retiro (Solo RETIRO)</option>
-          <option value="Despachado">Despachado</option>
-          <option value="Entregado">🏁 Entregado (Finalizado)</option>
-          <option value="Incidencia">Incidencia</option>
-          <option value="Cancelado">Cancelado</option>
-          <option value="Archivado">Archivado</option>
-        </select>
-        <button onclick="window.applyBulkWmsStatus()" class="btn btn-accent" style="background: var(--color-primary); color: white; font-weight: 600; padding: 0.25rem 0.75rem; font-size: 0.85rem; box-shadow: none; border: none; cursor: pointer; border-radius: var(--radius-sm);">Aplicar</button>
-        <button onclick="window.openBulkPrepPriorityModal()" class="btn" style="background: #dc2626; color: white; font-weight: 700; padding: 0.25rem 0.75rem; font-size: 0.82rem; border: 1px solid rgba(255,255,255,0.35); cursor: pointer; border-radius: var(--radius-sm); display: inline-flex; align-items: center; gap: 0.3rem; box-shadow: 0 2px 4px rgba(0,0,0,0.18);" title="Dar o quitar Prioridad de Preparación masivamente (destacar en la lista urgente del Sistema Picker)">
-          <i class="ri-fire-fill"></i> Prioridad Picker
-        </button>
-        <button onclick="window.openBulkWmsHoldModal()" class="btn" style="background: #d97706; color: white; font-weight: 700; padding: 0.25rem 0.75rem; font-size: 0.82rem; border: 1px solid rgba(255,255,255,0.35); cursor: pointer; border-radius: var(--radius-sm); display: inline-flex; align-items: center; gap: 0.3rem; box-shadow: 0 2px 4px rgba(0,0,0,0.18);" title="Establecer o liberar masivamente el estado EN ESPERA (bloquear avance a preparación) de los pedidos seleccionados">
-          <i class="ri-pause-circle-fill"></i> En Espera
-        </button>
-        <button onclick="window.openBulkShopifyStatusModal()" class="btn" style="background: #10b981; color: white; font-weight: 700; padding: 0.25rem 0.75rem; font-size: 0.82rem; border: 1px solid rgba(255,255,255,0.3); cursor: pointer; border-radius: var(--radius-sm); display: inline-flex; align-items: center; gap: 0.3rem; box-shadow: 0 2px 4px rgba(0,0,0,0.18);" title="Cambiar o sincronizar masivamente el estado en Shopify de los pedidos seleccionados">
-          <i class="ri-shopping-bag-3-line"></i> Estado Shopify
-        </button>
-        
-        <div style="display: flex; align-items: center; gap: 0.5rem; border-left: 1px solid rgba(255,255,255,0.2); padding-left: 0.5rem; margin-left: 0.5rem; flex-wrap: wrap;">
-          <!-- Botón Dual / Split para Copiar Números con Opciones -->
-          <div class="wms-copy-numbers-split-btn" style="position: relative; display: inline-flex; vertical-align: middle; box-shadow: 0 2px 4px rgba(0,0,0,0.15); border-radius: var(--radius-sm);">
-            <button id="btn-wms-copy-numbers-main" onclick="window.copySelectedOrderNumbers(this)" class="btn" style="background: #0284c7; color: white; border: none; font-weight: 600; padding: 0.25rem 0.65rem; font-size: 0.85rem; cursor: pointer; border-top-right-radius: 0; border-bottom-right-radius: 0; border-top-left-radius: var(--radius-sm); border-bottom-left-radius: var(--radius-sm); display: inline-flex; align-items: center; gap: 0.35rem; transition: background 0.15s;" onmouseover="this.style.background='#0369a1'" onmouseout="this.style.background='#0284c7'" title="${window.getWmsCopyNumbersTooltip(currentCopyMode, currentCopySep)}">
-              ${window.getWmsCopyNumbersMainButtonHtml(currentCopyMode, currentCopySep)}
+
+      <!-- Menú "Más" para acciones de menor frecuencia y en desuso -->
+      <div class="wms-bulk-bar__cluster wms-bulk-bar__cluster--right">
+        <div class="wms-more-actions-wrapper" style="position: relative; display: inline-flex;">
+          <button id="btn-wms-more-actions-toggle" type="button" onclick="window.toggleWmsMoreActionsMenu(event)" class="wms-bulk-btn" title="Más acciones masivas">
+            <i class="ri-more-2-fill"></i>
+            <span>Más</span>
+            <i class="ri-arrow-down-s-fill" id="wms-more-actions-arrow-icon" style="transition: transform 0.2s;"></i>
+          </button>
+          <div id="wms-more-actions-dropdown-menu" class="wms-bulk-dropdown wms-bulk-dropdown--right" style="min-width: 285px;">
+            <div class="wms-bulk-dropdown__section">Logística y pedidos</div>
+            <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsMoreActionsMenu(); window.bulkSetWmsOrderPickingInfo();">
+              <i class="ri-edit-line"></i>
+              <span class="wms-bulk-dropdown__item-text">
+                <span class="wms-bulk-dropdown__item-title">Picking</span>
+                <span class="wms-bulk-dropdown__item-desc">Sucursal, agenda y fecha de preparación</span>
+              </span>
             </button>
-            <button id="btn-wms-copy-numbers-toggle" type="button" onclick="window.toggleWmsCopyNumbersMenu(event)" class="btn" style="background: #0369a1; color: white; border: none; border-left: 1px solid rgba(255,255,255,0.25); font-weight: 600; padding: 0.25rem 0.5rem; font-size: 0.8rem; cursor: pointer; border-top-left-radius: 0; border-bottom-left-radius: 0; border-top-right-radius: var(--radius-sm); border-bottom-right-radius: var(--radius-sm); display: inline-flex; align-items: center; justify-content: center; gap: 0.2rem; transition: background 0.15s;" onmouseover="this.style.background='#075985'" onmouseout="if(document.getElementById('wms-copy-numbers-dropdown-menu')?.style.display !== 'block'){ this.style.background='#0369a1'; }" title="Desplegar opciones de formato (con prefijo, sin prefijo, solo números; por línea o separado por coma)">
-              <span>Opciones</span>
-              <i class="ri-arrow-down-s-fill" id="wms-copy-numbers-arrow-icon" style="font-size: 0.85rem; transition: transform 0.2s;"></i>
+            <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsMoreActionsMenu(); window.bulkSetWmsOrderCategoria();">
+              <i class="ri-arrow-left-right-line"></i>
+              <span class="wms-bulk-dropdown__item-text">
+                <span class="wms-bulk-dropdown__item-title">Categoría</span>
+                <span class="wms-bulk-dropdown__item-desc">Distribución, Retiro o Logística Inversa</span>
+              </span>
             </button>
-            <div id="wms-copy-numbers-dropdown-menu" style="display: none; position: absolute; top: calc(100% + 6px); left: 0; background: var(--color-surface, #ffffff); border: 1.5px solid #0284c7; border-radius: 10px; box-shadow: 0 12px 30px -4px rgba(2, 132, 199, 0.35), 0 6px 12px -2px rgba(0, 0, 0, 0.15); z-index: 1050; min-width: 375px; max-width: 95vw; padding: 0.45rem 0; text-align: left; color: var(--color-text-main, #1f2937);">
-              ${window.buildWmsCopyNumbersDropdownHtml(currentCopyMode, currentCopySep)}
-            </div>
+            <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsMoreActionsMenu(); window.bulkSetWmsOrderStockWarehouse();">
+              <i class="ri-archive-line"></i>
+              <span class="wms-bulk-dropdown__item-text">
+                <span class="wms-bulk-dropdown__item-title">Bodega Stock</span>
+                <span class="wms-bulk-dropdown__item-desc">Cambiar bodega de descuento y cuadrar kardex</span>
+              </span>
+            </button>
+            <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsMoreActionsMenu(); window.bulkVerifySelectedOrdersAddresses();">
+              <i class="ri-map-pin-user-line"></i>
+              <span class="wms-bulk-dropdown__item-text">
+                <span class="wms-bulk-dropdown__item-title">Verificar Direcciones</span>
+                <span class="wms-bulk-dropdown__item-desc">Validar con IA + Google Maps antes de etiquetar</span>
+              </span>
+            </button>
+
+            <div class="wms-bulk-dropdown__divider"></div>
+            <div class="wms-bulk-dropdown__section">Integraciones y datos</div>
+            <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsMoreActionsMenu(); window.openBulkShopifyStatusModal();">
+              <i class="ri-shopping-bag-3-line"></i>
+              <span class="wms-bulk-dropdown__item-text">
+                <span class="wms-bulk-dropdown__item-title">Estado Shopify</span>
+                <span class="wms-bulk-dropdown__item-desc">Cambiar o sincronizar estado en Shopify</span>
+              </span>
+            </button>
+            <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsMoreActionsMenu(); window.bulkSyncLightDataTracking(null);">
+              <i class="ri-radar-line" style="color: #7117eb;"></i>
+              <span class="wms-bulk-dropdown__item-text">
+                <span class="wms-bulk-dropdown__item-title">Sincronizar LightData</span>
+                <span class="wms-bulk-dropdown__item-desc">Vincular trackings LightData para seleccionados</span>
+              </span>
+            </button>
+            <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsMoreActionsMenu(); window.bulkSyncEnviameTracking(null);">
+              <i class="ri-truck-line" style="color: #ea580c;"></i>
+              <span class="wms-bulk-dropdown__item-text">
+                <span class="wms-bulk-dropdown__item-title">Sincronizar Envíame</span>
+                <span class="wms-bulk-dropdown__item-desc">Consultar API Envíame para seleccionados</span>
+              </span>
+            </button>
+            <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsMoreActionsMenu(); window.previewAndCopyExportData();">
+              <i class="ri-file-copy-2-line"></i>
+              <span class="wms-bulk-dropdown__item-text">
+                <span class="wms-bulk-dropdown__item-title">Previsualizar / Copiar</span>
+                <span class="wms-bulk-dropdown__item-desc">Ver y copiar datos en formato planilla</span>
+              </span>
+            </button>
+
+            <div class="wms-bulk-dropdown__divider"></div>
+            <div class="wms-bulk-dropdown__section">Otras acciones</div>
+            <button type="button" class="wms-bulk-dropdown__item wms-bulk-dropdown__item--muted" onclick="window.closeWmsMoreActionsMenu(); window.wmsCreateManifestFromSelected();">
+              <i class="ri-file-paper-2-line"></i>
+              <span class="wms-bulk-dropdown__item-text">
+                <span class="wms-bulk-dropdown__item-title">Crear Manifiesto</span>
+              </span>
+            </button>
+            <button type="button" class="wms-bulk-dropdown__item wms-bulk-dropdown__item--muted" onclick="window.closeWmsMoreActionsMenu(); window.exportAdminShopifyOrdersCsv();">
+              <i class="ri-download-2-line"></i>
+              <span class="wms-bulk-dropdown__item-text">
+                <span class="wms-bulk-dropdown__item-title">Exportar CSV</span>
+              </span>
+            </button>
+            <button type="button" class="wms-bulk-dropdown__item wms-bulk-dropdown__item--muted" onclick="window.closeWmsMoreActionsMenu(); window.markAdminOrdersAsExported();">
+              <i class="ri-check-double-line"></i>
+              <span class="wms-bulk-dropdown__item-text">
+                <span class="wms-bulk-dropdown__item-title">Marcar Exportado</span>
+              </span>
+            </button>
           </div>
-          <button onclick="window.wmsCreateManifestFromSelected()" class="btn" style="background: #2563eb; color: white; border: none; font-weight: 600; padding: 0.25rem 0.75rem; font-size: 0.85rem; cursor: pointer; border-radius: var(--radius-sm); display: flex; align-items: center; gap: 0.25rem; box-shadow: 0 2px 4px rgba(0,0,0,0.15);" title="Crear manifiesto de retiro con los pedidos seleccionados">
-            <i class="ri-file-paper-2-line"></i> Crear Manifiesto
-          </button>
-          <button onclick="window.bulkSetWmsOrderAgenda()" class="btn" style="background: #ff9800; color: white; border: none; font-weight: 600; padding: 0.25rem 0.75rem; font-size: 0.85rem; cursor: pointer; border-radius: var(--radius-sm); display: flex; align-items: center; gap: 0.25rem;" title="Asignar agenda a los pedidos seleccionados">
-            <i class="ri-calendar-check-line"></i> Agenda
-          </button>
-          <button onclick="window.bulkSetWmsOrderOperador()" class="btn" style="background: #00bcd4; color: white; border: none; font-weight: 600; padding: 0.25rem 0.75rem; font-size: 0.85rem; cursor: pointer; border-radius: var(--radius-sm); display: flex; align-items: center; gap: 0.25rem;" title="Asignar operador logístico / courier a los pedidos seleccionados">
-            <i class="ri-truck-line"></i> Operador
-          </button>
-          <button onclick="window.bulkSetWmsOrderCategoria()" class="btn" style="background: #7e22ce; color: white; border: none; font-weight: 600; padding: 0.25rem 0.75rem; font-size: 0.85rem; cursor: pointer; border-radius: var(--radius-sm); display: flex; align-items: center; gap: 0.25rem;" title="Asignar categoría de entrega (Distribución, Retiro o Logística Inversa)">
-            <i class="ri-arrow-left-right-line"></i> Categoría
-          </button>
-          <button onclick="window.bulkSetWmsOrderPickingInfo()" class="btn" style="background: #6366f1; color: white; border: none; font-weight: 600; padding: 0.25rem 0.75rem; font-size: 0.85rem; cursor: pointer; border-radius: var(--radius-sm); display: flex; align-items: center; gap: 0.25rem;" title="Asignar sucursal, agenda y fecha de preparación completa">
-            <i class="ri-edit-line"></i> Picking
-          </button>
-          <button onclick="window.bulkSetWmsOrderStockWarehouse()" class="btn" style="background: #059669; color: white; border: none; font-weight: 600; padding: 0.25rem 0.75rem; font-size: 0.85rem; cursor: pointer; border-radius: var(--radius-sm); display: flex; align-items: center; gap: 0.25rem; box-shadow: 0 2px 4px rgba(0,0,0,0.15);" title="Cambiar bodega de descuento de stock de los pedidos seleccionados y cuadrar kardex/inventarios">
-            <i class="ri-archive-line"></i> Bodega Stock
-          </button>
-          <!-- Botón Split / Desplegable Alpha (Automatizado + Descarga Excel Manual) -->
-          <div class="wms-alpha-split-btn" style="position: relative; display: inline-flex; vertical-align: middle; box-shadow: 0 2px 4px rgba(0,0,0,0.15); border-radius: var(--radius-sm);">
-            <button id="btn-wms-alpha-main" onclick="window.bulkCreateLightDataLabels(this)" class="btn" style="background: #e91e63; color: white; border: none; font-weight: 600; padding: 0.25rem 0.65rem; font-size: 0.85rem; cursor: pointer; border-top-right-radius: 0; border-bottom-right-radius: 0; border-top-left-radius: var(--radius-sm); border-bottom-left-radius: var(--radius-sm); display: inline-flex; align-items: center; gap: 0.25rem; transition: background 0.15s;" onmouseover="this.style.background='#d81b60'" onmouseout="this.style.background='#e91e63'" title="Crear etiquetas automáticamente en LightData (robot GitHub Actions)">
-              <i class="ri-barcode-box-line"></i>
-              <span>Alpha</span>
-            </button>
-            <button id="btn-wms-alpha-toggle" type="button" onclick="window.toggleWmsAlphaMenu(event)" class="btn" style="background: #c2185b; color: white; border: none; border-left: 1px solid rgba(255,255,255,0.3); font-weight: 600; padding: 0.25rem 0.45rem; font-size: 0.8rem; cursor: pointer; border-top-left-radius: 0; border-bottom-left-radius: 0; border-top-right-radius: var(--radius-sm); border-bottom-right-radius: var(--radius-sm); display: inline-flex; align-items: center; justify-content: center; transition: background 0.15s;" onmouseover="this.style.background='#ad1457'" onmouseout="if(document.getElementById('wms-alpha-dropdown-menu')?.style.display !== 'block'){ this.style.background='#c2185b'; }" title="Opciones de Alpha (Crear etiquetas o descargar Excel manual)">
-              <i class="ri-arrow-down-s-fill" id="wms-alpha-arrow-icon" style="font-size: 0.85rem; transition: transform 0.2s;"></i>
-            </button>
-            <div id="wms-alpha-dropdown-menu" style="display: none; position: absolute; top: calc(100% + 6px); left: 0; background: var(--color-surface, #ffffff); border: 1.5px solid #e91e63; border-radius: 10px; box-shadow: 0 12px 30px -4px rgba(233, 30, 99, 0.35), 0 6px 12px -2px rgba(0, 0, 0, 0.15); z-index: 1050; min-width: 320px; max-width: 95vw; padding: 0.45rem 0; text-align: left; color: var(--color-text-main, #1f2937);">
-              <div style="padding: 0.45rem 0.85rem; font-size: 0.72rem; font-weight: 700; color: #e91e63; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid var(--color-border); display: flex; align-items: center; justify-content: space-between;">
-                <span><i class="ri-barcode-box-line"></i> Operador Alpha / LightData</span>
-                <span style="font-size: 0.65rem; background: rgba(233, 30, 99, 0.1); color: #e91e63; padding: 0.1rem 0.35rem; border-radius: 4px; font-weight: 700;">2 opciones</span>
-              </div>
-              <a href="#" onclick="event.preventDefault(); window.closeWmsAlphaMenu(); window.bulkCreateLightDataLabels(document.getElementById('btn-wms-alpha-main'));" style="display: flex; flex-direction: column; padding: 0.6rem 0.85rem; text-decoration: none; color: var(--color-text-main, #1f2937); transition: background 0.15s;" onmouseover="this.style.background='rgba(233, 30, 99, 0.08)'" onmouseout="this.style.background='transparent'">
-                <div style="display: flex; align-items: center; gap: 0.45rem; font-weight: 700; font-size: 0.84rem; color: #e91e63;">
-                  <i class="ri-play-circle-line" style="color: #e91e63; font-size: 1.1rem;"></i>
-                  <span>Crear Etiquetas Automáticas (Sistema Actual)</span>
-                </div>
-                <span style="font-size: 0.73rem; color: var(--color-text-muted, #64748b); margin-top: 0.2rem; line-height: 1.3;">Dispara el robot en GitHub Actions para generar las etiquetas directamente en LightData.</span>
-              </a>
-              <a href="#" onclick="event.preventDefault(); window.closeWmsAlphaMenu(); window.bulkExportAlphaExcel(this);" style="display: flex; flex-direction: column; padding: 0.6rem 0.85rem; text-decoration: none; color: var(--color-text-main, #1f2937); transition: background 0.15s; border-top: 1px solid var(--color-border);" onmouseover="this.style.background='rgba(16, 185, 129, 0.08)'" onmouseout="this.style.background='transparent'">
-                <div style="display: flex; align-items: center; gap: 0.45rem; font-weight: 700; font-size: 0.84rem; color: #059669;">
-                  <i class="ri-file-excel-2-line" style="color: #10b981; font-size: 1.1rem;"></i>
-                  <span>Crear y Descargar Excel (Formato Alpha Manual)</span>
-                  <span style="background: rgba(16, 185, 129, 0.15); color: #059669; font-size: 0.65rem; padding: 0.1rem 0.4rem; border-radius: 99px; font-weight: 700; margin-left: auto;">Emergencia</span>
-                </div>
-                <span style="font-size: 0.73rem; color: var(--color-text-muted, #64748b); margin-top: 0.2rem; line-height: 1.3;">Descarga la tabla Excel oficial (<code>FORMATO ALPHA</code>) para subir pedidos manualmente en LightData en casos de emergencia o caída de API.</span>
-              </a>
-            </div>
-          </div>
-          <button onclick="window.bulkVerifySelectedOrdersAddresses()" class="btn" style="background: linear-gradient(135deg, #7c3aed, #2563eb); color: white; border: none; font-weight: 600; padding: 0.25rem 0.7rem; font-size: 0.85rem; cursor: pointer; border-radius: var(--radius-sm); display: flex; align-items: center; gap: 0.25rem; box-shadow: 0 2px 4px rgba(0,0,0,0.15);" title="Verificar direcciones seleccionadas con IA (Gemini) + Google Maps y detectar errores antes de etiquetar">
-            <i class="ri-map-pin-user-line"></i> Verificar Dir.
-          </button>
-          <button onclick="window.bulkSetWmsOrderBillingPeriod()" class="btn" style="background: #9c27b0; color: white; border: none; font-weight: 600; padding: 0.25rem 0.75rem; font-size: 0.85rem; cursor: pointer; border-radius: var(--radius-sm); display: flex; align-items: center; gap: 0.25rem;">
-            <i class="ri-price-tag-3-line"></i> Facturación
-          </button>
-          <button onclick="window.exportAdminShopifyOrdersCsv()" class="btn" style="background: #96bf48; color: white; border: none; font-weight: 600; padding: 0.25rem 0.75rem; font-size: 0.85rem; cursor: pointer; border-radius: var(--radius-sm); display: flex; align-items: center; gap: 0.25rem;">
-            <i class="ri-download-2-line"></i> Exportar CSV
-          </button>
-          <button onclick="window.markAdminOrdersAsExported()" class="btn" style="background: transparent; color: white; border: 1px solid rgba(255,255,255,0.4); font-weight: 600; padding: 0.25rem 0.75rem; font-size: 0.85rem; cursor: pointer; border-radius: var(--radius-sm); display: flex; align-items: center; gap: 0.25rem;">
-            <i class="ri-check-double-line"></i> Marcar Exportado
-          </button>
         </div>
       </div>
     </div>
@@ -25719,7 +26082,21 @@ window.forceSendDeferredOrdersToPicker = async function(deferredOrders) {
 };
 
 window.applyBulkWmsStatus = async function() {
-  const newStatus = document.getElementById('bulk-wms-status').value;
+  const statusEl = document.getElementById('bulk-wms-status');
+  const newStatus = statusEl ? statusEl.value : '';
+  if (!newStatus) {
+    if (typeof Swal !== 'undefined') {
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'info',
+        title: 'Selecciona primero un estado WMS',
+        showConfirmButton: false,
+        timer: 2000
+      });
+    }
+    return;
+  }
   let ids = Array.from(window.wmsSelectedOrderIds);
   if (ids.length === 0) return;
 
