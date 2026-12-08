@@ -236,16 +236,19 @@ serve(async (req) => {
       } catch (err: any) {
         console.error(`Error procesando item ${item.id} (Orden: ${item.order_id}):`, err.message);
 
-        const isForbidden = err.message.includes("403") || err.message.includes("scope");
-        const newStatus = isForbidden 
-          ? "needs_reauth" 
-          : (item.attempts + 1 >= (item.max_attempts || 5) ? "failed" : "pending");
+        const errMsg = String(err.message || err);
+        const isIpRestriction = /IP restrictions/i.test(errMsg);
+        const isForbidden = !isIpRestriction && (errMsg.includes("403") || errMsg.toLowerCase().includes("scope"));
+        const maxAttempts = isIpRestriction ? Math.max(item.max_attempts || 5, 10) : (item.max_attempts || 5);
+        const newStatus = isForbidden
+          ? "needs_reauth"
+          : (item.attempts + 1 >= maxAttempts ? "failed" : "pending");
 
         await supabase
           .from("shopify_fulfillment_queue")
           .update({
             status: newStatus,
-            last_error: err.message,
+            last_error: errMsg,
             updated_at: new Date().toISOString()
           })
           .eq("id", item.id);
@@ -254,11 +257,11 @@ serve(async (req) => {
           .from("orders")
           .update({
             shopify_fulfillment_status: "error",
-            shopify_sync_last_error: err.message
+            shopify_sync_last_error: errMsg
           })
           .eq("id", item.order_id);
 
-        results.push({ id: item.id, status: newStatus, error: err.message });
+        results.push({ id: item.id, status: newStatus, error: errMsg });
       }
     }
 
@@ -292,100 +295,115 @@ async function handleSetInProgress(item: any, integration: any) {
   let alreadyFulfilled = false;
 
   // 1. Cambiar estado nativo del FulfillmentOrder a IN_PROGRESS ("En curso") en Shopify
-  try {
-    const foUrl = `https://${shop}/admin/api/2024-04/orders/${shopifyOrderId}/fulfillment_orders.json`;
-    const foRes = await shopifyFetch(foUrl, {
+  const foUrl = `https://${shop}/admin/api/2024-04/orders/${shopifyOrderId}/fulfillment_orders.json`;
+  const foRes = await shopifyFetch(foUrl, {
+    headers: {
+      "X-Shopify-Access-Token": token,
+      "Content-Type": "application/json"
+    }
+  });
+
+  if (!foRes.ok) {
+    const errText = await foRes.text();
+    const isMissingFoScope =
+      foRes.status === 403 &&
+      !/IP restrictions/i.test(errText) &&
+      Array.isArray(integration.granted_scopes) &&
+      !integration.granted_scopes.includes("write_merchant_managed_fulfillment_orders");
+    if (!isMissingFoScope) {
+      throw new Error(`Shopify API error consultando fulfillment_orders en set_in_progress [HTTP ${foRes.status}]: ${errText}`);
+    }
+    console.warn(`[SetInProgress] Sin scope de fulfillment_orders para orden ${shopifyOrderId}, continuando con tag.`);
+  } else {
+    const foData = await foRes.json();
+    const fulfillmentOrders = foData.fulfillment_orders || [];
+    const openFos = fulfillmentOrders.filter((fo: any) => fo.status === "open");
+
+    if (openFos.length > 0) {
+      const progressMutation = `
+        mutation fulfillmentOrderReportProgress($id: ID!, $progressReport: FulfillmentOrderReportProgressInput) {
+          fulfillmentOrderReportProgress(id: $id, progressReport: $progressReport) {
+            fulfillmentOrder { id status }
+            userErrors { field message }
+          }
+        }
+      `;
+      for (const fo of openFos) {
+        const gqlRes = await shopifyFetch(`https://${shop}/admin/api/2026-04/graphql.json`, {
+          method: "POST",
+          headers: {
+            "X-Shopify-Access-Token": token,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            query: progressMutation,
+            variables: {
+              id: `gid://shopify/FulfillmentOrder/${fo.id}`,
+              progressReport: {
+                reasonNotes: "Pedido en preparación en Stocka WMS"
+              }
+            }
+          })
+        });
+        if (!gqlRes.ok) {
+          const gqlErrText = await gqlRes.text();
+          throw new Error(`Shopify GraphQL error en set_in_progress para FO ${fo.id} [HTTP ${gqlRes.status}]: ${gqlErrText}`);
+        }
+        const gqlData = await gqlRes.json();
+        if (Array.isArray(gqlData?.errors) && gqlData.errors.length > 0) {
+          throw new Error(`Shopify GraphQL errors en set_in_progress para FO ${fo.id}: ${JSON.stringify(gqlData.errors)}`);
+        }
+        const userErrors = gqlData?.data?.fulfillmentOrderReportProgress?.userErrors || [];
+        if (userErrors.length > 0) {
+          console.warn(`[SetInProgress] Aviso GraphQL en FO ${fo.id}:`, JSON.stringify(userErrors));
+        } else {
+          console.log(`✅ [SetInProgress] FO ${fo.id} de orden ${shopifyOrderId} pasado nativamente a IN_PROGRESS ("En curso").`);
+        }
+      }
+    } else if (fulfillmentOrders.length > 0 && fulfillmentOrders.every((fo: any) => fo.status === "closed")) {
+      alreadyFulfilled = true;
+    }
+  }
+
+  // 2. Obtener tags actuales de la orden para añadir etiqueta visual
+  if (!alreadyFulfilled) {
+    const orderRes = await shopifyFetch(`https://${shop}/admin/api/2024-04/orders/${shopifyOrderId}.json?fields=id,tags,fulfillment_status`, {
       headers: {
         "X-Shopify-Access-Token": token,
         "Content-Type": "application/json"
       }
     });
 
-    if (foRes.ok) {
-      const foData = await foRes.json();
-      const fulfillmentOrders = foData.fulfillment_orders || [];
-      const openFos = fulfillmentOrders.filter((fo: any) => fo.status === "open");
-
-      if (openFos.length > 0) {
-        const progressMutation = `
-          mutation fulfillmentOrderReportProgress($id: ID!, $progressReport: FulfillmentOrderReportProgressInput) {
-            fulfillmentOrderReportProgress(id: $id, progressReport: $progressReport) {
-              fulfillmentOrder { id status }
-              userErrors { field message }
-            }
-          }
-        `;
-        for (const fo of openFos) {
-          const gqlRes = await shopifyFetch(`https://${shop}/admin/api/2026-04/graphql.json`, {
-            method: "POST",
-            headers: {
-              "X-Shopify-Access-Token": token,
-              "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-              query: progressMutation,
-              variables: {
-                id: `gid://shopify/FulfillmentOrder/${fo.id}`,
-                progressReport: {
-                  reasonNotes: "Pedido en preparación en Stocka WMS"
-                }
-              }
-            })
-          });
-          if (gqlRes.ok) {
-            const gqlData = await gqlRes.json();
-            const userErrors = gqlData?.data?.fulfillmentOrderReportProgress?.userErrors || [];
-            if (userErrors.length > 0) {
-              console.warn(`[SetInProgress] Aviso GraphQL en FO ${fo.id}:`, JSON.stringify(userErrors));
-            } else {
-              console.log(`✅ [SetInProgress] FO ${fo.id} de orden ${shopifyOrderId} pasado nativamente a IN_PROGRESS ("En curso").`);
-            }
-          }
-        }
-      } else if (fulfillmentOrders.length > 0 && fulfillmentOrders.every((fo: any) => fo.status === "closed")) {
-        alreadyFulfilled = true;
-      }
+    if (!orderRes.ok) {
+      const errText = await orderRes.text();
+      throw new Error(`Shopify API error consultando orden en set_in_progress [HTTP ${orderRes.status}]: ${errText}`);
     }
-  } catch (foErr) {
-    console.warn(`Aviso al reportar progreso de FulfillmentOrder en orden ${shopifyOrderId}:`, foErr);
-  }
 
-  // 2. Obtener tags actuales de la orden para añadir etiqueta visual
-  if (!alreadyFulfilled) {
-    try {
-      const orderRes = await shopifyFetch(`https://${shop}/admin/api/2024-04/orders/${shopifyOrderId}.json?fields=id,tags,fulfillment_status`, {
-        headers: {
-          "X-Shopify-Access-Token": token,
-          "Content-Type": "application/json"
-        }
-      });
-
-      if (orderRes.ok) {
-        const orderData = await orderRes.json();
-        if (orderData.order?.fulfillment_status === "fulfilled") {
-          alreadyFulfilled = true;
-        } else {
-          const currentTags = orderData.order?.tags || "";
-          if (!currentTags.includes("Stocka: En Preparación")) {
-            const newTags = currentTags ? `${currentTags}, Stocka: En Preparación` : "Stocka: En Preparación";
-            await shopifyFetch(`https://${shop}/admin/api/2024-04/orders/${shopifyOrderId}.json`, {
-              method: "PUT",
-              headers: {
-                "X-Shopify-Access-Token": token,
-                "Content-Type": "application/json"
-              },
-              body: JSON.stringify({
-                order: {
-                  id: shopifyOrderId,
-                  tags: newTags
-                }
-              })
-            });
-          }
+    const orderData = await orderRes.json();
+    if (orderData.order?.fulfillment_status === "fulfilled") {
+      alreadyFulfilled = true;
+    } else {
+      const currentTags = orderData.order?.tags || "";
+      if (!currentTags.includes("Stocka: En Preparación")) {
+        const newTags = currentTags ? `${currentTags}, Stocka: En Preparación` : "Stocka: En Preparación";
+        const putRes = await shopifyFetch(`https://${shop}/admin/api/2024-04/orders/${shopifyOrderId}.json`, {
+          method: "PUT",
+          headers: {
+            "X-Shopify-Access-Token": token,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            order: {
+              id: shopifyOrderId,
+              tags: newTags
+            }
+          })
+        });
+        if (!putRes.ok) {
+          const putErrText = await putRes.text();
+          throw new Error(`Shopify API error actualizando tag en set_in_progress [HTTP ${putRes.status}]: ${putErrText}`);
         }
       }
-    } catch (tagErr) {
-      console.warn(`Aviso al actualizar tags en orden ${shopifyOrderId}:`, tagErr);
     }
   }
 
@@ -420,107 +438,121 @@ async function handleSetReadyForPickup(item: any, integration: any) {
   let alreadyFulfilled = false;
 
   // 1. Obtener fulfillment_orders abiertos para marcarlos como preparados para retiro
-  try {
-    const foUrl = `https://${shop}/admin/api/2024-04/orders/${shopifyOrderId}/fulfillment_orders.json`;
-    const foRes = await shopifyFetch(foUrl, {
+  const foUrl = `https://${shop}/admin/api/2024-04/orders/${shopifyOrderId}/fulfillment_orders.json`;
+  const foRes = await shopifyFetch(foUrl, {
+    headers: {
+      "X-Shopify-Access-Token": token,
+      "Content-Type": "application/json"
+    }
+  });
+
+  if (!foRes.ok) {
+    const errText = await foRes.text();
+    const isMissingFoScope =
+      foRes.status === 403 &&
+      !/IP restrictions/i.test(errText) &&
+      Array.isArray(integration.granted_scopes) &&
+      !integration.granted_scopes.includes("write_merchant_managed_fulfillment_orders");
+    if (!isMissingFoScope) {
+      throw new Error(`Shopify API error consultando fulfillment_orders en set_ready_for_pickup [HTTP ${foRes.status}]: ${errText}`);
+    }
+  } else {
+    const foData = await foRes.json();
+    const fulfillmentOrders = foData.fulfillment_orders || [];
+    const openFulfillmentOrders = fulfillmentOrders.filter((fo: any) =>
+      fo.status === "open" || fo.status === "in_progress"
+    );
+
+    if (openFulfillmentOrders.length > 0) {
+      const lineItemsByFulfillmentOrder = openFulfillmentOrders.map((fo: any) => ({
+        fulfillmentOrderId: `gid://shopify/FulfillmentOrder/${fo.id}`
+      }));
+
+      const graphqlQuery = `
+        mutation fulfillmentOrderLineItemsPreparedForPickup($input: FulfillmentOrderLineItemsPreparedForPickupInput!) {
+          fulfillmentOrderLineItemsPreparedForPickup(input: $input) {
+            userErrors {
+              field
+              message
+            }
+          }
+        }
+      `;
+
+      const gqlRes = await shopifyFetch(`https://${shop}/admin/api/2024-04/graphql.json`, {
+        method: "POST",
+        headers: {
+          "X-Shopify-Access-Token": token,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          query: graphqlQuery,
+          variables: {
+            input: {
+              lineItemsByFulfillmentOrder
+            }
+          }
+        })
+      });
+
+      if (!gqlRes.ok) {
+        const gqlErrText = await gqlRes.text();
+        throw new Error(`Shopify GraphQL error en set_ready_for_pickup [HTTP ${gqlRes.status}]: ${gqlErrText}`);
+      }
+      const gqlData = await gqlRes.json();
+      if (Array.isArray(gqlData?.errors) && gqlData.errors.length > 0) {
+        throw new Error(`Shopify GraphQL errors en set_ready_for_pickup: ${JSON.stringify(gqlData.errors)}`);
+      }
+      const userErrors = gqlData?.data?.fulfillmentOrderLineItemsPreparedForPickup?.userErrors || [];
+      if (userErrors.length > 0) {
+        console.warn(`[ReadyForPickup] Aviso GraphQL en orden ${shopifyOrderId} (posible retiro configurado como tarifa de envío estándar):`, JSON.stringify(userErrors));
+      } else {
+        console.log(`✅ [ReadyForPickup] Orden ${shopifyOrderId} marcada nativamente como 'Listo para retirar' en Shopify.`);
+      }
+    } else if (fulfillmentOrders.length > 0 && fulfillmentOrders.every((fo: any) => fo.status === "closed")) {
+      alreadyFulfilled = true;
+    }
+  }
+
+  // 2. Agregar etiqueta visual "Stocka: Listo para Retiro" en la orden de Shopify (si no está ya preparada)
+  if (!alreadyFulfilled) {
+    const orderRes = await shopifyFetch(`https://${shop}/admin/api/2024-04/orders/${shopifyOrderId}.json?fields=id,tags,fulfillment_status`, {
       headers: {
         "X-Shopify-Access-Token": token,
         "Content-Type": "application/json"
       }
     });
 
-    if (foRes.ok) {
-      const foData = await foRes.json();
-      const fulfillmentOrders = foData.fulfillment_orders || [];
-      const openFulfillmentOrders = fulfillmentOrders.filter((fo: any) =>
-        fo.status === "open" || fo.status === "in_progress"
-      );
+    if (!orderRes.ok) {
+      const errText = await orderRes.text();
+      throw new Error(`Shopify API error consultando orden en set_ready_for_pickup [HTTP ${orderRes.status}]: ${errText}`);
+    }
 
-      if (openFulfillmentOrders.length > 0) {
-        const lineItemsByFulfillmentOrder = openFulfillmentOrders.map((fo: any) => ({
-          fulfillmentOrderId: `gid://shopify/FulfillmentOrder/${fo.id}`
-        }));
-
-        const graphqlQuery = `
-          mutation fulfillmentOrderLineItemsPreparedForPickup($input: FulfillmentOrderLineItemsPreparedForPickupInput!) {
-            fulfillmentOrderLineItemsPreparedForPickup(input: $input) {
-              userErrors {
-                field
-                message
-              }
-            }
-          }
-        `;
-
-        const gqlRes = await shopifyFetch(`https://${shop}/admin/api/2024-04/graphql.json`, {
-          method: "POST",
+    const orderData = await orderRes.json();
+    if (orderData.order?.fulfillment_status === "fulfilled") {
+      alreadyFulfilled = true;
+    } else {
+      const currentTags = orderData.order?.tags || "";
+      if (!currentTags.includes("Stocka: Listo para Retiro")) {
+        const newTags = currentTags ? `${currentTags}, Stocka: Listo para Retiro` : "Stocka: Listo para Retiro";
+        const putRes = await shopifyFetch(`https://${shop}/admin/api/2024-04/orders/${shopifyOrderId}.json`, {
+          method: "PUT",
           headers: {
             "X-Shopify-Access-Token": token,
             "Content-Type": "application/json"
           },
           body: JSON.stringify({
-            query: graphqlQuery,
-            variables: {
-              input: {
-                lineItemsByFulfillmentOrder
-              }
+            order: {
+              id: shopifyOrderId,
+              tags: newTags
             }
           })
         });
-
-        if (gqlRes.ok) {
-          const gqlData = await gqlRes.json();
-          const userErrors = gqlData?.data?.fulfillmentOrderLineItemsPreparedForPickup?.userErrors || [];
-          if (userErrors.length > 0) {
-            console.warn(`[ReadyForPickup] Aviso GraphQL en orden ${shopifyOrderId} (posible retiro configurado como tarifa de envío estándar):`, JSON.stringify(userErrors));
-          } else {
-            console.log(`✅ [ReadyForPickup] Orden ${shopifyOrderId} marcada nativamente como 'Listo para retirar' en Shopify.`);
-          }
-        }
-      } else if (fulfillmentOrders.length > 0 && fulfillmentOrders.every((fo: any) => fo.status === "closed")) {
-        alreadyFulfilled = true;
-      }
-    }
-  } catch (foErr) {
-    console.warn(`Aviso al ejecutar fulfillmentOrderLineItemsPreparedForPickup en orden ${shopifyOrderId}:`, foErr);
-  }
-
-  // 2. Agregar etiqueta visual "Stocka: Listo para Retiro" en la orden de Shopify (si no está ya preparada)
-  if (!alreadyFulfilled) {
-    try {
-      const orderRes = await shopifyFetch(`https://${shop}/admin/api/2024-04/orders/${shopifyOrderId}.json?fields=id,tags,fulfillment_status`, {
-        headers: {
-          "X-Shopify-Access-Token": token,
-          "Content-Type": "application/json"
-        }
-      });
-
-      if (orderRes.ok) {
-        const orderData = await orderRes.json();
-        if (orderData.order?.fulfillment_status === "fulfilled") {
-          alreadyFulfilled = true;
-        } else {
-          const currentTags = orderData.order?.tags || "";
-          if (!currentTags.includes("Stocka: Listo para Retiro")) {
-            const newTags = currentTags ? `${currentTags}, Stocka: Listo para Retiro` : "Stocka: Listo para Retiro";
-            await shopifyFetch(`https://${shop}/admin/api/2024-04/orders/${shopifyOrderId}.json`, {
-              method: "PUT",
-              headers: {
-                "X-Shopify-Access-Token": token,
-                "Content-Type": "application/json"
-              },
-              body: JSON.stringify({
-                order: {
-                  id: shopifyOrderId,
-                  tags: newTags
-                }
-              })
-            });
-          }
+        if (!putRes.ok) {
+          const putErrText = await putRes.text();
+          throw new Error(`Shopify API error actualizando tag en set_ready_for_pickup [HTTP ${putRes.status}]: ${putErrText}`);
         }
       }
-    } catch (tagErr) {
-      console.warn(`Aviso al actualizar tags de retiro en orden ${shopifyOrderId}:`, tagErr);
     }
   }
 
@@ -1394,58 +1426,74 @@ async function handleRevertInProgress(item: any, integration: any) {
   const shopifyOrderId = item.shopify_order_id;
 
   // 1. Revertir FulfillmentOrders de IN_PROGRESS a OPEN usando fulfillmentOrderOpen (API 2026-04)
-  try {
-    const foUrl = `https://${shop}/admin/api/2024-04/orders/${shopifyOrderId}/fulfillment_orders.json`;
-    const foRes = await shopifyFetch(foUrl, {
-      headers: { "X-Shopify-Access-Token": token, "Content-Type": "application/json" }
-    });
-    if (foRes.ok) {
-      const foData = await foRes.json();
-      const inProgressFos = (foData.fulfillment_orders || []).filter((fo: any) => fo.status === "in_progress");
-      const openMutation = `
-        mutation fulfillmentOrderOpen($id: ID!) {
-          fulfillmentOrderOpen(id: $id) {
-            fulfillmentOrder { id status }
-            userErrors { field message }
-          }
+  const foUrl = `https://${shop}/admin/api/2024-04/orders/${shopifyOrderId}/fulfillment_orders.json`;
+  const foRes = await shopifyFetch(foUrl, {
+    headers: { "X-Shopify-Access-Token": token, "Content-Type": "application/json" }
+  });
+  if (!foRes.ok) {
+    const errText = await foRes.text();
+    const isMissingFoScope =
+      foRes.status === 403 &&
+      !/IP restrictions/i.test(errText) &&
+      Array.isArray(integration.granted_scopes) &&
+      !integration.granted_scopes.includes("write_merchant_managed_fulfillment_orders");
+    if (!isMissingFoScope) {
+      throw new Error(`Shopify API error consultando fulfillment_orders en revert_in_progress [HTTP ${foRes.status}]: ${errText}`);
+    }
+  } else {
+    const foData = await foRes.json();
+    const inProgressFos = (foData.fulfillment_orders || []).filter((fo: any) => fo.status === "in_progress");
+    const openMutation = `
+      mutation fulfillmentOrderOpen($id: ID!) {
+        fulfillmentOrderOpen(id: $id) {
+          fulfillmentOrder { id status }
+          userErrors { field message }
         }
-      `;
-      for (const fo of inProgressFos) {
-        await shopifyFetch(`https://${shop}/admin/api/2026-04/graphql.json`, {
-          method: "POST",
-          headers: { "X-Shopify-Access-Token": token, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            query: openMutation,
-            variables: { id: `gid://shopify/FulfillmentOrder/${fo.id}` }
-          })
-        });
+      }
+    `;
+    for (const fo of inProgressFos) {
+      const gqlRes = await shopifyFetch(`https://${shop}/admin/api/2026-04/graphql.json`, {
+        method: "POST",
+        headers: { "X-Shopify-Access-Token": token, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: openMutation,
+          variables: { id: `gid://shopify/FulfillmentOrder/${fo.id}` }
+        })
+      });
+      if (!gqlRes.ok) {
+        const gqlErrText = await gqlRes.text();
+        throw new Error(`Shopify GraphQL error en revert_in_progress para FO ${fo.id} [HTTP ${gqlRes.status}]: ${gqlErrText}`);
+      }
+      const gqlData = await gqlRes.json();
+      if (Array.isArray(gqlData?.errors) && gqlData.errors.length > 0) {
+        throw new Error(`Shopify GraphQL errors en revert_in_progress para FO ${fo.id}: ${JSON.stringify(gqlData.errors)}`);
       }
     }
-  } catch (foErr) {
-    console.warn("Aviso revirtiendo FulfillmentOrder a OPEN:", foErr);
   }
 
   // 2. Limpiar tags visuales en la orden
-  try {
-    const orderRes = await shopifyFetch(`https://${shop}/admin/api/2024-04/orders/${shopifyOrderId}.json?fields=id,tags`, {
-      headers: { "X-Shopify-Access-Token": token, "Content-Type": "application/json" }
-    });
-    if (orderRes.ok) {
-      const orderData = await orderRes.json();
-      const currentTags = String(orderData.order?.tags || "");
-      const cleanedTags = currentTags
-        .split(",")
-        .map((t: string) => t.trim())
-        .filter((t: string) => t && !["Stocka: En Preparación", "Stocka: Listo para Retiro", "Stocka: En Espera"].includes(t))
-        .join(", ");
-      await shopifyFetch(`https://${shop}/admin/api/2024-04/orders/${shopifyOrderId}.json`, {
-        method: "PUT",
-        headers: { "X-Shopify-Access-Token": token, "Content-Type": "application/json" },
-        body: JSON.stringify({ order: { id: shopifyOrderId, tags: cleanedTags } })
-      });
-    }
-  } catch (err) {
-    console.warn("Aviso limpiando tags en handleRevertInProgress:", err);
+  const orderRes = await shopifyFetch(`https://${shop}/admin/api/2024-04/orders/${shopifyOrderId}.json?fields=id,tags`, {
+    headers: { "X-Shopify-Access-Token": token, "Content-Type": "application/json" }
+  });
+  if (!orderRes.ok) {
+    const errText = await orderRes.text();
+    throw new Error(`Shopify API error consultando orden en revert_in_progress [HTTP ${orderRes.status}]: ${errText}`);
+  }
+  const orderData = await orderRes.json();
+  const currentTags = String(orderData.order?.tags || "");
+  const cleanedTags = currentTags
+    .split(",")
+    .map((t: string) => t.trim())
+    .filter((t: string) => t && !["Stocka: En Preparación", "Stocka: Listo para Retiro", "Stocka: En Espera"].includes(t))
+    .join(", ");
+  const putRes = await shopifyFetch(`https://${shop}/admin/api/2024-04/orders/${shopifyOrderId}.json`, {
+    method: "PUT",
+    headers: { "X-Shopify-Access-Token": token, "Content-Type": "application/json" },
+    body: JSON.stringify({ order: { id: shopifyOrderId, tags: cleanedTags } })
+  });
+  if (!putRes.ok) {
+    const putErrText = await putRes.text();
+    throw new Error(`Shopify API error limpiando tags en revert_in_progress [HTTP ${putRes.status}]: ${putErrText}`);
   }
 
   await supabase.from("orders").update({
