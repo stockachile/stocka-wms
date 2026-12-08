@@ -12747,6 +12747,8 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
           gStatus = 'DEVOLUCIÓN';
         } else if (rawStatus.includes('requiere solucion') || rawStatus.includes('requiere solución') || rawStatus.includes('pendiente - requiere') || rawStatus.includes('retenid')) {
           gStatus = 'ALERTA';
+        } else if (rawStatus.includes('retirado por courier') && !rawStatus.includes('no retirado')) {
+          gStatus = 'EN TRÁNSITO';
         } else if (!gStatus || gStatus === 'SIN MOVIMIENTO' || gStatus === 'DESPACHADO') {
           if (s.source_table === 'lightdata_envios') {
             if (rawStatus.includes('entregado') || rawStatus.includes('entregada') || rawStatus.includes('delivered')) {
@@ -12793,7 +12795,7 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
               gStatus = 'ENTREGADO';
             } else if (rawStatus.includes('requiere solucion') || rawStatus.includes('requiere solución') || rawStatus.includes('pendiente - requiere') || rawStatus.includes('retenid') || rawStatus.includes('excepcion') || rawStatus.includes('excepción') || rawStatus.includes('siniestr') || rawStatus.includes('fallid') || (rawStatus.includes('rechazad') && !rawStatus.includes('rechazado por courier'))) {
               gStatus = 'ALERTA';
-            } else if (rawStatus.includes('reparto') || rawStatus.includes('tránsito') || rawStatus.includes('transito') || rawStatus.includes('planta') || rawStatus.includes('ruta') || rawStatus.includes('camino') || rawStatus.includes('admitid') || rawStatus.includes('disponible para retiro') || rawStatus.includes('cambio de direcci') || rawStatus.includes('cambió de direcci')) {
+            } else if (rawStatus.includes('reparto') || rawStatus.includes('tránsito') || rawStatus.includes('transito') || rawStatus.includes('planta') || rawStatus.includes('ruta') || rawStatus.includes('camino') || rawStatus.includes('admitid') || rawStatus.includes('disponible para retiro') || (rawStatus.includes('retirado por courier') && !rawStatus.includes('no retirado')) || rawStatus.includes('cambio de direcci') || rawStatus.includes('cambió de direcci')) {
               gStatus = 'EN TRÁNSITO';
             } else if (rawStatus.includes('cread') || rawStatus.includes('listo para despacho') || rawStatus.includes('impres')) {
               gStatus = 'SIN MOVIMIENTO';
@@ -12889,6 +12891,8 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
     globStatus = 'SIN MOVIMIENTO';
   } else if (rawStatus.includes('requiere solucion') || rawStatus.includes('requiere solución') || rawStatus.includes('pendiente - requiere') || rawStatus.includes('retenid')) {
     globStatus = 'ALERTA';
+  } else if (rawStatus.includes('retirado por courier') && !rawStatus.includes('no retirado')) {
+    globStatus = 'EN TRÁNSITO';
   } else if (!globStatus || globStatus === 'SIN MOVIMIENTO' || globStatus === 'DESPACHADO') {
     if (shipment.source_table === 'lightdata_envios') {
       if (rawStatus.includes('entregado') || rawStatus.includes('entregada') || rawStatus.includes('delivered')) {
@@ -12939,7 +12943,7 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
         globStatus = 'ENTREGADO';
       } else if (rawStatus.includes('requiere solucion') || rawStatus.includes('requiere solución') || rawStatus.includes('pendiente - requiere') || rawStatus.includes('retenid') || rawStatus.includes('excepcion') || rawStatus.includes('excepción') || rawStatus.includes('siniestr') || rawStatus.includes('fallid') || rawStatus.includes('cancel') || (rawStatus.includes('rechazad') && !rawStatus.includes('rechazado por courier'))) {
         globStatus = 'ALERTA';
-      } else if (rawStatus.includes('reparto') || rawStatus.includes('tránsito') || rawStatus.includes('transito') || rawStatus.includes('planta') || rawStatus.includes('ruta') || rawStatus.includes('camino') || rawStatus.includes('admitid') || rawStatus.includes('disponible para retiro') || rawStatus.includes('cambio de direcci') || rawStatus.includes('cambió de direcci')) {
+      } else if (rawStatus.includes('reparto') || rawStatus.includes('tránsito') || rawStatus.includes('transito') || rawStatus.includes('planta') || rawStatus.includes('ruta') || rawStatus.includes('camino') || rawStatus.includes('admitid') || rawStatus.includes('disponible para retiro') || (rawStatus.includes('retirado por courier') && !rawStatus.includes('no retirado')) || rawStatus.includes('cambio de direcci') || rawStatus.includes('cambió de direcci')) {
         globStatus = 'EN TRÁNSITO';
       } else if (rawStatus.includes('cread') || rawStatus.includes('listo para despacho') || rawStatus.includes('impres') || rawStatus.includes('eliminad') || rawStatus.includes('rechazado por courier')) {
         globStatus = 'SIN MOVIMIENTO';

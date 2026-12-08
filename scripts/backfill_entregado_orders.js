@@ -127,6 +127,7 @@ function classifyShipmentTransportStatus(sourceTable, rawStatusText, rawData) {
 
   if (
     /(tr[aá]nsito|in_transit|out_for_delivery|reparto|en ruta|onroute|ongoing|arrived|en camino|camino al destinatario|admitid|planta|clasificado|recepcionado en planta|en destino|redestin|disponible para retiro|cambio de direcci|cambi[oó] de direcci|nadie)/i.test(low) ||
+    (low.includes('retirado por courier') && !low.includes('no retirado')) ||
     (src === 'lightdata_envios' && /(camino|recepcionado|procesamiento)/i.test(low)) ||
     (src === 'starken_envios' && ['transito', 'destino', 'reparto'].includes(low))
   ) {

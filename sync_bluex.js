@@ -64,7 +64,7 @@ function mapBlueXStatusToWms(macroStateStr) {
   ) {
     return 'entregado';
   }
-  if (s.includes('TRANSIT') || s.includes('RUTA') || s.includes('REPARTO') || s.includes('CAMINO') || s.includes('DISTRIBUCION') || s.includes('DISPONIBLE PARA RETIRO')) {
+  if (s.includes('TRANSIT') || s.includes('RUTA') || s.includes('REPARTO') || s.includes('CAMINO') || s.includes('DISTRIBUCION') || s.includes('DISPONIBLE PARA RETIRO') || (s.includes('RETIRADO POR COURIER') && !s.includes('NO RETIRADO'))) {
     return 'en tránsito';
   }
   if (s.includes('PICKUP') || s.includes('CREAD') || s.includes('EMITID') || s.includes('INGRESAD') || s.includes('RECEPCION') || s.includes('PROCESANDO')) {
@@ -504,7 +504,7 @@ async function syncBlueExpress() {
     if (wmsStatus === 'entregado') {
       globalStatus = 'DESPACHADO';
       uiGlobalStatus = 'ENTREGADO';
-    } else if (upperState.includes('TRANSIT') || upperState.includes('DELIVER') || upperState.includes('OUT_FOR_DELIVERY') || upperState.includes('REPARTO') || upperState.includes('RUTA') || upperState.includes('ENTREGAD') || upperState.includes('DISPONIBLE PARA RETIRO')) {
+    } else if (upperState.includes('TRANSIT') || upperState.includes('DELIVER') || upperState.includes('OUT_FOR_DELIVERY') || upperState.includes('REPARTO') || upperState.includes('RUTA') || upperState.includes('ENTREGAD') || upperState.includes('DISPONIBLE PARA RETIRO') || (upperState.includes('RETIRADO POR COURIER') && !upperState.includes('NO RETIRADO'))) {
       globalStatus = 'DESPACHADO';
       uiGlobalStatus = 'EN TRÁNSITO';
     } else if (upperState.includes('PICKUP') || upperState.includes('PREPARATION') || upperState.includes('CREAD') || upperState.includes('EMITID')) {

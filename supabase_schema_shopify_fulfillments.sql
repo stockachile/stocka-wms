@@ -467,7 +467,7 @@ BEGIN
     -- Clasificar estado de transporte en Entregado o En Tránsito
     IF v_raw_status ~ '(entregad|delivered)' AND v_raw_status !~ '(no entregad|fallid|rechazad)' THEN
         v_target_action := 'set_delivered';
-    ELSIF v_raw_status ~ '(tránsito|transito|reparto|camino|ruta|planta|admitid|transit|delivery|onroute|ongoing|arrived|recepcionado|clasificado|redestin|disponible para retiro)'
+    ELSIF v_raw_status ~ '(tránsito|transito|reparto|camino|ruta|planta|admitid|transit|delivery|onroute|ongoing|arrived|recepcionado|clasificado|redestin|disponible para retiro|retirado por courier)'
       AND v_raw_status !~ '(cread|listo para despacho|impres|eliminad|cancelad|rechazado por courier|skipped|reviewing|scheduled|a retirar|no retirado)' THEN
         v_target_action := 'set_in_transit';
     ELSE

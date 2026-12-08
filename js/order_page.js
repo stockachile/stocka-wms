@@ -1889,6 +1889,8 @@ function resolveOrderCourierTracking(orderData, rawShipments, directLdRows, stor
       (rawLow.includes('rechazad') && !rawLow.includes('rechazado por courier'))
     ) {
       gStatus = 'ALERTA';
+    } else if (rawLow.includes('retirado por courier') && !rawLow.includes('no retirado')) {
+      gStatus = 'EN TRÁNSITO';
     } else if (!gStatus || gStatus === 'SIN MOVIMIENTO' || gStatus === 'DESPACHADO') {
       if (s.source_table === 'lightdata_envios') {
         if (rawLow.includes('entregad') || rawLow.includes('delivered')) {
@@ -1936,7 +1938,7 @@ function resolveOrderCourierTracking(orderData, rawShipments, directLdRows, stor
           gStatus = 'ALERTA';
         }
       } else if (s.source_table === 'enviame_shipments') {
-        if (rawLow.includes('reparto') || rawLow.includes('tránsito') || rawLow.includes('transito') || rawLow.includes('planta') || rawLow.includes('ruta') || rawLow.includes('camino') || rawLow.includes('admitid') || rawLow.includes('disponible para retiro') || rawLow.includes('cambio de direcci') || rawLow.includes('cambió de direcci')) {
+        if (rawLow.includes('reparto') || rawLow.includes('tránsito') || rawLow.includes('transito') || rawLow.includes('planta') || rawLow.includes('ruta') || rawLow.includes('camino') || rawLow.includes('admitid') || rawLow.includes('disponible para retiro') || (rawLow.includes('retirado por courier') && !rawLow.includes('no retirado')) || rawLow.includes('cambio de direcci') || rawLow.includes('cambió de direcci')) {
           gStatus = 'EN TRÁNSITO';
         } else if (rawLow.includes('cread') || rawLow.includes('listo para despacho') || rawLow.includes('impres') || rawLow.includes('eliminad')) {
           gStatus = 'SIN MOVIMIENTO';

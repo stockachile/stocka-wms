@@ -1824,7 +1824,11 @@
         let step4Done = false;
         let isIncident = false;
 
-        if (rawStatus.includes('entreg') || rawStatus.includes('retirado') || rawStatus.includes('complet')) {
+        if (
+          rawStatus.includes('entreg') ||
+          (rawStatus.includes('retirado') && !rawStatus.includes('retirado por courier') && !rawStatus.includes('no retirado')) ||
+          rawStatus.includes('complet')
+        ) {
           statusBadgeClass = 'entregado';
           statusBadgeText = isRetiro ? 'Retirado en Sucursal' : 'Entregado con Éxito';
           statusBadgeIcon = 'ri-checkbox-circle-fill';

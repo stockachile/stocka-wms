@@ -94,6 +94,7 @@ function mapStatusToGlobal(statusName: string | null | undefined): string {
     s.includes("planta") ||
     s.includes("admitid") ||
     s.includes("disponible para retiro") ||
+    (s.includes("retirado por courier") && !s.includes("no retirado")) ||
     s.includes("entregad") ||
     s.includes("delivered")
   ) {

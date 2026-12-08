@@ -178,10 +178,13 @@ function mapCourierToOperador(courier) {
 function mapStatusToGlobal(statusName) {
   if (!statusName) return 'SIN MOVIMIENTO';
   const s = String(statusName).trim().toLowerCase();
+  if (s.includes('rechazado por courier')) {
+    return 'SIN MOVIMIENTO';
+  }
   if (s.includes('requiere solucion') || s.includes('requiere solución') || s.includes('excepcion') || s.includes('excepción') || s.includes('siniestr') || s.includes('fallid') || s.includes('cancel')) {
     return 'ALERTA';
   }
-  if (s.includes('transito') || s.includes('tránsito') || s.includes('ruta') || s.includes('reparto') || s.includes('camino') || s.includes('planta') || s.includes('admitid') || s.includes('disponible para retiro') || s.includes('entregad') || s.includes('delivered')) {
+  if (s.includes('transito') || s.includes('tránsito') || s.includes('ruta') || s.includes('reparto') || s.includes('camino') || s.includes('planta') || s.includes('admitid') || s.includes('disponible para retiro') || (s.includes('retirado por courier') && !s.includes('no retirado')) || s.includes('entregad') || s.includes('delivered')) {
     return 'DESPACHADO';
   }
   return 'SIN MOVIMIENTO';

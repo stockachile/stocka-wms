@@ -63,7 +63,7 @@ function mapStarkenStatusToWms(starkenStatus) {
   ) {
     return 'entregado';
   }
-  if (s.includes('TRANSIT') || s.includes('DESTINO') || s.includes('REPARTO') || s.includes('RUTA') || s.includes('CAMINO') || s.includes('REDESTIN') || s.includes('DISPONIBLE PARA RETIRO')) {
+  if (s.includes('TRANSIT') || s.includes('DESTINO') || s.includes('REPARTO') || s.includes('RUTA') || s.includes('CAMINO') || s.includes('REDESTIN') || s.includes('DISPONIBLE PARA RETIRO') || (s.includes('RETIRADO POR COURIER') && !s.includes('NO RETIRADO'))) {
     return 'en tránsito';
   }
   if (s.includes('ORIGEN') || s.includes('CREAD') || s.includes('EMIS') || s.includes('RECEPCION') || s.includes('INGRESAD')) {
@@ -85,7 +85,7 @@ function getGlobalStatus(starkenStatus) {
   if (!starkenStatus) return 'SIN MOVIMIENTO';
   const s = String(starkenStatus).trim().toUpperCase();
 
-  if (s.includes('TRANSIT') || s.includes('DESTINO') || s.includes('REPARTO') || s.includes('ENTREGAD') || s.includes('REDESTIN') || s.includes('RUTA') || s.includes('CAMINO')) {
+  if (s.includes('TRANSIT') || s.includes('DESTINO') || s.includes('REPARTO') || s.includes('ENTREGAD') || s.includes('REDESTIN') || s.includes('RUTA') || s.includes('CAMINO') || (s.includes('RETIRADO POR COURIER') && !s.includes('NO RETIRADO'))) {
     return 'DESPACHADO';
   }
   if (s.includes('ORIGEN') || s.includes('CREAD') || s.includes('EMIS') || s.includes('RECEPCION')) {
