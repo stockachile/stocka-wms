@@ -8721,6 +8721,38 @@ async function openCommittedDetailModal(productId, warehouseId, sku, name, wareh
   let modal = document.getElementById(modalId);
   if (modal) modal.remove();
 
+  const escHtml = (val) => String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+  const normalizeSearch = (val) => String(val || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+  const resolvePaymentLabel = (order) => {
+    if (!order) return 'Pendiente';
+    let rawFin = String(order.raw_shopify_data?.financial_status || order.payment_status || '').toLowerCase().trim();
+    const isMarketplace = order.external_platform === 'Falabella' || order.origen === 'Falabella' || order.external_platform === 'MercadoLibre' || order.external_platform === 'Paris' || order.external_platform === 'Ripley' || order.external_platform === 'Walmart';
+    if (isMarketplace && order.status !== 'cancelado') {
+      if (!['refunded', 'reembolsado', 'partially_refunded', 'parcialmente_reembolsado', 'voided'].includes(rawFin)) {
+        rawFin = 'paid';
+      }
+    }
+    if (['paid', 'pagado', 'completed', 'approved'].includes(rawFin)) return 'Pagado';
+    if (['pago al retirar', 'pago_al_retirar'].includes(rawFin)) return 'Pago al retirar';
+    if (['partially_refunded', 'parcialmente_reembolsado'].includes(rawFin)) return 'Parcialmente Reembolsado';
+    if (['refunded', 'reembolsado'].includes(rawFin)) return 'Reembolsado';
+    if (['partially_paid', 'parcialmente_pagado'].includes(rawFin)) return 'Parcialmente Pagado';
+    if (['authorized', 'autorizado'].includes(rawFin)) return 'Autorizado';
+    if (['voided', 'anulado', 'cancelado'].includes(rawFin)) return 'Anulado';
+    return String(order.payment_status || 'Pendiente').trim();
+  };
+
   let headerIcon = '<i class="ri-heart-pulse-line" style="color: var(--color-accent);"></i>';
   let titleText = 'Detalle de Pedidos Activos';
   let subText = 'Pedidos que comprometen stock';
@@ -8738,28 +8770,30 @@ async function openCommittedDetailModal(productId, warehouseId, sku, name, wareh
   modal = document.createElement('div');
   modal.id = modalId;
   modal.className = 'modal-overlay active';
-  
+
   modal.innerHTML = `
-    <div class="modal-content" style="max-width: 820px; width: 90%; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-xl);">
-      <div class="modal-header" style="padding: 1.25rem 1.5rem; border-bottom: 1px solid var(--color-border); display: flex; justify-content: space-between; align-items: center; background: rgba(0,0,0,0.05);">
+    <div class="modal-content" style="max-width: 1120px; width: 95%; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-xl); display: flex; flex-direction: column; max-height: 88vh;">
+      <div class="modal-header" style="padding: 1.1rem 1.5rem; border-bottom: 1px solid var(--color-border); display: flex; justify-content: space-between; align-items: center; background: rgba(0,0,0,0.03); flex-shrink: 0;">
         <div>
-          <h3 style="margin: 0; font-size: 1.2rem; font-weight: 700; color: var(--color-text-main); display: flex; align-items: center; gap: 0.5rem;">
+          <h3 style="margin: 0; font-size: 1.15rem; font-weight: 700; color: var(--color-text-main); display: flex; align-items: center; gap: 0.5rem;">
             ${headerIcon} ${titleText}
           </h3>
           <p style="margin: 0.15rem 0 0 0; font-size: 0.8rem; color: var(--color-text-muted); font-weight: 500;">
-            ${name} <span style="margin: 0 0.25rem; opacity: 0.5;">|</span> SKU: <strong>${sku}</strong> <span style="margin: 0 0.25rem; opacity: 0.5;">|</span> Bodega: <strong>${warehouseName}</strong>
+            ${escHtml(name)} <span style="margin: 0 0.25rem; opacity: 0.5;">|</span> SKU: <strong>${escHtml(sku)}</strong> <span style="margin: 0 0.25rem; opacity: 0.5;">|</span> Bodega: <strong>${escHtml(warehouseName)}</strong>
             <span style="display: block; font-size: 0.78rem; color: ${filterType === 'reserved' ? '#d97706' : 'var(--color-primary)'}; margin-top: 2px; font-weight: 600;">${subText}</span>
           </p>
         </div>
-        <button class="modal-close" onclick="document.getElementById('${modalId}').remove()" style="font-size: 1.5rem; cursor: pointer; background: transparent; border: none; color: var(--color-text-muted);">&times;</button>
+        <button class="modal-close" onclick="document.getElementById('${modalId}').remove()" style="font-size: 1.5rem; cursor: pointer; background: transparent; border: none; color: var(--color-text-muted); line-height: 1;">&times;</button>
       </div>
-      <div class="modal-body" style="padding: 1.5rem; max-height: 400px; overflow-y: auto;" id="committed-detail-modal-body">
+      <div id="committed-detail-filters" style="display: none; padding: 0.75rem 1.25rem; background: var(--color-surface); border-bottom: 1px solid var(--color-border); flex-wrap: wrap; gap: 0.5rem 0.6rem; align-items: center; flex-shrink: 0;"></div>
+      <div class="modal-body" style="padding: 0; flex: 1; overflow: auto;" id="committed-detail-modal-body">
         <div class="text-center" style="color: var(--color-text-muted); padding: 3rem;">
           <i class="ri-loader-4-line spin" style="font-size: 2rem; display: inline-block; animation: spin 1s linear infinite; margin-bottom: 0.75rem; color: var(--color-primary);"></i>
           <p style="margin: 0; font-size: 0.9rem;">Buscando pedidos...</p>
         </div>
       </div>
-      <div class="modal-footer" style="padding: 1rem 1.5rem; border-top: 1px solid var(--color-border); display: flex; justify-content: flex-end; background: rgba(0,0,0,0.05);">
+      <div class="modal-footer" style="padding: 0.85rem 1.5rem; border-top: 1px solid var(--color-border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; background: rgba(0,0,0,0.03); flex-shrink: 0;">
+        <div id="committed-detail-summary" style="font-size: 0.82rem; color: var(--color-text-muted); font-weight: 500;"></div>
         <button type="button" class="btn btn-outline" onclick="document.getElementById('${modalId}').remove()" style="border-radius: var(--radius-md); font-weight: 500;">Cerrar</button>
       </div>
     </div>
@@ -8795,14 +8829,14 @@ async function openCommittedDetailModal(productId, warehouseId, sku, name, wareh
 
     const { data: rawItems, error: queryErr } = await query;
     if (queryErr) throw queryErr;
-    
+
     // Obtener el comercio del producto
     const { data: prodData } = await supabase
       .from('products')
       .select('comercio')
       .eq('id', productId)
       .single();
-    
+
     const comercioName = prodData ? prodData.comercio : null;
     let config = null;
     if (comercioName) {
@@ -8813,23 +8847,24 @@ async function openCommittedDetailModal(productId, warehouseId, sku, name, wareh
         .maybeSingle();
       config = configData;
     }
-    
+
     const excludedStatuses = ['despachado', 'cancelado', 'entregado', 'retirado'];
     const filteredItems = [];
-    
+    const startOrderCache = {};
+
     for (const item of (rawItems || [])) {
       if (!item.orders) continue;
-      
+
       const orderStatus = (item.orders.status || '').toLowerCase().trim();
       const orderWmsStatus = (item.orders.estado_wms || '').trim();
       if (excludedStatuses.includes(orderStatus) || orderWmsStatus === 'Despachado' || orderWmsStatus === 'Entregado' || orderWmsStatus === 'Cancelado' || orderWmsStatus === 'Archivado') continue;
-      
+
       // NUEVO: Validar que el pedido y el pago estén confirmados (pedidos con pago pendiente o no confirmados no comprometen stock en estante; en mesa siempre se muestran los pedidos en preparación/pickeados)
       const isOrderInMesa = ['en preparación', 'pickeado'].includes(orderWmsStatus.toLowerCase());
       if (!isOrderInMesa && typeof window.isOrderStockCommittedEligible === 'function' && !window.isOrderStockCommittedEligible(item.orders)) {
         continue;
       }
-      
+
       // Simular lógica de should_process_order_stock
       let shouldProcess = true;
       if (config) {
@@ -8843,22 +8878,26 @@ async function openCommittedDetailModal(productId, warehouseId, sku, name, wareh
             if (platformStart) {
               const startOrderNum = String(platformStart.external_order_number || '').trim();
               const include = platformStart.incluir !== false;
-              
+
               if (startOrderNum) {
-                let sQuery = supabase
-                  .from('orders')
-                  .select('id, created_at')
-                  .eq('comercio', comercioName)
-                  .eq('external_order_number', startOrderNum);
-                
-                if (platform === 'Manual') {
-                  sQuery = sQuery.or('external_platform.is.null,external_platform.eq.Manual');
-                } else {
-                  sQuery = sQuery.eq('external_platform', platform);
+                if (!(platform in startOrderCache)) {
+                  let sQuery = supabase
+                    .from('orders')
+                    .select('id, created_at')
+                    .eq('comercio', comercioName)
+                    .eq('external_order_number', startOrderNum);
+
+                  if (platform === 'Manual') {
+                    sQuery = sQuery.or('external_platform.is.null,external_platform.eq.Manual');
+                  } else {
+                    sQuery = sQuery.eq('external_platform', platform);
+                  }
+
+                  const { data: startOrder } = await sQuery.limit(1).maybeSingle();
+                  startOrderCache[platform] = startOrder || null;
                 }
-                
-                const { data: startOrder } = await sQuery.limit(1).maybeSingle();
-                
+                const startOrder = startOrderCache[platform];
+
                 if (startOrder && startOrder.created_at) {
                   const orderTime = new Date(item.orders.created_at).getTime();
                   const startTime = new Date(startOrder.created_at).getTime();
@@ -8874,7 +8913,7 @@ async function openCommittedDetailModal(productId, warehouseId, sku, name, wareh
                 } else {
                   const startVal = parseInt(startOrderNum.replace(/[^0-9]/g, ''), 10);
                   const orderVal = parseInt(String(item.orders.external_order_number || '').replace(/[^0-9]/g, ''), 10);
-                  
+
                   if (isNaN(startVal) || isNaN(orderVal)) {
                     if (include) {
                       shouldProcess = String(item.orders.external_order_number || '') >= startOrderNum;
@@ -8896,10 +8935,11 @@ async function openCommittedDetailModal(productId, warehouseId, sku, name, wareh
       } else {
         shouldProcess = false;
       }
-      
+
       if (shouldProcess) {
         filteredItems.push({
           quantity: item.quantity,
+          warehouse_id: item.warehouse_id || null,
           order_id: item.orders.id,
           external_order_number: item.orders.external_order_number,
           external_platform: item.orders.external_platform,
@@ -8913,7 +8953,7 @@ async function openCommittedDetailModal(productId, warehouseId, sku, name, wareh
         });
       }
     }
-    
+
     let items = filteredItems;
 
     // Filtrar según el tipo pulsado (MESA vs COMP.)
@@ -8924,15 +8964,18 @@ async function openCommittedDetailModal(productId, warehouseId, sku, name, wareh
     }
 
     const modalBody = document.getElementById('committed-detail-modal-body');
-    if (!modalBody) return;
+    const filtersBar = document.getElementById('committed-detail-filters');
+    const summaryEl = document.getElementById('committed-detail-summary');
+    if (!modalBody || !document.body.contains(modal)) return;
 
     if (!items || items.length === 0) {
       const emptyMsg = filterType === 'reserved'
         ? 'No hay pedidos en preparación o mesa para este producto.'
-        : (filterType === 'committed' 
-            ? 'No hay pedidos pendientes por pickear en estante para este producto.' 
+        : (filterType === 'committed'
+            ? 'No hay pedidos pendientes por pickear en estante para este producto.'
             : 'No hay pedidos pendientes comprometiendo stock para este producto.');
 
+      if (summaryEl) summaryEl.textContent = '0 pedidos';
       modalBody.innerHTML = `
         <div class="text-center" style="padding: 4rem 2rem; color: var(--color-text-muted);">
           <i class="ri-checkbox-circle-line" style="font-size: 3rem; color: var(--color-success); margin-bottom: 1rem; display: block; opacity: 0.5;"></i>
@@ -8942,77 +8985,364 @@ async function openCommittedDetailModal(productId, warehouseId, sku, name, wareh
       return;
     }
 
-    let totalQty = 0;
-    let rowsHtml = items.map(item => {
-      totalQty += item.quantity || 0;
-      
-      const formattedDate = item.created_at 
-        ? new Date(item.created_at).toLocaleString('es-CL', { timeZone: 'America/Santiago' })
+    // Resolver nombres de bodegas si estamos viendo "Todas las Bodegas"
+    const whNameMap = {};
+    if (!warehouseId) {
+      const uniqueWhIds = [...new Set(items.map(it => it.warehouse_id).filter(Boolean))];
+      if (uniqueWhIds.length > 0) {
+        try {
+          const { data: whRows } = await supabase
+            .from('warehouses')
+            .select('id, name')
+            .in('id', uniqueWhIds);
+          (whRows || []).forEach(w => {
+            whNameMap[w.id] = w.name;
+          });
+        } catch (whErr) {
+          console.warn('No se pudieron cargar nombres de bodega en detalle:', whErr);
+        }
+      }
+    }
+
+    // Enriquecer cada registro para filtrado y ordenamiento instantáneo
+    const enrichedItems = items.map(item => {
+      const dateObj = item.created_at ? new Date(item.created_at) : null;
+      const validDate = dateObj && !isNaN(dateObj.getTime()) ? dateObj : null;
+      const formattedDate = validDate
+        ? validDate.toLocaleString('es-CL', { timeZone: 'America/Santiago' })
         : '-';
+      const dateYmd = validDate
+        ? validDate.toLocaleDateString('en-CA', { timeZone: 'America/Santiago' })
+        : '';
+      const platform = String(item.external_platform || item.origen || 'Manual').trim();
+      const orderNum = String(item.external_order_number || item.order_id || 'N/A').trim();
+      const customer = String(item.customer_name || 'N/A').trim();
+      const statusLabel = String(item.status || 'N/A').trim().toUpperCase();
+      const wmsStatus = String(item.estado_wms || 'En procesamiento').trim();
+      const paymentLabel = resolvePaymentLabel(item);
+      const isEnMesa = ['en preparación', 'pickeado'].includes(wmsStatus.toLowerCase());
+      const resolvedWhName = warehouseId
+        ? (warehouseName || 'Bodega')
+        : (item.warehouse_id ? (whNameMap[item.warehouse_id] || 'Sin asignar') : 'Sin asignar');
 
-      const platform = item.external_platform || item.origen || 'Manual';
-      const orderNum = item.external_order_number || item.order_id || 'N/A';
-      const customer = item.customer_name || 'N/A';
-      const statusBadge = `<span class="badge" style="background-color: var(--color-bg); border: 1px solid var(--color-border); font-size: 0.75rem; text-transform: uppercase;">${item.status || 'N/A'}</span>`;
-      const paymentBadge = window.getOrderPaymentBadgeHtml ? window.getOrderPaymentBadgeHtml(item) : `<span class="badge" style="font-size: 0.75rem;">${item.payment_status || 'N/A'}</span>`;
+      return {
+        ...item,
+        _dateTs: validDate ? validDate.getTime() : 0,
+        _dateYmd: dateYmd,
+        _formattedDate: formattedDate,
+        _platform: platform,
+        _orderNum: orderNum,
+        _customer: customer,
+        _statusLabel: statusLabel,
+        _wmsStatus: wmsStatus,
+        _paymentLabel: paymentLabel,
+        _isEnMesa: isEnMesa,
+        _warehouseName: resolvedWhName,
+        _qty: Number(item.quantity) || 0,
+        _searchHaystack: normalizeSearch(`${orderNum} ${customer} ${platform} ${resolvedWhName}`)
+      };
+    });
 
-      const isEnMesa = ['En preparación', 'Pickeado'].includes(item.estado_wms);
-      const wmsBadge = isEnMesa
-        ? `<span class="badge" style="background-color: rgba(245, 158, 11, 0.15); color: #d97706; border: 1px solid rgba(245, 158, 11, 0.3); font-size: 0.75rem; font-weight: 600;"><i class="ri-archive-drawer-line"></i> En Mesa (Reservado)</span>`
-        : `<span class="badge" style="background-color: rgba(99, 102, 241, 0.15); color: #4f46e5; border: 1px solid rgba(99, 102, 241, 0.3); font-size: 0.75rem; font-weight: 600;"><i class="ri-inbox-archive-line"></i> En Estante (Por Pickear)</span>`;
+    const uniquePlatforms = [...new Set(enrichedItems.map(i => i._platform).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+    const uniqueStatuses = [...new Set(enrichedItems.map(i => i._statusLabel).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+    const uniquePayments = [...new Set(enrichedItems.map(i => i._paymentLabel).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+    const uniqueWms = [...new Set(enrichedItems.map(i => i._wmsStatus).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+    const uniqueWarehouses = !warehouseId
+      ? [...new Set(enrichedItems.map(i => i._warehouseName).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'))
+      : [];
+    const showWarehouseCol = !warehouseId && uniqueWarehouses.some(w => w !== 'Sin asignar');
+    const overallTotalQty = enrichedItems.reduce((sum, it) => sum + it._qty, 0);
 
-      const qtyColor = isEnMesa ? '#d97706' : 'var(--color-accent)';
+    const state = {
+      search: '',
+      platform: '',
+      warehouse: '',
+      wms: '',
+      status: '',
+      payment: '',
+      dateFrom: '',
+      dateTo: '',
+      sortColumn: 'date',
+      sortAsc: true
+    };
 
-      return `
-        <tr style="border-bottom: 1px solid var(--color-border);">
-          <td style="padding: 0.85rem 0.5rem; font-size: 0.85rem;">${formattedDate}</td>
-          <td style="padding: 0.85rem 0.5rem; font-weight: 600;">${orderNum}</td>
-          <td style="padding: 0.85rem 0.5rem; text-transform: capitalize;">${platform}</td>
-          <td style="padding: 0.85rem 0.5rem; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${customer}</td>
-          <td style="padding: 0.85rem 0.5rem;">${wmsBadge}</td>
-          <td style="padding: 0.85rem 0.5rem;">${statusBadge}</td>
-          <td style="padding: 0.85rem 0.5rem;">${paymentBadge}</td>
-          <td style="padding: 0.85rem 0.5rem; text-align: center; font-weight: 700; color: ${qtyColor};">${item.quantity}</td>
-        </tr>
+    const selectStyle = 'padding: 0.25rem 0.5rem; font-size: 0.8rem; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg); color: var(--color-text-main); height: 32px; cursor: pointer;';
+
+    if (filtersBar) {
+      filtersBar.style.display = 'flex';
+      filtersBar.innerHTML = `
+        <div style="position: relative; flex: 1 1 200px; min-width: 180px; max-width: 260px;">
+          <i class="ri-search-line" style="position: absolute; left: 0.55rem; top: 50%; transform: translateY(-50%); color: var(--color-text-muted); font-size: 0.85rem; pointer-events: none;"></i>
+          <input type="text" id="committed-filter-search" placeholder="Buscar N° pedido o cliente..." style="width: 100%; padding: 0.25rem 0.55rem 0.25rem 1.85rem; font-size: 0.8rem; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg); color: var(--color-text-main); height: 32px; box-sizing: border-box;">
+        </div>
+
+        <select id="committed-filter-platform" style="${selectStyle}" title="Filtrar por plataforma">
+          <option value="">Plataforma: Todas</option>
+          ${uniquePlatforms.map(p => `<option value="${escHtml(p)}">${escHtml(p)}</option>`).join('')}
+        </select>
+
+        ${showWarehouseCol ? `
+          <select id="committed-filter-warehouse" style="${selectStyle}" title="Filtrar por bodega">
+            <option value="">Bodega: Todas</option>
+            ${uniqueWarehouses.map(w => `<option value="${escHtml(w)}">${escHtml(w)}</option>`).join('')}
+          </select>
+        ` : ''}
+
+        ${uniqueWms.length > 0 ? `
+          <select id="committed-filter-wms" style="${selectStyle}" title="Filtrar por estado WMS">
+            <option value="">Estado WMS: Todos</option>
+            ${uniqueWms.map(w => `<option value="${escHtml(w)}">${escHtml(w)}</option>`).join('')}
+          </select>
+        ` : ''}
+
+        <select id="committed-filter-status" style="${selectStyle}" title="Filtrar por estado del pedido">
+          <option value="">Estado Pedido: Todos</option>
+          ${uniqueStatuses.map(s => `<option value="${escHtml(s)}">${escHtml(s)}</option>`).join('')}
+        </select>
+
+        <select id="committed-filter-payment" style="${selectStyle}" title="Filtrar por estado de pago">
+          <option value="">Estado Pago: Todos</option>
+          ${uniquePayments.map(p => `<option value="${escHtml(p)}">${escHtml(p)}</option>`).join('')}
+        </select>
+
+        <div style="display: inline-flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;">
+          <label for="committed-filter-date-from" style="font-size: 0.78rem; font-weight: 600; color: var(--color-text-muted);">Desde:</label>
+          <input type="date" id="committed-filter-date-from" style="${selectStyle}" title="Fecha desde">
+          <label for="committed-filter-date-to" style="font-size: 0.78rem; font-weight: 600; color: var(--color-text-muted);">Hasta:</label>
+          <input type="date" id="committed-filter-date-to" style="${selectStyle}" title="Fecha hasta">
+        </div>
+
+        <button type="button" class="btn btn-outline btn-sm" id="committed-filter-clear" style="height: 32px; padding: 0 0.65rem; font-size: 0.78rem; border-radius: var(--radius-sm); display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer; font-weight: 600;" title="Limpiar todos los filtros">
+          <i class="ri-filter-off-line"></i> Limpiar
+        </button>
       `;
-    }).join('');
+    }
 
     const totalLabel = filterType === 'reserved'
       ? 'Total en Mesa (Reservado):'
       : (filterType === 'committed' ? 'Total en Estante (Comprometido):' : 'Total Comprometido:');
-
     const totalColor = filterType === 'reserved' ? '#d97706' : 'var(--color-accent)';
 
-    modalBody.innerHTML = `
-      <table class="table" style="width: 100%; border-collapse: collapse; text-align: left; font-size: 0.9rem;">
-        <thead>
-          <tr style="border-bottom: 2px solid var(--color-border); color: var(--color-text-muted); text-transform: uppercase; font-size: 0.75rem; letter-spacing: 0.05em; background: rgba(0,0,0,0.02);">
-            <th style="padding: 0.6rem 0.5rem;">Fecha / Hora</th>
-            <th style="padding: 0.6rem 0.5rem;">Nº Pedido</th>
-            <th style="padding: 0.6rem 0.5rem;">Plataforma</th>
-            <th style="padding: 0.6rem 0.5rem;">Cliente</th>
-            <th style="padding: 0.6rem 0.5rem;">Ubicación WMS</th>
-            <th style="padding: 0.6rem 0.5rem;">Estado Pedido</th>
-            <th style="padding: 0.6rem 0.5rem;">Estado Pago</th>
-            <th style="padding: 0.6rem 0.5rem; text-align: center;">Cantidad</th>
-          </tr>
-        </thead>
-        <tbody style="color: var(--color-text-main);">
-          ${rowsHtml}
-          <tr style="background: rgba(0,0,0,0.02); font-weight: bold; border-top: 2px solid var(--color-border);">
-            <td colspan="7" style="padding: 0.85rem 0.5rem; text-align: right;">${totalLabel}</td>
-            <td style="padding: 0.85rem 0.5rem; text-align: center; font-size: 1rem; color: ${totalColor};">${totalQty}</td>
-          </tr>
-        </tbody>
-      </table>
-    `;
+    const getSortIcon = (colName) => {
+      if (state.sortColumn !== colName) {
+        return '<i class="ri-arrow-up-down-line" style="color: var(--color-text-muted); opacity: 0.35; font-size: 0.8rem; vertical-align: middle;"></i>';
+      }
+      return state.sortAsc
+        ? '<i class="ri-arrow-up-s-fill" style="color: var(--color-primary); font-size: 0.9rem; vertical-align: middle;"></i>'
+        : '<i class="ri-arrow-down-s-fill" style="color: var(--color-primary); font-size: 0.9rem; vertical-align: middle;"></i>';
+    };
 
+    const hasActiveFilters = () => Boolean(
+      state.search || state.platform || state.warehouse || state.wms || state.status || state.payment || state.dateFrom || state.dateTo
+    );
+
+    const resetFilters = () => {
+      state.search = '';
+      state.platform = '';
+      state.warehouse = '';
+      state.wms = '';
+      state.status = '';
+      state.payment = '';
+      state.dateFrom = '';
+      state.dateTo = '';
+      const ids = [
+        'committed-filter-search',
+        'committed-filter-platform',
+        'committed-filter-warehouse',
+        'committed-filter-wms',
+        'committed-filter-status',
+        'committed-filter-payment',
+        'committed-filter-date-from',
+        'committed-filter-date-to'
+      ];
+      ids.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      renderTable();
+    };
+
+    const renderTable = () => {
+      const q = normalizeSearch(state.search);
+      const visibleItems = enrichedItems.filter(it => {
+        if (q && !it._searchHaystack.includes(q)) return false;
+        if (state.platform && it._platform !== state.platform) return false;
+        if (state.warehouse && it._warehouseName !== state.warehouse) return false;
+        if (state.wms && it._wmsStatus !== state.wms) return false;
+        if (state.status && it._statusLabel !== state.status) return false;
+        if (state.payment && it._paymentLabel !== state.payment) return false;
+        if (state.dateFrom && (!it._dateYmd || it._dateYmd < state.dateFrom)) return false;
+        if (state.dateTo && (!it._dateYmd || it._dateYmd > state.dateTo)) return false;
+        return true;
+      });
+
+      visibleItems.sort((a, b) => {
+        let cmp = 0;
+        switch (state.sortColumn) {
+          case 'date': cmp = a._dateTs - b._dateTs; break;
+          case 'orderNum': cmp = a._orderNum.localeCompare(b._orderNum, 'es', { numeric: true }); break;
+          case 'platform': cmp = a._platform.localeCompare(b._platform, 'es'); break;
+          case 'customer': cmp = a._customer.localeCompare(b._customer, 'es'); break;
+          case 'warehouse': cmp = a._warehouseName.localeCompare(b._warehouseName, 'es'); break;
+          case 'wms': cmp = a._wmsStatus.localeCompare(b._wmsStatus, 'es'); break;
+          case 'status': cmp = a._statusLabel.localeCompare(b._statusLabel, 'es'); break;
+          case 'payment': cmp = a._paymentLabel.localeCompare(b._paymentLabel, 'es'); break;
+          case 'quantity': cmp = a._qty - b._qty; break;
+          default: cmp = a._dateTs - b._dateTs;
+        }
+        return state.sortAsc ? cmp : -cmp;
+      });
+
+      const filteredQty = visibleItems.reduce((sum, it) => sum + it._qty, 0);
+      const filteredActive = hasActiveFilters();
+
+      if (summaryEl) {
+        if (filteredActive) {
+          summaryEl.innerHTML = `Mostrando <strong>${visibleItems.length}</strong> de ${enrichedItems.length} pedidos <span style="margin: 0 0.35rem; opacity: 0.45;">·</span> Filtrado: <strong style="color: ${totalColor};">${filteredQty.toLocaleString()} uds</strong> <span style="opacity: 0.75;">(de ${overallTotalQty.toLocaleString()} total)</span>`;
+        } else {
+          summaryEl.innerHTML = `<strong>${enrichedItems.length}</strong> ${enrichedItems.length === 1 ? 'pedido' : 'pedidos'} <span style="margin: 0 0.35rem; opacity: 0.45;">·</span> Total: <strong style="color: ${totalColor};">${overallTotalQty.toLocaleString()} uds</strong>`;
+        }
+      }
+
+      const clearBtn = document.getElementById('committed-filter-clear');
+      if (clearBtn) {
+        clearBtn.style.borderColor = filteredActive ? 'var(--color-primary)' : '';
+        clearBtn.style.color = filteredActive ? 'var(--color-primary)' : '';
+      }
+
+      if (visibleItems.length === 0) {
+        modalBody.innerHTML = `
+          <div class="text-center" style="padding: 3.5rem 2rem; color: var(--color-text-muted);">
+            <i class="ri-filter-off-line" style="font-size: 2.5rem; margin-bottom: 0.75rem; display: block; opacity: 0.45;"></i>
+            <p style="margin: 0 0 0.85rem 0; font-size: 0.92rem; font-weight: 500;">No se encontraron pedidos con los filtros aplicados.</p>
+            <button type="button" class="btn btn-outline btn-sm" id="committed-empty-clear-btn" style="border-radius: var(--radius-sm); cursor: pointer;">
+              <i class="ri-refresh-line"></i> Limpiar filtros
+            </button>
+          </div>
+        `;
+        document.getElementById('committed-empty-clear-btn')?.addEventListener('click', resetFilters);
+        return;
+      }
+
+      const rowsHtml = visibleItems.map(item => {
+        const statusBadge = `<span class="badge" style="background-color: var(--color-bg); border: 1px solid var(--color-border); font-size: 0.73rem; text-transform: uppercase; white-space: nowrap;">${escHtml(item._statusLabel)}</span>`;
+        const paymentBadge = window.getOrderPaymentBadgeHtml
+          ? window.getOrderPaymentBadgeHtml(item)
+          : `<span class="badge" style="font-size: 0.75rem;">${escHtml(item._paymentLabel)}</span>`;
+
+        const wmsBadge = item._isEnMesa
+          ? `<div style="display: flex; flex-direction: column; align-items: flex-start; gap: 2px;">
+               <span class="badge" style="background-color: rgba(245, 158, 11, 0.15); color: #d97706; border: 1px solid rgba(245, 158, 11, 0.3); font-size: 0.73rem; font-weight: 600; white-space: nowrap;"><i class="ri-archive-drawer-line"></i> En Mesa (Reservado)</span>
+               <span style="font-size: 0.7rem; color: var(--color-text-muted); padding-left: 2px;">${escHtml(item._wmsStatus)}</span>
+             </div>`
+          : `<div style="display: flex; flex-direction: column; align-items: flex-start; gap: 2px;">
+               <span class="badge" style="background-color: rgba(99, 102, 241, 0.15); color: #4f46e5; border: 1px solid rgba(99, 102, 241, 0.3); font-size: 0.73rem; font-weight: 600; white-space: nowrap;"><i class="ri-inbox-archive-line"></i> En Estante (Por Pickear)</span>
+               <span style="font-size: 0.7rem; color: var(--color-text-muted); padding-left: 2px;">${escHtml(item._wmsStatus)}</span>
+             </div>`;
+
+        const qtyColor = item._isEnMesa ? '#d97706' : 'var(--color-accent)';
+
+        return `
+          <tr style="border-bottom: 1px solid var(--color-border);">
+            <td style="padding: 0.7rem 0.65rem; font-size: 0.82rem; white-space: nowrap;">${escHtml(item._formattedDate)}</td>
+            <td style="padding: 0.7rem 0.65rem; font-weight: 600; white-space: nowrap;">${escHtml(item._orderNum)}</td>
+            <td style="padding: 0.7rem 0.65rem; text-transform: capitalize; white-space: nowrap;">${escHtml(item._platform)}</td>
+            <td style="padding: 0.7rem 0.65rem; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escHtml(item._customer)}">${escHtml(item._customer)}</td>
+            ${showWarehouseCol ? `<td style="padding: 0.7rem 0.65rem; font-size: 0.82rem; white-space: nowrap;">${escHtml(item._warehouseName)}</td>` : ''}
+            <td style="padding: 0.7rem 0.65rem;">${wmsBadge}</td>
+            <td style="padding: 0.7rem 0.65rem;">${statusBadge}</td>
+            <td style="padding: 0.7rem 0.65rem; white-space: nowrap;">${paymentBadge}</td>
+            <td style="padding: 0.7rem 0.65rem; text-align: center; font-weight: 700; color: ${qtyColor}; white-space: nowrap;">${item._qty}</td>
+          </tr>
+        `;
+      }).join('');
+
+      const footerColspan = showWarehouseCol ? 8 : 7;
+      const effectiveTotalLabel = filteredActive
+        ? `Total Filtrado (${visibleItems.length} de ${enrichedItems.length} pedidos):`
+        : totalLabel;
+
+      modalBody.innerHTML = `
+        <table class="table" style="width: 100%; border-collapse: collapse; text-align: left; font-size: 0.86rem;">
+          <thead style="position: sticky; top: 0; z-index: 2; background: var(--color-surface);">
+            <tr style="border-bottom: 2px solid var(--color-border); color: var(--color-text-muted); text-transform: uppercase; font-size: 0.73rem; letter-spacing: 0.04em; background: rgba(0,0,0,0.02); user-select: none;">
+              <th class="committed-sortable" data-sort="date" style="padding: 0.65rem 0.65rem; cursor: pointer; white-space: nowrap;">Fecha / Hora ${getSortIcon('date')}</th>
+              <th class="committed-sortable" data-sort="orderNum" style="padding: 0.65rem 0.65rem; cursor: pointer; white-space: nowrap;">Nº Pedido ${getSortIcon('orderNum')}</th>
+              <th class="committed-sortable" data-sort="platform" style="padding: 0.65rem 0.65rem; cursor: pointer; white-space: nowrap;">Plataforma ${getSortIcon('platform')}</th>
+              <th class="committed-sortable" data-sort="customer" style="padding: 0.65rem 0.65rem; cursor: pointer; white-space: nowrap;">Cliente ${getSortIcon('customer')}</th>
+              ${showWarehouseCol ? `<th class="committed-sortable" data-sort="warehouse" style="padding: 0.65rem 0.65rem; cursor: pointer; white-space: nowrap;">Bodega ${getSortIcon('warehouse')}</th>` : ''}
+              <th class="committed-sortable" data-sort="wms" style="padding: 0.65rem 0.65rem; cursor: pointer; white-space: nowrap;">Ubicación WMS ${getSortIcon('wms')}</th>
+              <th class="committed-sortable" data-sort="status" style="padding: 0.65rem 0.65rem; cursor: pointer; white-space: nowrap;">Estado Pedido ${getSortIcon('status')}</th>
+              <th class="committed-sortable" data-sort="payment" style="padding: 0.65rem 0.65rem; cursor: pointer; white-space: nowrap;">Estado Pago ${getSortIcon('payment')}</th>
+              <th class="committed-sortable" data-sort="quantity" style="padding: 0.65rem 0.65rem; text-align: center; cursor: pointer; white-space: nowrap;">Cantidad ${getSortIcon('quantity')}</th>
+            </tr>
+          </thead>
+          <tbody style="color: var(--color-text-main);">
+            ${rowsHtml}
+            <tr style="background: rgba(0,0,0,0.02); font-weight: bold; border-top: 2px solid var(--color-border);">
+              <td colspan="${footerColspan}" style="padding: 0.8rem 0.65rem; text-align: right;">${effectiveTotalLabel}</td>
+              <td style="padding: 0.8rem 0.65rem; text-align: center; font-size: 1rem; color: ${totalColor};">${filteredQty.toLocaleString()}</td>
+            </tr>
+          </tbody>
+        </table>
+      `;
+
+      modalBody.querySelectorAll('.committed-sortable').forEach(th => {
+        th.addEventListener('click', (e) => {
+          const col = e.currentTarget.getAttribute('data-sort');
+          if (state.sortColumn === col) {
+            state.sortAsc = !state.sortAsc;
+          } else {
+            state.sortColumn = col;
+            state.sortAsc = true;
+          }
+          renderTable();
+        });
+      });
+    };
+
+    // Enlazar eventos de filtros
+    document.getElementById('committed-filter-search')?.addEventListener('input', (e) => {
+      state.search = e.target.value;
+      renderTable();
+    });
+    document.getElementById('committed-filter-platform')?.addEventListener('change', (e) => {
+      state.platform = e.target.value;
+      renderTable();
+    });
+    document.getElementById('committed-filter-warehouse')?.addEventListener('change', (e) => {
+      state.warehouse = e.target.value;
+      renderTable();
+    });
+    document.getElementById('committed-filter-wms')?.addEventListener('change', (e) => {
+      state.wms = e.target.value;
+      renderTable();
+    });
+    document.getElementById('committed-filter-status')?.addEventListener('change', (e) => {
+      state.status = e.target.value;
+      renderTable();
+    });
+    document.getElementById('committed-filter-payment')?.addEventListener('change', (e) => {
+      state.payment = e.target.value;
+      renderTable();
+    });
+    document.getElementById('committed-filter-date-from')?.addEventListener('change', (e) => {
+      state.dateFrom = e.target.value;
+      renderTable();
+    });
+    document.getElementById('committed-filter-date-to')?.addEventListener('change', (e) => {
+      state.dateTo = e.target.value;
+      renderTable();
+    });
+    document.getElementById('committed-filter-clear')?.addEventListener('click', resetFilters);
+
+    renderTable();
 
   } catch (err) {
     console.error('Error al cargar detalle de stock comprometido:', err);
     const modalBody = document.getElementById('committed-detail-modal-body');
     if (modalBody) {
-      modalBody.innerHTML = `<p style="color: red; text-align: center; padding: 2rem;">Error al cargar detalle: ${err.message}</p>`;
+      modalBody.innerHTML = `<p style="color: red; text-align: center; padding: 2rem;">Error al cargar detalle: ${escHtml(err.message)}</p>`;
     }
   }
 }
@@ -54737,30 +55067,45 @@ async function openPendingDetailModal(sku, name) {
   let modal = document.getElementById(modalId);
   if (modal) modal.remove();
 
+  const escHtml = (val) => String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+  const normalizeSearch = (val) => String(val || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
   modal = document.createElement('div');
   modal.id = modalId;
   modal.className = 'modal-overlay active';
-  
+
   modal.innerHTML = `
-    <div class="modal-content" style="max-width: 800px; width: 90%; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-xl);">
-      <div class="modal-header" style="padding: 1.25rem 1.5rem; border-bottom: 1px solid var(--color-border); display: flex; justify-content: space-between; align-items: center; background: rgba(0,0,0,0.05);">
+    <div class="modal-content" style="max-width: 960px; width: 94%; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-xl); display: flex; flex-direction: column; max-height: 88vh;">
+      <div class="modal-header" style="padding: 1.1rem 1.5rem; border-bottom: 1px solid var(--color-border); display: flex; justify-content: space-between; align-items: center; background: rgba(0,0,0,0.03); flex-shrink: 0;">
         <div>
-          <h3 style="margin: 0; font-size: 1.2rem; font-weight: 700; color: var(--color-text-main); display: flex; align-items: center; gap: 0.5rem;">
+          <h3 style="margin: 0; font-size: 1.15rem; font-weight: 700; color: var(--color-text-main); display: flex; align-items: center; gap: 0.5rem;">
             <i class="ri-loader-4-line" style="color: var(--color-primary);"></i> Detalle de Stock Pendiente de Ingreso
           </h3>
           <p style="margin: 0.15rem 0 0 0; font-size: 0.8rem; color: var(--color-text-muted); font-weight: 500;">
-            ${name} <span style="margin: 0 0.25rem; opacity: 0.5;">|</span> SKU: <strong>${sku}</strong>
+            ${escHtml(name)} <span style="margin: 0 0.25rem; opacity: 0.5;">|</span> SKU: <strong>${escHtml(sku)}</strong>
           </p>
         </div>
-        <button class="modal-close" onclick="document.getElementById('${modalId}').remove()" style="font-size: 1.5rem; cursor: pointer; background: transparent; border: none; color: var(--color-text-muted);">&times;</button>
+        <button class="modal-close" onclick="document.getElementById('${modalId}').remove()" style="font-size: 1.5rem; cursor: pointer; background: transparent; border: none; color: var(--color-text-muted); line-height: 1;">&times;</button>
       </div>
-      <div class="modal-body" style="padding: 1.5rem; max-height: 400px; overflow-y: auto;" id="pending-detail-modal-body">
+      <div id="pending-detail-filters" style="display: none; padding: 0.75rem 1.25rem; background: var(--color-surface); border-bottom: 1px solid var(--color-border); flex-wrap: wrap; gap: 0.5rem 0.6rem; align-items: center; flex-shrink: 0;"></div>
+      <div class="modal-body" style="padding: 0; flex: 1; overflow: auto;" id="pending-detail-modal-body">
         <div class="text-center" style="color: var(--color-text-muted); padding: 3rem;">
           <i class="ri-loader-4-line spin" style="font-size: 2rem; display: inline-block; animation: spin 1s linear infinite; margin-bottom: 0.75rem; color: var(--color-primary);"></i>
           <p style="margin: 0; font-size: 0.9rem;">Buscando ingresos activos con este producto...</p>
         </div>
       </div>
-      <div class="modal-footer" style="padding: 1rem 1.5rem; border-top: 1px solid var(--color-border); display: flex; justify-content: flex-end; background: rgba(0,0,0,0.05);">
+      <div class="modal-footer" style="padding: 0.85rem 1.5rem; border-top: 1px solid var(--color-border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; background: rgba(0,0,0,0.03); flex-shrink: 0;">
+        <div id="pending-detail-summary" style="font-size: 0.82rem; color: var(--color-text-muted); font-weight: 500;"></div>
         <button type="button" class="btn btn-outline" onclick="document.getElementById('${modalId}').remove()" style="border-radius: var(--radius-md); font-weight: 500;">Cerrar</button>
       </div>
     </div>
@@ -54771,12 +55116,12 @@ async function openPendingDetailModal(sku, name) {
   try {
     const activeStatuses = ['Creada', 'Bodega Asignada', 'En Recepción - Pendiente Conteo', 'En proceso de conteo/clasificación'];
     const commerce = window.activeIntegrationCommerce || (currentCompany ? currentCompany.split(',')[0].trim() : '');
-    
+
     let query = supabase
       .from('stock_declarations')
-      .select('id, title, status, estimated_arrival_type, estimated_arrival_date, estimated_arrival_period, products_list, file_base64')
+      .select('id, title, status, estimated_arrival_type, estimated_arrival_date, estimated_arrival_period, products_list, file_base64, created_at, warehouse_id')
       .in('status', activeStatuses);
-      
+
     if (commerce) {
       query = query.eq('comercio', commerce);
     }
@@ -54786,29 +55131,40 @@ async function openPendingDetailModal(sku, name) {
     if (error) throw error;
 
     const modalBody = document.getElementById('pending-detail-modal-body');
-    if (!modalBody) return;
+    const filtersBar = document.getElementById('pending-detail-filters');
+    const summaryEl = document.getElementById('pending-detail-summary');
+    if (!modalBody || !document.body.contains(modal)) return;
 
     // Filtrar declaraciones que contienen el SKU del producto
     const matchingDecs = [];
     if (declarations) {
       declarations.forEach(dec => {
         const products = getDeclarationProducts(dec);
-        const match = products.find(p => p.sku && p.sku.trim().toLowerCase() === sku.trim().toLowerCase());
-        if (match) {
+        const matches = products.filter(p => p.sku && p.sku.trim().toLowerCase() === sku.trim().toLowerCase());
+        if (matches.length > 0) {
+          const totalMatchQty = matches.reduce((sum, m) => sum + (Number(m.qty) || 0), 0);
+          const hasExactDate = dec.estimated_arrival_type === 'exact' && Boolean(dec.estimated_arrival_date);
+          const etaDateYmd = hasExactDate ? String(dec.estimated_arrival_date).slice(0, 10) : '';
+          const etaParts = etaDateYmd.split('-');
+          const etaDisplay = (hasExactDate && etaParts.length === 3)
+            ? `${etaParts[2]}/${etaParts[1]}/${etaParts[0]}`
+            : (dec.estimated_arrival_period || etaDateYmd || 'Por definir');
           matchingDecs.push({
             id: dec.id,
-            title: dec.title,
-            status: dec.status,
-            eta: dec.estimated_arrival_type === 'exact' 
-              ? `${dec.estimated_arrival_date.split('-')[2]}/${dec.estimated_arrival_date.split('-')[1]}/${dec.estimated_arrival_date.split('-')[0]}`
-              : dec.estimated_arrival_period,
-            qty: match.qty
+            title: String(dec.title || 'Sin título').trim(),
+            status: String(dec.status || 'Sin estado').trim(),
+            eta: etaDisplay,
+            etaDateYmd: etaDateYmd,
+            warehouse_id: dec.warehouse_id || null,
+            created_at: dec.created_at || null,
+            qty: totalMatchQty
           });
         }
       });
     }
 
     if (matchingDecs.length === 0) {
+      if (summaryEl) summaryEl.textContent = '0 ingresos';
       modalBody.innerHTML = `
         <div class="text-center" style="padding: 4rem 2rem; color: var(--color-text-muted);">
           <i class="ri-checkbox-circle-line" style="font-size: 3rem; color: var(--color-success); margin-bottom: 1rem; display: block; opacity: 0.5;"></i>
@@ -54818,40 +55174,249 @@ async function openPendingDetailModal(sku, name) {
       return;
     }
 
-    let rowsHtml = matchingDecs.map(item => {
-      return `
-        <tr style="border-bottom: 1px solid var(--color-border); font-size: 0.85rem;">
-          <td style="padding: 0.75rem 1rem;"><strong>${item.title}</strong></td>
-          <td style="padding: 0.75rem 1rem; color: var(--color-text-muted);">${item.eta}</td>
-          <td style="padding: 0.75rem 1rem;">
-            <span class="badge" style="background-color: var(--badge-neutral-bg); color: var(--badge-neutral-text); font-size: 0.75rem;">${item.status}</span>
-          </td>
-          <td style="padding: 0.75rem 1rem; text-align: right; font-weight: 600; color: var(--color-primary);">${item.qty.toLocaleString()}</td>
-        </tr>
-      `;
-    }).join('');
+    // Resolver nombres de bodega asignadas
+    const whNameMap = {};
+    const uniqueWhIds = [...new Set(matchingDecs.map(d => d.warehouse_id).filter(Boolean))];
+    if (uniqueWhIds.length > 0) {
+      try {
+        const { data: whRows } = await supabase
+          .from('warehouses')
+          .select('id, name')
+          .in('id', uniqueWhIds);
+        (whRows || []).forEach(w => {
+          whNameMap[w.id] = w.name;
+        });
+      } catch (whErr) {
+        console.warn('No se pudieron cargar nombres de bodega en pendientes:', whErr);
+      }
+    }
 
-    modalBody.innerHTML = `
-      <table class="data-table" style="width: 100%; border-collapse: collapse;">
-        <thead>
-          <tr style="border-bottom: 2px solid var(--color-border); text-align: left; font-size: 0.75rem; text-transform: uppercase; color: var(--color-text-muted);">
-            <th style="padding: 0.5rem 1rem;">Ingreso / Declaración</th>
-            <th style="padding: 0.5rem 1rem;">ETA / Llegada</th>
-            <th style="padding: 0.5rem 1rem;">Estado</th>
-            <th style="padding: 0.5rem 1rem; text-align: right;">Cantidad Pendiente</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${rowsHtml}
-        </tbody>
-      </table>
-    `;
+    const enrichedDecs = matchingDecs.map(d => {
+      const whName = d.warehouse_id ? (whNameMap[d.warehouse_id] || 'Sin asignar') : 'Sin asignar';
+      return {
+        ...d,
+        _warehouseName: whName,
+        _etaSortKey: d.etaDateYmd ? `0_${d.etaDateYmd}` : `1_${d.eta}`,
+        _searchHaystack: normalizeSearch(`${d.title} ${d.eta} ${d.status} ${whName}`)
+      };
+    });
+
+    const uniqueStatuses = [...new Set(enrichedDecs.map(d => d.status).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+    const uniqueWarehouses = [...new Set(enrichedDecs.map(d => d._warehouseName).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+    const showWarehouseCol = uniqueWarehouses.some(w => w !== 'Sin asignar');
+    const overallTotalQty = enrichedDecs.reduce((sum, d) => sum + d.qty, 0);
+
+    const state = {
+      search: '',
+      status: '',
+      warehouse: '',
+      dateFrom: '',
+      dateTo: '',
+      sortColumn: 'created',
+      sortAsc: false
+    };
+
+    const selectStyle = 'padding: 0.25rem 0.5rem; font-size: 0.8rem; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg); color: var(--color-text-main); height: 32px; cursor: pointer;';
+
+    if (filtersBar) {
+      filtersBar.style.display = 'flex';
+      filtersBar.innerHTML = `
+        <div style="position: relative; flex: 1 1 200px; min-width: 180px; max-width: 280px;">
+          <i class="ri-search-line" style="position: absolute; left: 0.55rem; top: 50%; transform: translateY(-50%); color: var(--color-text-muted); font-size: 0.85rem; pointer-events: none;"></i>
+          <input type="text" id="pending-filter-search" placeholder="Buscar ingreso o ETA..." style="width: 100%; padding: 0.25rem 0.55rem 0.25rem 1.85rem; font-size: 0.8rem; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg); color: var(--color-text-main); height: 32px; box-sizing: border-box;">
+        </div>
+
+        <select id="pending-filter-status" style="${selectStyle}" title="Filtrar por estado del ingreso">
+          <option value="">Estado: Todos</option>
+          ${uniqueStatuses.map(s => `<option value="${escHtml(s)}">${escHtml(s)}</option>`).join('')}
+        </select>
+
+        ${showWarehouseCol ? `
+          <select id="pending-filter-warehouse" style="${selectStyle}" title="Filtrar por bodega asignada">
+            <option value="">Bodega: Todas</option>
+            ${uniqueWarehouses.map(w => `<option value="${escHtml(w)}">${escHtml(w)}</option>`).join('')}
+          </select>
+        ` : ''}
+
+        <div style="display: inline-flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;" title="Filtra declaraciones con fecha exacta de llegada (ETA)">
+          <label for="pending-filter-date-from" style="font-size: 0.78rem; font-weight: 600; color: var(--color-text-muted);">ETA Desde:</label>
+          <input type="date" id="pending-filter-date-from" style="${selectStyle}">
+          <label for="pending-filter-date-to" style="font-size: 0.78rem; font-weight: 600; color: var(--color-text-muted);">Hasta:</label>
+          <input type="date" id="pending-filter-date-to" style="${selectStyle}">
+        </div>
+
+        <button type="button" class="btn btn-outline btn-sm" id="pending-filter-clear" style="height: 32px; padding: 0 0.65rem; font-size: 0.78rem; border-radius: var(--radius-sm); display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer; font-weight: 600;" title="Limpiar todos los filtros">
+          <i class="ri-filter-off-line"></i> Limpiar
+        </button>
+      `;
+    }
+
+    const getSortIcon = (colName) => {
+      if (state.sortColumn !== colName) {
+        return '<i class="ri-arrow-up-down-line" style="color: var(--color-text-muted); opacity: 0.35; font-size: 0.8rem; vertical-align: middle;"></i>';
+      }
+      return state.sortAsc
+        ? '<i class="ri-arrow-up-s-fill" style="color: var(--color-primary); font-size: 0.9rem; vertical-align: middle;"></i>'
+        : '<i class="ri-arrow-down-s-fill" style="color: var(--color-primary); font-size: 0.9rem; vertical-align: middle;"></i>';
+    };
+
+    const hasActiveFilters = () => Boolean(
+      state.search || state.status || state.warehouse || state.dateFrom || state.dateTo
+    );
+
+    const resetFilters = () => {
+      state.search = '';
+      state.status = '';
+      state.warehouse = '';
+      state.dateFrom = '';
+      state.dateTo = '';
+      ['pending-filter-search', 'pending-filter-status', 'pending-filter-warehouse', 'pending-filter-date-from', 'pending-filter-date-to'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      renderTable();
+    };
+
+    const renderTable = () => {
+      const q = normalizeSearch(state.search);
+      const visibleDecs = enrichedDecs.filter(d => {
+        if (q && !d._searchHaystack.includes(q)) return false;
+        if (state.status && d.status !== state.status) return false;
+        if (state.warehouse && d._warehouseName !== state.warehouse) return false;
+        if (state.dateFrom && (!d.etaDateYmd || d.etaDateYmd < state.dateFrom)) return false;
+        if (state.dateTo && (!d.etaDateYmd || d.etaDateYmd > state.dateTo)) return false;
+        return true;
+      });
+
+      visibleDecs.sort((a, b) => {
+        let cmp = 0;
+        switch (state.sortColumn) {
+          case 'title': cmp = a.title.localeCompare(b.title, 'es', { numeric: true }); break;
+          case 'warehouse': cmp = a._warehouseName.localeCompare(b._warehouseName, 'es'); break;
+          case 'eta': cmp = a._etaSortKey.localeCompare(b._etaSortKey, 'es'); break;
+          case 'status': cmp = a.status.localeCompare(b.status, 'es'); break;
+          case 'qty': cmp = a.qty - b.qty; break;
+          default: {
+            const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+            const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+            cmp = ta - tb;
+          }
+        }
+        return state.sortAsc ? cmp : -cmp;
+      });
+
+      const filteredQty = visibleDecs.reduce((sum, d) => sum + d.qty, 0);
+      const filteredActive = hasActiveFilters();
+
+      if (summaryEl) {
+        if (filteredActive) {
+          summaryEl.innerHTML = `Mostrando <strong>${visibleDecs.length}</strong> de ${enrichedDecs.length} ingresos <span style="margin: 0 0.35rem; opacity: 0.45;">·</span> Filtrado: <strong style="color: var(--color-primary);">${filteredQty.toLocaleString()} uds</strong> <span style="opacity: 0.75;">(de ${overallTotalQty.toLocaleString()} total)</span>`;
+        } else {
+          summaryEl.innerHTML = `<strong>${enrichedDecs.length}</strong> ${enrichedDecs.length === 1 ? 'ingreso' : 'ingresos'} <span style="margin: 0 0.35rem; opacity: 0.45;">·</span> Total: <strong style="color: var(--color-primary);">${overallTotalQty.toLocaleString()} uds</strong>`;
+        }
+      }
+
+      const clearBtn = document.getElementById('pending-filter-clear');
+      if (clearBtn) {
+        clearBtn.style.borderColor = filteredActive ? 'var(--color-primary)' : '';
+        clearBtn.style.color = filteredActive ? 'var(--color-primary)' : '';
+      }
+
+      if (visibleDecs.length === 0) {
+        modalBody.innerHTML = `
+          <div class="text-center" style="padding: 3.5rem 2rem; color: var(--color-text-muted);">
+            <i class="ri-filter-off-line" style="font-size: 2.5rem; margin-bottom: 0.75rem; display: block; opacity: 0.45;"></i>
+            <p style="margin: 0 0 0.85rem 0; font-size: 0.92rem; font-weight: 500;">No se encontraron ingresos con los filtros aplicados.</p>
+            <button type="button" class="btn btn-outline btn-sm" id="pending-empty-clear-btn" style="border-radius: var(--radius-sm); cursor: pointer;">
+              <i class="ri-refresh-line"></i> Limpiar filtros
+            </button>
+          </div>
+        `;
+        document.getElementById('pending-empty-clear-btn')?.addEventListener('click', resetFilters);
+        return;
+      }
+
+      const rowsHtml = visibleDecs.map(item => `
+        <tr style="border-bottom: 1px solid var(--color-border); font-size: 0.85rem;">
+          <td style="padding: 0.75rem 1rem;"><strong>${escHtml(item.title)}</strong></td>
+          ${showWarehouseCol ? `<td style="padding: 0.75rem 1rem; color: var(--color-text-main); white-space: nowrap;">${escHtml(item._warehouseName)}</td>` : ''}
+          <td style="padding: 0.75rem 1rem; color: var(--color-text-muted); white-space: nowrap;">${escHtml(item.eta)}</td>
+          <td style="padding: 0.75rem 1rem;">
+            <span class="badge" style="background-color: var(--badge-neutral-bg); color: var(--badge-neutral-text); font-size: 0.75rem;">${escHtml(item.status)}</span>
+          </td>
+          <td style="padding: 0.75rem 1rem; text-align: right; font-weight: 700; color: var(--color-primary); white-space: nowrap;">${item.qty.toLocaleString()}</td>
+        </tr>
+      `).join('');
+
+      const footerColspan = showWarehouseCol ? 4 : 3;
+      const effectiveTotalLabel = filteredActive
+        ? `Total Filtrado (${visibleDecs.length} de ${enrichedDecs.length} ingresos):`
+        : 'Total Pendiente de Ingreso:';
+
+      modalBody.innerHTML = `
+        <table class="data-table" style="width: 100%; border-collapse: collapse;">
+          <thead style="position: sticky; top: 0; z-index: 2; background: var(--color-surface);">
+            <tr style="border-bottom: 2px solid var(--color-border); text-align: left; font-size: 0.73rem; text-transform: uppercase; color: var(--color-text-muted); background: rgba(0,0,0,0.02); user-select: none;">
+              <th class="pending-sortable" data-sort="title" style="padding: 0.65rem 1rem; cursor: pointer; white-space: nowrap;">Ingreso / Declaración ${getSortIcon('title')}</th>
+              ${showWarehouseCol ? `<th class="pending-sortable" data-sort="warehouse" style="padding: 0.65rem 1rem; cursor: pointer; white-space: nowrap;">Bodega ${getSortIcon('warehouse')}</th>` : ''}
+              <th class="pending-sortable" data-sort="eta" style="padding: 0.65rem 1rem; cursor: pointer; white-space: nowrap;">ETA / Llegada ${getSortIcon('eta')}</th>
+              <th class="pending-sortable" data-sort="status" style="padding: 0.65rem 1rem; cursor: pointer; white-space: nowrap;">Estado ${getSortIcon('status')}</th>
+              <th class="pending-sortable" data-sort="qty" style="padding: 0.65rem 1rem; text-align: right; cursor: pointer; white-space: nowrap;">Cantidad Pendiente ${getSortIcon('qty')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+            <tr style="background: rgba(0,0,0,0.02); font-weight: bold; border-top: 2px solid var(--color-border);">
+              <td colspan="${footerColspan}" style="padding: 0.8rem 1rem; text-align: right;">${effectiveTotalLabel}</td>
+              <td style="padding: 0.8rem 1rem; text-align: right; font-size: 1rem; color: var(--color-primary);">${filteredQty.toLocaleString()}</td>
+            </tr>
+          </tbody>
+        </table>
+      `;
+
+      modalBody.querySelectorAll('.pending-sortable').forEach(th => {
+        th.addEventListener('click', (e) => {
+          const col = e.currentTarget.getAttribute('data-sort');
+          if (state.sortColumn === col) {
+            state.sortAsc = !state.sortAsc;
+          } else {
+            state.sortColumn = col;
+            state.sortAsc = true;
+          }
+          renderTable();
+        });
+      });
+    };
+
+    document.getElementById('pending-filter-search')?.addEventListener('input', (e) => {
+      state.search = e.target.value;
+      renderTable();
+    });
+    document.getElementById('pending-filter-status')?.addEventListener('change', (e) => {
+      state.status = e.target.value;
+      renderTable();
+    });
+    document.getElementById('pending-filter-warehouse')?.addEventListener('change', (e) => {
+      state.warehouse = e.target.value;
+      renderTable();
+    });
+    document.getElementById('pending-filter-date-from')?.addEventListener('change', (e) => {
+      state.dateFrom = e.target.value;
+      renderTable();
+    });
+    document.getElementById('pending-filter-date-to')?.addEventListener('change', (e) => {
+      state.dateTo = e.target.value;
+      renderTable();
+    });
+    document.getElementById('pending-filter-clear')?.addEventListener('click', resetFilters);
+
+    renderTable();
 
   } catch (err) {
     console.error('Error fetching pending details:', err);
     const modalBody = document.getElementById('pending-detail-modal-body');
     if (modalBody) {
-      modalBody.innerHTML = `<p style="color: var(--color-danger); text-align: center; padding: 2rem;">Error al buscar detalles: ${err.message}</p>`;
+      modalBody.innerHTML = `<p style="color: var(--color-danger); text-align: center; padding: 2rem;">Error al buscar detalles: ${escHtml(err.message)}</p>`;
     }
   }
 }
