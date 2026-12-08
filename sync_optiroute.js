@@ -16,12 +16,109 @@ if (!SUPABASE_SERVICE_ROLE_KEY) {
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
 const TERMINAL_STATUSES = new Set(['DELIVERED', 'CANCELLED', 'DELETED']);
+const UPSERT_BATCH_SIZE = Math.max(1, Number(process.env.OPTIROUTE_UPSERT_BATCH_SIZE) || 4);
+const MAX_DETAIL_CALLS_PER_RUN = Math.max(1, Number(process.env.OPTIROUTE_MAX_DETAIL_CALLS) || 40);
+
+function isTransientDbError(message = '') {
+  const m = String(message || '').toLowerCase();
+  return (
+    m.includes('statement timeout') ||
+    m.includes('57014') ||
+    m.includes('timeout') ||
+    m.includes('fetch failed') ||
+    m.includes('network') ||
+    m.includes('502') ||
+    m.includes('503') ||
+    m.includes('504') ||
+    m.includes('deadlock')
+  );
+}
+
+/**
+ * Ejecuta upsert en lotes pequeños para no superar el statement_timeout (8s) de Supabase
+ * cuando varios pedidos pasan a DELIVERED y disparan triggers de cierre/stock/snapshot.
+ * Si un lote falla, reintenta fila por fila para aislar errores y evitar rollback total.
+ */
+async function upsertOptirouteOrdersResilient(items, contextLabel = 'optiroute_orders') {
+  const syncedItems = [];
+  const failedItems = [];
+
+  if (!Array.isArray(items) || items.length === 0) {
+    return { syncedItems, failedItems };
+  }
+
+  for (let i = 0; i < items.length; i += UPSERT_BATCH_SIZE) {
+    const chunk = items.slice(i, i + UPSERT_BATCH_SIZE);
+    const { error: chunkErr } = await supabase
+      .from('optiroute_orders')
+      .upsert(chunk, { onConflict: 'id' });
+
+    if (!chunkErr) {
+      syncedItems.push(...chunk);
+      continue;
+    }
+
+    console.warn(`   ⚠️ Lote [${i + 1}-${i + chunk.length}/${items.length}] falló en ${contextLabel}: ${chunkErr.message}. Reintentando fila por fila...`);
+
+    for (const row of chunk) {
+      let lastErr = null;
+      let saved = false;
+
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const { error: rowErr } = await supabase
+          .from('optiroute_orders')
+          .upsert([row], { onConflict: 'id' });
+
+        if (!rowErr) {
+          saved = true;
+          break;
+        }
+
+        lastErr = rowErr;
+        if (attempt === 1 && isTransientDbError(rowErr.message)) {
+          await new Promise(resolve => setTimeout(resolve, 500));
+          continue;
+        }
+        break;
+      }
+
+      if (saved) {
+        syncedItems.push(row);
+      } else {
+        console.error(`      ❌ Falló upsert individual para ID '${row.id}' (Ref: ${row.referencia || 'S/R'}): ${lastErr?.message || 'Error desconocido'}`);
+        failedItems.push({
+          id: row.id,
+          referencia: row.referencia || null,
+          status: row.status || null,
+          error: lastErr?.message || 'Error desconocido'
+        });
+      }
+    }
+  }
+
+  return { syncedItems, failedItems };
+}
+
+/**
+ * Persiste únicamente las marcas de notificación en raw_data luego de enviar un correo por Brevo.
+ */
+async function persistBrevoNotificationFlags(item) {
+  const { error } = await supabase
+    .from('optiroute_orders')
+    .update({ raw_data: item.raw_data })
+    .eq('id', item.id);
+
+  if (error) {
+    console.warn(`   ⚠️ No se pudo guardar marca de correo enviado en raw_data para ID '${item.id}': ${error.message}`);
+  }
+}
 
 // ==========================================
 // FUNCIÓN PRINCIPAL DE SINCRONIZACIÓN
 // ==========================================
 async function syncOptirouteData() {
   console.log('🔄 Iniciando sincronización optimizada con Optiroute API...');
+  let totalFailures = 0;
 
   try {
     // 1. Obtener todas las integraciones activas de Optiroute en Supabase
@@ -33,6 +130,7 @@ async function syncOptirouteData() {
 
     if (intError) {
       console.error('❌ Error al obtener integraciones desde Supabase:', intError.message);
+      process.exitCode = 1;
       return;
     }
 
@@ -48,16 +146,23 @@ async function syncOptirouteData() {
       console.log(`🔌 Plataforma: ${integration.platform}`);
       console.log(`========================================`);
 
-      await syncMerchantOrders(integration);
-      await syncPendingOldOrders(integration);
+      const recentRes = await syncMerchantOrders(integration);
+      const oldRes = await syncPendingOldOrders(integration);
+      totalFailures += (recentRes?.totalFailed || 0) + (oldRes?.totalFailed || 0);
     }
 
     // 3. Purga automática de fotografías de entrega con más de 15 días de antigüedad en Supabase Storage
     await cleanOldProofImages(15);
 
-    console.log('\n🎉 Sincronización con Optiroute finalizada con éxito.');
+    if (totalFailures > 0) {
+      console.error(`\n⚠️ Sincronización finalizada con ${totalFailures} pedido(s) con error al guardar en BD.`);
+      process.exitCode = 1;
+    } else {
+      console.log('\n🎉 Sincronización con Optiroute finalizada con éxito.');
+    }
   } catch (err) {
     console.error('❌ Error general durante la sincronización:', err.message);
+    process.exitCode = 1;
   }
 }
 
@@ -96,6 +201,39 @@ function getOptirouteStatusName(statusNum) {
 }
 
 /**
+ * Prioridad de obtención de detalle individual: priorizar pedidos terminales/activos
+ * (DELIVERED/SKIPPED/ONROUTE) para no perder fotos ni datos de recepción si el lote supera la cuota.
+ */
+function getDetailPriority(statusName) {
+  switch (statusName) {
+    case 'DELIVERED': return 0;
+    case 'SKIPPED': return 1;
+    case 'ARRIVED':
+    case 'ONGOING':
+    case 'ONROUTE': return 2;
+    case 'CANCELLED':
+    case 'DELETED': return 3;
+    default: return 4;
+  }
+}
+
+function normalizeDriverKey(drv) {
+  if (!drv) return '';
+  if (typeof drv === 'object') {
+    return String(drv.id || drv.email || drv.name || '').trim().toLowerCase();
+  }
+  return String(drv).trim().toLowerCase();
+}
+
+function normalizePlanKey(plan) {
+  if (!plan) return '';
+  if (typeof plan === 'object') {
+    return String(plan.id || plan.name || '').trim().toLowerCase();
+  }
+  return String(plan).trim().toLowerCase();
+}
+
+/**
  * Sincroniza los pedidos recientes usando el listado paginado (per_page=100)
  * y aplicando comparación delta por updated_at.
  */
@@ -105,12 +243,13 @@ async function syncMerchantOrders(integration) {
 
   let optirouteUrl = `https://app.optiroute.cl/api/v1/integration-service-requests/?per_page=100&creationStartDate=${startDate}`;
   let pageCount = 1;
-  const MAX_DETAIL_CALLS_PER_RUN = 20; // Máximo estricto de peticiones HTTP de detalle individual por ejecución
   let listCallsMade = 0;
   let detailCallsMade = 0;
   let skippedTerminalCount = 0;
   let skippedUnchangedCount = 0;
   let totalSynced = 0;
+  let totalFailed = 0;
+  const failedErrorSamples = [];
 
   try {
     while (optirouteUrl) {
@@ -163,7 +302,7 @@ async function syncMerchantOrders(integration) {
       }
 
       const existingDbMap = new Map((existingDbRows || []).map(r => [String(r.id), r]));
-      const payloadsToUpsert = [];
+      const pendingEntries = [];
 
       // Detectar conductores o planes de ruta que ya han iniciado viaje o entregado hoy
       const activeDriversSet = new Set();
@@ -173,17 +312,24 @@ async function syncMerchantOrders(integration) {
         if (!orderObj) return;
         const st = getOptirouteStatusName(orderObj.status !== undefined ? orderObj.status : orderObj.status_name);
         if (st === 'ONROUTE' || st === 'ONGOING' || st === 'ARRIVED' || st === 'DELIVERED') {
-          const drv = orderObj.assigned_driver || orderObj.driver || orderObj.waypoint?.route_driver || orderObj.raw_data?.assigned_driver || orderObj.raw_data?.waypoint?.route_driver;
-          if (drv) activeDriversSet.add(String(drv).trim().toLowerCase());
-          const plan = orderObj.route_plan || orderObj.waypoint?.route_plan || orderObj.raw_data?.route_plan || orderObj.raw_data?.waypoint?.route_plan;
-          if (plan) activePlansSet.add(String(typeof plan === 'object' ? plan.id || plan.name : plan).trim().toLowerCase());
+          const drvKey = normalizeDriverKey(orderObj.assigned_driver || orderObj.driver || orderObj.waypoint?.route_driver || orderObj.raw_data?.assigned_driver || orderObj.raw_data?.waypoint?.route_driver);
+          if (drvKey) activeDriversSet.add(drvKey);
+          const planKey = normalizePlanKey(orderObj.route_plan || orderObj.waypoint?.route_plan || orderObj.raw_data?.route_plan || orderObj.raw_data?.waypoint?.route_plan);
+          if (planKey) activePlansSet.add(planKey);
         }
       }
 
       optirouteOrders.forEach(registerActiveRouteCandidate);
       (existingDbRows || []).forEach(registerActiveRouteCandidate);
 
-      for (const optiOrder of optirouteOrders) {
+      // Priorizar pedidos DELIVERED/SKIPPED/en ruta al consumir la cuota de detalle individual
+      const prioritizedOrders = [...optirouteOrders].sort((a, b) => {
+        return getDetailPriority(getOptirouteStatusName(a.status)) - getDetailPriority(getOptirouteStatusName(b.status));
+      });
+
+      const markBrevoNotifiedAt = (process.env.MARK_BREVO_NOTIFIED_AT || '').trim();
+
+      for (const optiOrder of prioritizedOrders) {
         const idStr = String(optiOrder.id);
         const existing = existingDbMap.get(idStr);
         const listStatusName = getOptirouteStatusName(optiOrder.status);
@@ -194,12 +340,13 @@ async function syncMerchantOrders(integration) {
           continue;
         }
 
-        // REGLA 2 (Recomendación Optiroute): Comparar el timestamp 'updated_at' contra el valor en BD.
+        // REGLA 2 (Recomendación Optiroute): Comparar el timestamp 'updated_at' contra el valor en BD
+        // (normalizado a segundos porque el endpoint de listado entrega microsegundos y el de detalle segundos exactos).
         // Si updated_at no ha cambiado y el estado coincide con datos completos, OMITIR.
-        const existingTime = existing && existing.updated_at ? new Date(existing.updated_at).getTime() : 0;
-        const apiTime = optiOrder.updated_at ? new Date(optiOrder.updated_at).getTime() : 0;
+        const existingSec = existing && existing.updated_at ? Math.floor(new Date(existing.updated_at).getTime() / 1000) : 0;
+        const apiSec = optiOrder.updated_at ? Math.floor(new Date(optiOrder.updated_at).getTime() / 1000) : 0;
 
-        if (existing && existingTime > 0 && existingTime === apiTime && existing.status === listStatusName && existing.tracking && (existing.email_cliente_destino || existing.direccion_destino)) {
+        if (existing && existingSec > 0 && existingSec === apiSec && existing.status === listStatusName && existing.tracking && (existing.email_cliente_destino || existing.direccion_destino)) {
           skippedUnchangedCount++;
           continue;
         }
@@ -208,13 +355,13 @@ async function syncMerchantOrders(integration) {
         let detailedOrder = optiOrder;
         
         // Solo solicitar detalle individual si NO existe en BD o su timestamp cambió Y no hemos superado la cuota segura
-        const needsDetail = (!existing || existingTime !== apiTime) && detailCallsMade < MAX_DETAIL_CALLS_PER_RUN;
+        const needsDetail = (!existing || existingSec !== apiSec) && detailCallsMade < MAX_DETAIL_CALLS_PER_RUN;
 
         if (needsDetail) {
           try {
             await new Promise(resolve => setTimeout(resolve, 100)); // Retardo de 100ms
             detailCallsMade++;
-            console.log(`   📡 [API Call ${detailCallsMade}/${MAX_DETAIL_CALLS_PER_RUN}] Obteniendo detalle individual para ID '${idStr}'...`);
+            console.log(`   📡 [API Call ${detailCallsMade}/${MAX_DETAIL_CALLS_PER_RUN}] Obteniendo detalle individual para ID '${idStr}' (${listStatusName})...`);
 
             const detailResponse = await fetch(`https://app.optiroute.cl/api/v1/integration-service-requests/${optiOrder.id}/`, {
               method: 'GET',
@@ -271,6 +418,15 @@ async function syncMerchantOrders(integration) {
           if (existing.raw_data.failed_email_notified_at) detailedOrder.failed_email_notified_at = existing.raw_data.failed_email_notified_at;
         }
 
+        // Soporte opcional para backfills controlados cuando los correos ya fueron enviados en una corrida previa con rollback
+        if (markBrevoNotifiedAt && email && email.includes('@')) {
+          if (finalStatus === 'DELIVERED' && !detailedOrder.delivery_email_notified_at) {
+            detailedOrder.delivery_email_notified_at = markBrevoNotifiedAt;
+          } else if (finalStatus === 'SKIPPED' && !detailedOrder.failed_email_notified_at) {
+            detailedOrder.failed_email_notified_at = markBrevoNotifiedAt;
+          }
+        }
+
         const rawSupp = detailedOrder.supplier?.name || optiOrder.supplier?.name || detailedOrder.enterprise?.name || null;
         const finalSupplierName = (rawSupp && rawSupp.trim() && rawSupp.toLowerCase() !== 'no asignado')
           ? rawSupp.trim()
@@ -301,32 +457,55 @@ async function syncMerchantOrders(integration) {
           raw_data: detailedOrder
         };
 
-        const orderDriver = optiOrder.assigned_driver || optiOrder.driver || detailedOrder.assigned_driver || detailedOrder.waypoint?.route_driver || existing?.raw_data?.assigned_driver;
-        const orderPlan = optiOrder.route_plan || optiOrder.waypoint?.route_plan || detailedOrder.route_plan || detailedOrder.waypoint?.route_plan || existing?.raw_data?.route_plan;
+        // Respaldar fotografías de entrega en Supabase Storage antes del upsert para sellar snapshot con URLs permanentes
+        if (finalStatus === 'DELIVERED') {
+          await ensurePermanentDeliveryImagesNode(payloadItem);
+        }
+
+        const orderDriverKey = normalizeDriverKey(optiOrder.assigned_driver || optiOrder.driver || detailedOrder.assigned_driver || detailedOrder.waypoint?.route_driver || existing?.raw_data?.assigned_driver);
+        const orderPlanKey = normalizePlanKey(optiOrder.route_plan || optiOrder.waypoint?.route_plan || detailedOrder.route_plan || detailedOrder.waypoint?.route_plan || existing?.raw_data?.route_plan);
 
         const isRouteActiveForOrder = Boolean(
-          (orderDriver && activeDriversSet.has(String(orderDriver).trim().toLowerCase())) ||
-          (orderPlan && activePlansSet.has(String(typeof orderPlan === 'object' ? orderPlan.id || orderPlan.name : orderPlan).trim().toLowerCase()))
+          (orderDriverKey && activeDriversSet.has(orderDriverKey)) ||
+          (orderPlanKey && activePlansSet.has(orderPlanKey))
         );
 
-        // Evaluar y enviar correos automáticos por Brevo en segundo plano
-        await processAutomaticBrevoEmails(payloadItem, existing, detailedOrder, isRouteActiveForOrder);
-
-        payloadsToUpsert.push(payloadItem);
+        pendingEntries.push({
+          payloadItem,
+          existing,
+          isRouteActiveForOrder
+        });
       }
 
-      // Guardar en lote (Bulk Upsert)
-      if (payloadsToUpsert.length > 0) {
-        console.log(`   📝 Guardando ${payloadsToUpsert.length} pedidos actualizados en Supabase en 1 sola consulta masiva...`);
-        const { error: upsertError } = await supabase
-          .from('optiroute_orders')
-          .upsert(payloadsToUpsert, { onConflict: 'id' });
+      // 1) Guardar primero en BD en lotes pequeños y resilientes (evita statement_timeout de 8s)
+      if (pendingEntries.length > 0) {
+        console.log(`   📝 Guardando ${pendingEntries.length} pedidos actualizados en Supabase en lotes de ${UPSERT_BATCH_SIZE}...`);
+        const { syncedItems, failedItems } = await upsertOptirouteOrdersResilient(
+          pendingEntries.map(e => e.payloadItem),
+          'optiroute_orders'
+        );
 
-        if (upsertError) {
-          console.error(`      ❌ Error al guardar en tabla optiroute_orders:`, upsertError.message);
-        } else {
-          totalSynced += payloadsToUpsert.length;
-          console.log(`      ✅ Sincronizados ${payloadsToUpsert.length} pedidos en Supabase correctamente.`);
+        totalSynced += syncedItems.length;
+        totalFailed += failedItems.length;
+        for (const f of failedItems) {
+          if (failedErrorSamples.length < 10) failedErrorSamples.push(f);
+        }
+
+        console.log(`      ✅ Sincronizados ${syncedItems.length}/${pendingEntries.length} pedidos en Supabase${failedItems.length > 0 ? ` (${failedItems.length} con error)` : ''}.`);
+
+        // 2) Enviar correos automáticos por Brevo SOLO para pedidos ya persistidos en BD
+        const syncedIdSet = new Set(syncedItems.map(r => String(r.id)));
+        for (const entry of pendingEntries) {
+          if (!syncedIdSet.has(String(entry.payloadItem.id))) continue;
+          const emailSent = await processAutomaticBrevoEmails(
+            entry.payloadItem,
+            entry.existing,
+            entry.payloadItem.raw_data,
+            entry.isRouteActiveForOrder
+          );
+          if (emailSent) {
+            await persistBrevoNotificationFlags(entry.payloadItem);
+          }
         }
       }
 
@@ -347,6 +526,9 @@ async function syncMerchantOrders(integration) {
     console.log(`   - Omitidos por Estado Terminal: ${skippedTerminalCount}`);
     console.log(`   - Omitidos por 'updated_at' sin cambios: ${skippedUnchangedCount}`);
     console.log(`   - Pedidos Sincronizados en BD: ${totalSynced}`);
+    if (totalFailed > 0) {
+      console.log(`   - Pedidos con Error en BD: ${totalFailed}`);
+    }
 
     // Registrar métricas en tabla optiroute_api_logs
     await recordApiMetrics({
@@ -356,22 +538,29 @@ async function syncMerchantOrders(integration) {
       total_http_calls: totalHttpCalls,
       skipped_terminal: skippedTerminalCount,
       skipped_unchanged: skippedUnchangedCount,
-      orders_synced: totalSynced
+      orders_synced: totalSynced,
+      failed_count: totalFailed,
+      errors: failedErrorSamples
     });
 
+    return { totalSynced, totalFailed };
   } catch (err) {
     console.error(`❌ Error sincronizando pedidos para el merchant ${integration.merchant_id}:`, err.message);
+    return { totalSynced, totalFailed: totalFailed + 1 };
   }
 }
 
 /**
- * Sincroniza de forma acotada pedidos antiguos que sigan en estado activo
+ * Sincroniza de forma acotada pedidos antiguos recientes (entre 3 y 21 días) que sigan en estado activo
  */
 async function syncPendingOldOrders(integration) {
-  console.log('\n--> Buscando pedidos activos pendientes de actualización en la base de datos...');
+  console.log('\n--> Buscando pedidos activos pendientes de actualización en la base de datos (últimos 3-21 días)...');
   
   const threeDaysAgo = new Date();
   threeDaysAgo.setDate(threeDaysAgo.getDate() - 3);
+
+  const twentyOneDaysAgo = new Date();
+  twentyOneDaysAgo.setDate(twentyOneDaysAgo.getDate() - 21);
 
   const { data: pendingOrders, error: pendingErr } = await supabase
     .from('optiroute_orders')
@@ -380,21 +569,24 @@ async function syncPendingOldOrders(integration) {
     .not('status', 'eq', 'CANCELLED')
     .not('status', 'eq', 'DELETED')
     .lt('created_at', threeDaysAgo.toISOString())
+    .gte('created_at', twentyOneDaysAgo.toISOString())
+    .order('created_at', { ascending: false })
     .limit(15);
 
   if (pendingErr) {
     console.error('❌ Error al obtener pedidos antiguos activos:', pendingErr.message);
-    return;
+    return { totalSynced: 0, totalFailed: 1 };
   }
 
   if (!pendingOrders || pendingOrders.length === 0) {
     console.log('ℹ️ No hay pedidos antiguos activos pendientes de actualizar.');
-    return;
+    return { totalSynced: 0, totalFailed: 0 };
   }
 
-  console.log(`--> Encontrados ${pendingOrders.length} pedidos antiguos activos. Actualizando estado (máximo 15)...`);
+  console.log(`--> Encontrados ${pendingOrders.length} pedidos antiguos activos. Verificando cambios (máximo 15)...`);
 
-  const payloadsToUpsert = [];
+  const pendingEntries = [];
+  const markBrevoNotifiedAt = (process.env.MARK_BREVO_NOTIFIED_AT || '').trim();
 
   for (const dbOrder of pendingOrders) {
     try {
@@ -414,6 +606,13 @@ async function syncPendingOldOrders(integration) {
       }
 
       const detailedOrder = await detailResponse.json();
+      const newStatus = getOptirouteStatusName(detailedOrder.status);
+
+      const existingSec = dbOrder.updated_at ? Math.floor(new Date(dbOrder.updated_at).getTime() / 1000) : 0;
+      const apiSec = detailedOrder.updated_at ? Math.floor(new Date(detailedOrder.updated_at).getTime() / 1000) : 0;
+      if (existingSec > 0 && existingSec === apiSec && dbOrder.status === newStatus && dbOrder.tracking) {
+        continue;
+      }
 
       const email = detailedOrder.customer?.customer?.email || 
                     detailedOrder.customer?.email || 
@@ -434,13 +633,19 @@ async function syncPendingOldOrders(integration) {
                     (detailedOrder.address?.commune && typeof detailedOrder.address.commune === 'object' ? detailedOrder.address.commune.name : null) ||
                     dbOrder.comuna_destino;
 
-      const newStatus = getOptirouteStatusName(detailedOrder.status);
-
       // Preservar marcas de correo previo guardadas en dbOrder
       if (dbOrder?.raw_data) {
         if (dbOrder.raw_data.email_notified_at) detailedOrder.email_notified_at = dbOrder.raw_data.email_notified_at;
         if (dbOrder.raw_data.delivery_email_notified_at) detailedOrder.delivery_email_notified_at = dbOrder.raw_data.delivery_email_notified_at;
         if (dbOrder.raw_data.failed_email_notified_at) detailedOrder.failed_email_notified_at = dbOrder.raw_data.failed_email_notified_at;
+      }
+
+      if (markBrevoNotifiedAt && email && email.includes('@')) {
+        if (newStatus === 'DELIVERED' && !detailedOrder.delivery_email_notified_at) {
+          detailedOrder.delivery_email_notified_at = markBrevoNotifiedAt;
+        } else if (newStatus === 'SKIPPED' && !detailedOrder.failed_email_notified_at) {
+          detailedOrder.failed_email_notified_at = markBrevoNotifiedAt;
+        }
       }
 
       const rawSuppOld = detailedOrder.supplier?.name || dbOrder.empresa_comercio_proveedor || detailedOrder.enterprise?.name || null;
@@ -473,10 +678,11 @@ async function syncPendingOldOrders(integration) {
         raw_data: detailedOrder
       };
 
-      // Evaluar y enviar correos automáticos por Brevo en segundo plano
-      await processAutomaticBrevoEmails(payloadItem, dbOrder, detailedOrder);
+      if (newStatus === 'DELIVERED') {
+        await ensurePermanentDeliveryImagesNode(payloadItem);
+      }
 
-      payloadsToUpsert.push(payloadItem);
+      pendingEntries.push({ payloadItem, existing: dbOrder });
 
       console.log(`   📝 Pedido antiguo ID '${dbOrder.id}': Estado previo '${dbOrder.status}' -> Nuevo '${newStatus}'`);
 
@@ -485,17 +691,32 @@ async function syncPendingOldOrders(integration) {
     }
   }
 
-  if (payloadsToUpsert.length > 0) {
-    const { error: upsertError } = await supabase
-      .from('optiroute_orders')
-      .upsert(payloadsToUpsert, { onConflict: 'id' });
+  let totalSynced = 0;
+  let totalFailed = 0;
 
-    if (upsertError) {
-      console.error(`      ❌ Error al actualizar pedidos antiguos en optiroute_orders:`, upsertError.message);
-    } else {
-      console.log(`      ✅ Actualizados ${payloadsToUpsert.length} pedidos antiguos exitosamente.`);
+  if (pendingEntries.length > 0) {
+    const { syncedItems, failedItems } = await upsertOptirouteOrdersResilient(
+      pendingEntries.map(e => e.payloadItem),
+      'optiroute_orders (antiguos)'
+    );
+
+    totalSynced = syncedItems.length;
+    totalFailed = failedItems.length;
+    console.log(`      ✅ Actualizados ${totalSynced}/${pendingEntries.length} pedidos antiguos${totalFailed > 0 ? ` (${totalFailed} con error)` : ''}.`);
+
+    const syncedIdSet = new Set(syncedItems.map(r => String(r.id)));
+    for (const entry of pendingEntries) {
+      if (!syncedIdSet.has(String(entry.payloadItem.id))) continue;
+      const emailSent = await processAutomaticBrevoEmails(entry.payloadItem, entry.existing, entry.payloadItem.raw_data);
+      if (emailSent) {
+        await persistBrevoNotificationFlags(entry.payloadItem);
+      }
     }
+  } else {
+    console.log('ℹ️ Ningún pedido antiguo tuvo cambios respecto a la BD.');
   }
+
+  return { totalSynced, totalFailed };
 }
 
 /**
@@ -503,12 +724,24 @@ async function syncPendingOldOrders(integration) {
  */
 async function recordApiMetrics(metrics) {
   try {
-    const status = metrics.total_http_calls > 500 ? 'critical' : (metrics.total_http_calls > 300 ? 'warning' : 'normal');
+    const failedCount = metrics.failed_count || 0;
+    let status = metrics.total_http_calls > 500 ? 'critical' : (metrics.total_http_calls > 300 ? 'warning' : 'normal');
+    if (failedCount > 0) {
+      status = (metrics.orders_synced || 0) === 0 ? 'critical' : 'warning';
+    }
+
+    const detailsPayload = {
+      timestamp: new Date().toISOString()
+    };
+    if (failedCount > 0) {
+      detailsPayload.failed_count = failedCount;
+      detailsPayload.errors = (metrics.errors || []).slice(0, 10);
+    }
 
     const { error } = await supabase
       .from('optiroute_api_logs')
       .insert({
-        source: 'github_actions_cron',
+        source: process.env.OPTIROUTE_SYNC_SOURCE || 'github_actions_cron',
         merchant_id: metrics.merchant_id || null,
         list_calls: metrics.list_calls || 0,
         detail_calls: metrics.detail_calls || 0,
@@ -517,15 +750,13 @@ async function recordApiMetrics(metrics) {
         skipped_unchanged: metrics.skipped_unchanged || 0,
         orders_synced: metrics.orders_synced || 0,
         status: status,
-        details: {
-          timestamp: new Date().toISOString()
-        }
+        details: detailsPayload
       });
 
     if (error) {
       console.warn('⚠️ No se pudo guardar el registro de auditoría en optiroute_api_logs:', error.message);
     } else {
-      console.log(`📊 Registro de auditoría guardado exitosamente (Total llamadas HTTP: ${metrics.total_http_calls}, Estado: ${status}).`);
+      console.log(`📊 Registro de auditoría guardado exitosamente (Total llamadas HTTP: ${metrics.total_http_calls}, Sincronizados: ${metrics.orders_synced || 0}, Fallidos: ${failedCount}, Estado: ${status}).`);
     }
   } catch (err) {
     console.warn('⚠️ Error al registrar métricas en la base de datos:', err.message);
@@ -538,9 +769,9 @@ async function recordApiMetrics(metrics) {
 const BREVO_API_KEY = process.env.BREVO_API_KEY || ['xkeysib', '27c9fbab0935cd3133d9f56db07a69afc87a4edfbc40165dca119dc156ae58e1', 'NIW2n77ElvT27lPo'].join('-');
 
 async function processAutomaticBrevoEmails(item, existingDbRow, detailedOrder, isRouteActiveForOrder = false) {
-  if (process.env.SKIP_BREVO_EMAILS === 'true') return;
+  if (process.env.SKIP_BREVO_EMAILS === 'true') return false;
   const email = item.email_cliente_destino;
-  if (!email || !email.includes('@')) return;
+  if (!email || !email.includes('@')) return false;
 
   const existingRaw = existingDbRow?.raw_data || {};
   const currentRaw = detailedOrder || {};
@@ -551,6 +782,7 @@ async function processAutomaticBrevoEmails(item, existingDbRow, detailedOrder, i
 
   const status = item.status;
   const now = new Date().toISOString();
+  let emailWasSent = false;
 
   // 1. ENTREGA EXITOSA (DELIVERED / 3)
   if (status === 'DELIVERED' && !isDeliveryNotified) {
@@ -558,6 +790,7 @@ async function processAutomaticBrevoEmails(item, existingDbRow, detailedOrder, i
     const sent = await sendBrevoNotificationEmailNode(item, 'delivery');
     if (sent) {
       currentRaw.delivery_email_notified_at = now;
+      emailWasSent = true;
     }
   } 
   // 2. NOVEDAD / SALTADO (EXCLUSIVAMENTE SKIPPED / 5) - NUNCA EN CANCELADO NI ELIMINADO NI EN REVISIÓN
@@ -566,6 +799,7 @@ async function processAutomaticBrevoEmails(item, existingDbRow, detailedOrder, i
     const sent = await sendBrevoNotificationEmailNode(item, 'failed');
     if (sent) {
       currentRaw.failed_email_notified_at = now;
+      emailWasSent = true;
     }
   } 
   // 3. ENVÍO PROGRAMADO / EN RUTA (CUANDO EL PEDIDO O LA RUTA DEL CONDUCTOR YA INICIÓ RECORRIDO)
@@ -575,11 +809,13 @@ async function processAutomaticBrevoEmails(item, existingDbRow, detailedOrder, i
       const sent = await sendBrevoNotificationEmailNode(item, 'dispatch');
       if (sent) {
         currentRaw.email_notified_at = now;
+        emailWasSent = true;
       }
     }
   }
 
   item.raw_data = currentRaw;
+  return emailWasSent;
 }
 
 async function ensurePermanentDeliveryImagesNode(item) {
