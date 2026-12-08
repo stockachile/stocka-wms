@@ -3503,6 +3503,11 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
                     <i class="${isOrderOnHoldPage ? 'ri-play-circle-line' : 'ri-pause-circle-fill'}"></i> ${isOrderOnHoldPage ? 'Quitar Espera' : 'Poner en Espera'}
                   </button>
                 ` : ''}
+                ${(!isOrderDeliveredClosed && typeof window.resendOrUpdateOrdersInPicker === 'function') ? `
+                  <button type="button" onclick="window.resendOrUpdateOrdersInPicker(['${orderData.id}'], this)" class="sop-btn" style="background: rgba(94, 23, 235, 0.08); color: #5e17eb; border: 1.5px solid rgba(94, 23, 235, 0.35); font-weight: 700;" title="Reenviar o actualizar los datos de este pedido en el Sistema Picker">
+                    <i class="ri-send-plane-fill"></i> Reenviar a Picker
+                  </button>
+                ` : ''}
               ` : ''}
               <button type="button" onclick="window.showShippingLabelModal('${orderData.id}')" class="sop-btn sop-btn-indigo">
                 <i class="ri-printer-line"></i> Etiqueta Stocka

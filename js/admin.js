@@ -1507,6 +1507,182 @@ window.togglePrepMissingPickerFilter = function(event) {
   }
 };
 
+// Reenviar o actualizar uno o más pedidos directamente en el Sistema Picker (individual o masivo)
+window.resendOrUpdateOrdersInPicker = async function(customOrderIds = null, btn = null) {
+  const ids = customOrderIds
+    ? (Array.isArray(customOrderIds) ? customOrderIds : [customOrderIds]).filter(Boolean)
+    : Array.from(window.wmsSelectedOrderIds || []);
+
+  if (ids.length === 0) {
+    if (window.Swal) {
+      window.Swal.fire('Sin pedidos seleccionados', 'Selecciona al menos un pedido para reenviar o actualizar en el Picker.', 'info');
+    } else {
+      alert('Selecciona al menos un pedido.');
+    }
+    return;
+  }
+
+  // Resolver objetos de pedido desde memoria o Supabase (soporta página dedicada de pedido)
+  const loadedMap = new Map((window.loadedOrders || []).map(o => [String(o.id), o]));
+  const ordersToSync = [];
+  const missingIds = [];
+  ids.forEach(id => {
+    const found = loadedMap.get(String(id));
+    if (found) ordersToSync.push(found);
+    else missingIds.push(id);
+  });
+
+  if (missingIds.length > 0) {
+    try {
+      const { data: fetched } = await supabase
+        .from('orders')
+        .select('*, order_items(*, products(*))')
+        .in('id', missingIds);
+      if (Array.isArray(fetched)) {
+        fetched.forEach(o => ordersToSync.push(o));
+      }
+    } catch (e) {
+      console.warn('[resendOrUpdateOrdersInPicker] Error cargando pedidos faltantes:', e);
+    }
+  }
+
+  if (ordersToSync.length === 0) {
+    if (window.Swal) window.Swal.fire('Error', 'No se encontraron los datos de los pedidos seleccionados.', 'warning');
+    return;
+  }
+
+  const isSingle = ordersToSync.length === 1;
+  const firstOrder = ordersToSync[0];
+  const orderLabel = isSingle
+    ? `<strong>#${window.escapeHtml ? window.escapeHtml(firstOrder.external_order_number || String(firstOrder.id).slice(0, 8)) : (firstOrder.external_order_number || firstOrder.id)}</strong> (${window.escapeHtml ? window.escapeHtml(firstOrder.comercio || '-') : (firstOrder.comercio || '-')})`
+    : `<strong>${ordersToSync.length} pedidos seleccionados</strong>`;
+
+  const nonPrepOrders = ordersToSync.filter(o => o.estado_wms !== 'En preparación');
+  const nonPrepNoticeHtml = nonPrepOrders.length > 0 ? `
+    <div style="background: #fffbeb; border: 1px solid #fcd34d; border-radius: 7px; padding: 0.55rem 0.75rem; margin-bottom: 0.75rem; font-size: 0.78rem; color: #92400e; line-height: 1.4;">
+      <i class="ri-alert-line"></i> ${isSingle
+        ? `Este pedido está actualmente en estado <strong>"${window.escapeHtml ? window.escapeHtml(firstOrder.estado_wms || '-') : (firstOrder.estado_wms || '-')}"</strong> (no se cambiará su estado WMS).`
+        : `<strong>${nonPrepOrders.length}</strong> de los pedidos no están en <em>"En preparación"</em> (esta acción no cambiará su estado WMS).`}
+    </div>
+  ` : '';
+
+  const { isConfirmed, value: syncMode } = await Swal.fire({
+    title: '<i class="ri-send-plane-fill" style="color: #5e17eb;"></i> Actualizar / Reenviar al Picker',
+    width: '520px',
+    html: `
+      <div style="text-align: left; font-size: 0.87rem; color: var(--color-text-main, #1f2937); line-height: 1.45;">
+        <p style="margin: 0 0 0.75rem 0;">
+          Sincronizar ${orderLabel} con el Sistema Picker:
+        </p>
+        ${nonPrepNoticeHtml}
+        <div style="display: flex; flex-direction: column; gap: 0.5rem;">
+          <label style="display: flex; align-items: flex-start; gap: 0.55rem; padding: 0.65rem 0.75rem; border: 1.5px solid rgba(94, 23, 235, 0.35); background: rgba(94, 23, 235, 0.04); border-radius: 8px; cursor: pointer;">
+            <input type="radio" name="wms-picker-resend-mode" value="full" checked style="margin-top: 0.2rem; accent-color: #5e17eb;">
+            <div>
+              <div style="font-weight: 700; font-size: 0.84rem; color: var(--color-text-main);">Reenvío completo (Recomendado)</div>
+              <div style="font-size: 0.74rem; color: var(--color-text-muted, #64748b); margin-top: 2px;">
+                Recarga desde Supabase productos, SKUs, códigos de barras, fotos, notas, tracking, sucursal y solicitudes especiales. Si el pedido no existía en el Picker, lo crea.
+              </div>
+            </div>
+          </label>
+          <label style="display: flex; align-items: flex-start; gap: 0.55rem; padding: 0.65rem 0.75rem; border: 1px solid var(--color-border, #cbd5e1); background: var(--color-surface, #ffffff); border-radius: 8px; cursor: pointer;">
+            <input type="radio" name="wms-picker-resend-mode" value="header_only" style="margin-top: 0.2rem; accent-color: #5e17eb;">
+            <div>
+              <div style="font-weight: 700; font-size: 0.84rem; color: var(--color-text-main);">Solo actualizar datos de despacho</div>
+              <div style="font-size: 0.74rem; color: var(--color-text-muted, #64748b); margin-top: 2px;">
+                Actualiza tracking, operador, agenda, sucursal, dirección, prioridad y SLA en el Picker sin recrear las filas de productos.
+              </div>
+            </div>
+          </label>
+        </div>
+      </div>
+    `,
+    showCancelButton: true,
+    confirmButtonText: '<i class="ri-send-plane-fill"></i> Enviar al Picker',
+    cancelButtonText: 'Cancelar',
+    confirmButtonColor: '#5e17eb',
+    preConfirm: () => {
+      const checked = document.querySelector('input[name="wms-picker-resend-mode"]:checked');
+      return checked ? checked.value : 'full';
+    }
+  });
+
+  if (!isConfirmed) return;
+
+  const originalHtml = btn ? btn.innerHTML : null;
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `<i class="ri-loader-4-line ri-spin"></i> Enviando...`;
+  }
+
+  if (ordersToSync.length > 1) {
+    Swal.fire({
+      title: 'Sincronizando con Picker...',
+      html: `Enviando datos actualizados para <strong>${ordersToSync.length}</strong> pedido(s)...`,
+      allowOutsideClick: false,
+      didOpen: () => Swal.showLoading()
+    });
+  }
+
+  let okCount = 0;
+  let errCount = 0;
+
+  try {
+    for (const ord of ordersToSync) {
+      try {
+        if (syncMode === 'header_only' && typeof window.propagateOrderUpdateToPicker === 'function') {
+          await window.propagateOrderUpdateToPicker(ord, { itemsChanged: false });
+        } else if (typeof window.sendSingleOrderToPicker === 'function') {
+          await window.sendSingleOrderToPicker(ord, { ignoreMissingTracking: true, forceTemporaryLabel: true });
+        } else if (typeof window.propagateOrderUpdateToPicker === 'function') {
+          await window.propagateOrderUpdateToPicker(ord, { itemsChanged: true });
+        } else {
+          throw new Error('La función de sincronización con Picker no está disponible.');
+        }
+        delete ord._wmsTags;
+        okCount++;
+      } catch (e) {
+        errCount++;
+        console.error('[resendOrUpdateOrdersInPicker] Error en pedido:', ord.external_order_number || ord.id, e);
+      }
+    }
+
+    if (typeof window.fetchPickerOperators === 'function') {
+      await window.fetchPickerOperators(ordersToSync);
+    }
+    ordersToSync.forEach(o => { delete o._wmsTags; });
+    if (typeof window.applyWmsFiltersAndRender === 'function') {
+      window.applyWmsFiltersAndRender();
+    }
+
+    if (errCount === 0) {
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: isSingle
+          ? `Pedido actualizado en el Picker`
+          : `${okCount} pedido(s) actualizados en el Picker`,
+        showConfirmButton: false,
+        timer: 2800,
+        timerProgressBar: true
+      });
+    } else {
+      Swal.fire({
+        icon: okCount > 0 ? 'warning' : 'error',
+        title: okCount > 0 ? 'Sincronización parcial en Picker' : 'Error al sincronizar en Picker',
+        text: `Actualizados: ${okCount} · Con error: ${errCount}. Revisa la consola para más detalles.`,
+        confirmButtonColor: '#5e17eb'
+      });
+    }
+  } finally {
+    if (btn && originalHtml !== null) {
+      btn.disabled = false;
+      btn.innerHTML = originalHtml;
+    }
+  }
+};
+
 // Reinyectar masivamente en el Picker los pedidos que están "En preparación" pero tienen "Picker: Sin registro"
 window.resyncMissingPickerOrders = async function(btn) {
   const baseOrders = typeof window.getWmsFilteredOrders === 'function'
@@ -8546,8 +8722,9 @@ window.fetchWmsEdgeFunction = async function(functionName, options = {}) {
 
 // Sondeo en segundo plano para actualizar pedidos y etiquetas generadas en LightData/Alpha
 window._lightDataPollingOrderIds = window._lightDataPollingOrderIds || new Set();
-window.pollForLightDataTracking = function(orderIds, maxWaitSeconds = 180) {
+window.pollForLightDataTracking = function(orderIds, maxWaitSeconds = 180, options = {}) {
   if (!orderIds || orderIds.length === 0) return;
+  const skipPickerSync = Boolean(options && options.skipPickerSync);
   const freshIds = orderIds.filter(id => id && !window._lightDataPollingOrderIds.has(id));
   if (freshIds.length === 0) return;
   freshIds.forEach(id => window._lightDataPollingOrderIds.add(id));
@@ -8615,7 +8792,8 @@ window.pollForLightDataTracking = function(orderIds, maxWaitSeconds = 180) {
             delete localOrd._wmsTags;
             syncedLocalOrders.push(localOrd);
 
-            if (effTrack && typeof window.updatePickerTrackingForOrder === 'function') {
+            const isLabelOnlyOrder = skipPickerSync || uOrd.raw_lightdata_data?.last_mode === 'label_only' || uOrd.raw_lightdata_data?.label_only === true;
+            if (!isLabelOnlyOrder && effTrack && typeof window.updatePickerTrackingForOrder === 'function') {
               await window.updatePickerTrackingForOrder(localOrd, effTrack, 'ALPHA', { waitBeforeInsertMs: 3000 });
             }
           }
@@ -8914,47 +9092,51 @@ window.generarEtiquetaLightData = async function(orderId, btn) {
 };
 
 // Función global para solicitar la generación masiva de etiquetas en LightData
-window.bulkCreateLightDataLabels = async function(btn) {
+// options.labelOnly === true: solo emite la etiqueta/tracking en LightData sin validar stock ni modificar estado WMS, bodegas, sucursal ni Picker
+window.bulkCreateLightDataLabels = async function(btn, options = {}) {
+  const isLabelOnly = Boolean(options && options.labelOnly);
   let ids = Array.from(window.wmsSelectedOrderIds || []);
   if (ids.length === 0) {
     alert('No has seleccionado ningún pedido.');
     return;
   }
 
-  const initialSelected = (window.loadedOrders || []).filter(o => ids.includes(o.id));
-  const heldInSelection = initialSelected.filter(o => typeof window.isOrderWmsOnHold === 'function' && window.isOrderWmsOnHold(o));
-  if (heldInSelection.length > 0) {
-    if (heldInSelection.length === initialSelected.length) {
-      await window.showWmsHoldBlockedAlert(heldInSelection, 'En preparación (Etiquetas Alpha)');
-      return;
-    }
-    const nonHeldCount = initialSelected.length - heldInSelection.length;
-    const esc = (s) => (window.escapeHtml ? window.escapeHtml(String(s ?? '')) : String(s ?? ''));
-    const heldListHtml = heldInSelection.slice(0, 10).map(o => {
-      const info = window.getOrderWmsHoldInfo(o);
-      return `<li><strong>#${esc(o.external_order_number || String(o.id).slice(0, 8))}</strong> (${esc(o.comercio || '-')})${info.reason ? ` — <span style="color:#92400e;">${esc(info.reason)}</span>` : ''}</li>`;
-    }).join('');
-    const mixRes = await Swal.fire({
-      icon: 'warning',
-      title: `⛔ ${heldInSelection.length} pedido(s) En Espera bloqueados`,
-      width: '580px',
-      html: `
-        <div style="text-align: left; font-size: 0.86rem; line-height: 1.45;">
-          <div style="background: #fffbeb; border: 1.5px solid #f59e0b; border-left: 4px solid #dc2626; border-radius: 6px; padding: 0.65rem 0.85rem; margin-bottom: 0.75rem; color: #78350f;">
-            En tu selección hay <strong>${heldInSelection.length}</strong> pedido(s) marcados <strong>EN ESPERA</strong> que <strong>no pueden avanzar a En preparación</strong> ni generar etiqueta Alpha:
+  if (!isLabelOnly) {
+    const initialSelected = (window.loadedOrders || []).filter(o => ids.includes(o.id));
+    const heldInSelection = initialSelected.filter(o => typeof window.isOrderWmsOnHold === 'function' && window.isOrderWmsOnHold(o));
+    if (heldInSelection.length > 0) {
+      if (heldInSelection.length === initialSelected.length) {
+        await window.showWmsHoldBlockedAlert(heldInSelection, 'En preparación (Etiquetas Alpha)');
+        return;
+      }
+      const nonHeldCount = initialSelected.length - heldInSelection.length;
+      const esc = (s) => (window.escapeHtml ? window.escapeHtml(String(s ?? '')) : String(s ?? ''));
+      const heldListHtml = heldInSelection.slice(0, 10).map(o => {
+        const info = window.getOrderWmsHoldInfo(o);
+        return `<li><strong>#${esc(o.external_order_number || String(o.id).slice(0, 8))}</strong> (${esc(o.comercio || '-')})${info.reason ? ` — <span style="color:#92400e;">${esc(info.reason)}</span>` : ''}</li>`;
+      }).join('');
+      const mixRes = await Swal.fire({
+        icon: 'warning',
+        title: `⛔ ${heldInSelection.length} pedido(s) En Espera bloqueados`,
+        width: '580px',
+        html: `
+          <div style="text-align: left; font-size: 0.86rem; line-height: 1.45;">
+            <div style="background: #fffbeb; border: 1.5px solid #f59e0b; border-left: 4px solid #dc2626; border-radius: 6px; padding: 0.65rem 0.85rem; margin-bottom: 0.75rem; color: #78350f;">
+              En tu selección hay <strong>${heldInSelection.length}</strong> pedido(s) marcados <strong>EN ESPERA</strong> que <strong>no pueden avanzar a En preparación</strong> ni generar etiqueta Alpha:
+            </div>
+            <ul style="margin: 0 0 0.75rem 0; padding-left: 1.2rem; font-size: 0.8rem; max-height: 140px; overflow-y: auto;">${heldListHtml}</ul>
+            <p style="margin: 0; font-size: 0.82rem;">¿Deseas omitir los pedidos en espera y continuar únicamente con los otros <strong>${nonHeldCount}</strong> pedido(s) habilitados?</p>
           </div>
-          <ul style="margin: 0 0 0.75rem 0; padding-left: 1.2rem; font-size: 0.8rem; max-height: 140px; overflow-y: auto;">${heldListHtml}</ul>
-          <p style="margin: 0; font-size: 0.82rem;">¿Deseas omitir los pedidos en espera y continuar únicamente con los otros <strong>${nonHeldCount}</strong> pedido(s) habilitados?</p>
-        </div>
-      `,
-      showCancelButton: true,
-      confirmButtonText: `Omitir en espera y procesar ${nonHeldCount}`,
-      cancelButtonText: 'Cancelar',
-      confirmButtonColor: '#e91e63'
-    });
-    if (!mixRes.isConfirmed) return;
-    const heldIdsSet = new Set(heldInSelection.map(o => o.id));
-    ids = ids.filter(id => !heldIdsSet.has(id));
+        `,
+        showCancelButton: true,
+        confirmButtonText: `Omitir en espera y procesar ${nonHeldCount}`,
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#e91e63'
+      });
+      if (!mixRes.isConfirmed) return;
+      const heldIdsSet = new Set(heldInSelection.map(o => o.id));
+      ids = ids.filter(id => !heldIdsSet.has(id));
+    }
   }
   
   // Validación previa de dirección, fono y comuna masiva (permite descartar pedidos puntuales)
@@ -8976,6 +9158,124 @@ window.bulkCreateLightDataLabels = async function(btn) {
   const consolidatedSecondaries = selectedOrders.filter(o =>
     typeof window.isConsolidatedSecondaryOrder === 'function' && window.isConsolidatedSecondaryOrder(o)
   );
+
+  // Flujo directo: SOLO EMITIR ETIQUETA (sin consultar stock ni modificar estado, bodegas, sucursal ni Picker)
+  if (isLabelOnly) {
+    const labelTargetOrderIds = ids.filter(id => {
+      const ord = (window.loadedOrders || []).find(o => o.id === id);
+      return !(ord && typeof window.isConsolidatedSecondaryOrder === 'function' && window.isConsolidatedSecondaryOrder(ord));
+    });
+
+    if (labelTargetOrderIds.length === 0) {
+      Swal.fire('Sin etiquetas por emitir', 'Los pedidos seleccionados son secundarios consolidados y no requieren etiqueta individual en LightData.', 'info');
+      return;
+    }
+
+    const { isConfirmed: confirmLabelOnly } = await Swal.fire({
+      title: '<i class="ri-price-tag-3-line" style="color: #5e17eb;"></i> Solo Emitir Etiqueta Alpha',
+      html: `
+        <div style="text-align: left; font-size: 0.88rem; line-height: 1.5; color: var(--color-text-main, #1f2937);">
+          <p style="margin: 0 0 0.75rem 0;">
+            Se solicitará únicamente la emisión de etiqueta y tracking en LightData para <strong>${labelTargetOrderIds.length}</strong> pedido(s).
+          </p>
+          <div style="background: rgba(94, 23, 235, 0.06); border: 1px solid rgba(94, 23, 235, 0.22); border-radius: 8px; padding: 0.65rem 0.8rem; font-size: 0.8rem; margin-bottom: ${consolidatedSecondaries.length > 0 ? '0.65rem' : '0'};">
+            <div style="font-weight: 700; color: #4b12bd; margin-bottom: 0.25rem;">Este modo realiza únicamente la emisión:</div>
+            <ul style="margin: 0; padding-left: 1.15rem; color: var(--color-text-muted, #475569);">
+              <li><strong>No</strong> consulta ni bloquea por stock.</li>
+              <li><strong>No</strong> modifica bodegas de ítems ni sucursal de pickeo.</li>
+              <li><strong>No</strong> cambia estado WMS, agenda, operador ni envía al Picker.</li>
+            </ul>
+          </div>
+          ${consolidatedSecondaries.length > 0 ? `
+            <div style="font-size: 0.78rem; color: #0f766e; background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 6px; padding: 0.5rem 0.7rem;">
+              <i class="ri-information-line"></i> Se omitirán <strong>${consolidatedSecondaries.length}</strong> pedido(s) secundario(s) consolidado(s) para evitar etiquetas duplicadas.
+            </div>
+          ` : ''}
+        </div>
+      `,
+      showCancelButton: true,
+      confirmButtonText: '<i class="ri-barcode-box-line"></i> Emitir Solo Etiqueta',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#5e17eb'
+    });
+
+    if (!confirmLabelOnly) return;
+
+    const originalHtml = btn ? btn.innerHTML : null;
+    if (btn) {
+      btn.disabled = true;
+      btn.style.opacity = '0.7';
+      btn.innerHTML = `<i class="ri-loader-4-line ri-spin"></i> Emitiendo...`;
+    }
+
+    try {
+      const now = new Date();
+      const validOrders = (window.loadedOrders || []).filter(o => labelTargetOrderIds.includes(o.id));
+      const dispatchMeta = typeof window.recordWmsAlphaDispatch === 'function'
+        ? window.recordWmsAlphaDispatch(validOrders, labelTargetOrderIds.length === 1 ? 'individual' : 'bulk')
+        : { batchId: `alpha_labelonly_${Date.now()}`, dispatchedAt: now.toISOString() };
+
+      // Marcar únicamente raw_lightdata_data.label_only = true (sin tocar estado_wms, bodegas, sucursal, agenda, operador ni order_items)
+      for (const order of validOrders) {
+        const nextRawLd = {
+          ...(order.raw_lightdata_data || {}),
+          label_only: true,
+          alpha_dispatched_at: dispatchMeta.dispatchedAt,
+          alpha_batch_id: dispatchMeta.batchId
+        };
+        const { error: updErr } = await supabase
+          .from('orders')
+          .update({ raw_lightdata_data: nextRawLd })
+          .eq('id', order.id);
+        if (updErr) throw updErr;
+        order.raw_lightdata_data = nextRawLd;
+      }
+
+      await window.fetchWmsEdgeFunction('trigger-lightdata-label', {
+        method: 'POST',
+        body: JSON.stringify({
+          mode: labelTargetOrderIds.length === 1 ? 'individual' : 'bulk',
+          orderId: labelTargetOrderIds[0],
+          orderIds: labelTargetOrderIds.join(','),
+          labelOnly: true
+        })
+      });
+
+      if (typeof window.updateWmsMonitorUI === 'function') {
+        setTimeout(() => window.updateWmsMonitorUI({ force: true }), 2500);
+      }
+
+      window.pollForLightDataTracking(labelTargetOrderIds, 180, { skipPickerSync: true });
+
+      Swal.fire({
+        icon: 'success',
+        title: 'Emisión de etiqueta iniciada',
+        text: `Se solicitó únicamente la etiqueta en LightData para ${labelTargetOrderIds.length} pedido(s), sin consultar stock ni modificar estado, bodegas ni pickeo.`,
+        confirmButtonColor: '#5e17eb'
+      });
+
+      if (btn && originalHtml) {
+        btn.disabled = false;
+        btn.style.opacity = '1';
+        btn.innerHTML = originalHtml;
+      }
+      window.clearWmsSelection();
+    } catch (err) {
+      console.error('[bulkCreateLightDataLabels labelOnly]', err);
+      Swal.fire({
+        icon: 'error',
+        title: 'Error al emitir etiqueta',
+        text: err.message,
+        confirmButtonColor: '#5e17eb'
+      });
+      if (btn && originalHtml) {
+        btn.disabled = false;
+        btn.style.opacity = '1';
+        btn.innerHTML = originalHtml;
+      }
+    }
+    return;
+  }
 
   const consolidationNoticeHtml = (unconsolidatedCandidates.length > 0 || consolidatedSecondaries.length > 0) ? `
     <div style="background: #f0fdfa; border: 1.5px solid #5eead4; border-radius: 8px; padding: 0.65rem 0.85rem; margin-bottom: 0.85rem; font-size: 0.8rem; color: #134e4a; line-height: 1.4;">
@@ -9216,6 +9516,7 @@ window.bulkCreateLightDataLabels = async function(btn) {
         : getWarehouseIdFromSucursal(effSucursal);
       const nextRawLd = {
         ...(order.raw_lightdata_data || {}),
+        label_only: false,
         alpha_dispatched_at: dispatchMeta.dispatchedAt,
         alpha_batch_id: dispatchMeta.batchId
       };
@@ -22318,6 +22619,9 @@ window.applyWmsFiltersAndRender = function() {
                     <button type="button" onclick="window.editWmsOrderPickingInfo('${order.id}')" class="btn btn-outline" style="padding: 0.25rem 0.5rem; font-size: 0.75rem; font-weight: 600; display: inline-flex; align-items: center; gap: 0.25rem;">
                       <i class="ri-edit-line"></i> Editar Picking
                     </button>
+                    <button type="button" id="btn-resend-picker-${order.id}" onclick="window.resendOrUpdateOrdersInPicker(['${order.id}'], this)" class="btn btn-outline" style="padding: 0.25rem 0.55rem; font-size: 0.75rem; font-weight: 700; color: #5e17eb; border-color: rgba(94, 23, 235, 0.45); background: rgba(94, 23, 235, 0.06); display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer;" title="Reenviar o actualizar los datos de este pedido en el Sistema Picker">
+                      <i class="ri-send-plane-fill"></i> Reenviar a Picker
+                    </button>
                   </div>
                 </div>
               </div>
@@ -24152,8 +24456,17 @@ function renderWmsBulkActionsBar() {
               <i class="ri-play-circle-line"></i>
               <span class="wms-bulk-dropdown__item-text">
                 <span class="wms-bulk-dropdown__item-title">Crear Etiquetas Automáticas</span>
-                <span class="wms-bulk-dropdown__item-desc">Dispara el robot para generar etiquetas directo en LightData.</span>
+                <span class="wms-bulk-dropdown__item-desc">Valida stock, pasa a En preparación, envía a Picker y genera etiqueta.</span>
               </span>
+            </button>
+            <div class="wms-bulk-dropdown__divider"></div>
+            <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsAlphaMenu(); window.bulkCreateLightDataLabels(document.getElementById('btn-wms-alpha-main'), { labelOnly: true });">
+              <i class="ri-price-tag-3-line" style="color: #5e17eb;"></i>
+              <span class="wms-bulk-dropdown__item-text">
+                <span class="wms-bulk-dropdown__item-title">Solo Emitir Etiqueta</span>
+                <span class="wms-bulk-dropdown__item-desc">Emite etiqueta en LightData sin consultar stock ni tocar bodega o pickeo.</span>
+              </span>
+              <span class="wms-bulk-dropdown__badge" style="background: rgba(94, 23, 235, 0.12); color: #5e17eb;">Solo etiqueta</span>
             </button>
             <div class="wms-bulk-dropdown__divider"></div>
             <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsAlphaMenu(); window.bulkExportAlphaExcel(this);">
@@ -24183,6 +24496,13 @@ function renderWmsBulkActionsBar() {
               <span class="wms-bulk-dropdown__item-text">
                 <span class="wms-bulk-dropdown__item-title">Picking</span>
                 <span class="wms-bulk-dropdown__item-desc">Sucursal, agenda y fecha de preparación</span>
+              </span>
+            </button>
+            <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsMoreActionsMenu(); window.resendOrUpdateOrdersInPicker();">
+              <i class="ri-send-plane-fill" style="color: #5e17eb;"></i>
+              <span class="wms-bulk-dropdown__item-text">
+                <span class="wms-bulk-dropdown__item-title">Reenviar / Actualizar en Picker</span>
+                <span class="wms-bulk-dropdown__item-desc">Envía o actualiza productos, tracking y datos en el Picker</span>
               </span>
             </button>
             <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsMoreActionsMenu(); window.bulkSetWmsOrderCategoria();">

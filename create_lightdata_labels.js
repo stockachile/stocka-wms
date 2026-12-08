@@ -656,6 +656,7 @@ process.argv.slice(2).forEach(arg => {
 const mode = args.mode || 'individual'; // 'individual' o 'bulk'
 const orderId = typeof args.orderId === 'string' ? args.orderId.trim() : null;
 const limit = parseInt(args.limit || '10', 10);
+const cliLabelOnly = String(args.labelOnly || '').toLowerCase() === 'true' || args.labelOnly === true;
 
 async function main() {
   try {
@@ -1072,44 +1073,69 @@ async function handleIndividualMode(idPedido) {
     const cleanDid = String(createdDid).trim();
     const trackingUrlVal = `https://alphagroup.lightdata.com.ar/tracking.php?token=${cleanDid}d54df4s8a88`;
     const fechaProcesamientoVal = getFechaProcesamiento();
+    const isLabelOnlySingle = cliLabelOnly || order.raw_lightdata_data?.label_only === true;
     const isHeldOrderSingle = Boolean(
       order.wms_on_hold === true ||
       order.raw_shopify_data?.wms_on_hold?.active === true ||
       order.raw_woocommerce_data?.wms_on_hold?.active === true ||
       order.raw_jumpseller_data?.wms_on_hold?.active === true
     );
-    const updatedOrderData = {
-      tracking_number: cleanDid, // Usar el ID de LightData como tracking
-      tracking_url: trackingUrlVal,
-      courier: 'CARRIER EXTERNO',
-      label_base64: pdfBase64,
-      ...(!isHeldOrderSingle ? { estado_wms: 'En preparación' } : {}),
-      fecha_procesamiento: fechaProcesamientoVal,
-      agenda: 'RM',
-      operador: 'ALPHA',
-      raw_lightdata_data: {
-        ...(order.raw_lightdata_data || {}),
-        ...(process.env.GITHUB_RUN_ID ? { github_run_id: String(process.env.GITHUB_RUN_ID) } : {}),
-        ...(process.env.GITHUB_RUN_NUMBER ? { github_run_number: Number(process.env.GITHUB_RUN_NUMBER) } : {}),
-        did: cleanDid,
-        id: cleanDid,
-        tracking: order.external_order_number || String(idPedido),
-        tracking_url: trackingUrlVal,
-        status: 'A retirar',
-        courier: 'CARRIER EXTERNO',
-        comercio: order.comercio
+    const updatedOrderData = isLabelOnlySingle
+      ? {
+          tracking_number: cleanDid,
+          tracking_url: trackingUrlVal,
+          label_base64: pdfBase64,
+          raw_lightdata_data: {
+            ...(order.raw_lightdata_data || {}),
+            ...(process.env.GITHUB_RUN_ID ? { github_run_id: String(process.env.GITHUB_RUN_ID) } : {}),
+            ...(process.env.GITHUB_RUN_NUMBER ? { github_run_number: Number(process.env.GITHUB_RUN_NUMBER) } : {}),
+            did: cleanDid,
+            id: cleanDid,
+            tracking: order.external_order_number || String(idPedido),
+            tracking_url: trackingUrlVal,
+            status: 'A retirar',
+            courier: 'CARRIER EXTERNO',
+            comercio: order.comercio,
+            label_only: false,
+            last_mode: 'label_only'
+          }
+        }
+      : {
+          tracking_number: cleanDid, // Usar el ID de LightData como tracking
+          tracking_url: trackingUrlVal,
+          courier: 'CARRIER EXTERNO',
+          label_base64: pdfBase64,
+          ...(!isHeldOrderSingle ? { estado_wms: 'En preparación' } : {}),
+          fecha_procesamiento: fechaProcesamientoVal,
+          agenda: 'RM',
+          operador: 'ALPHA',
+          raw_lightdata_data: {
+            ...(order.raw_lightdata_data || {}),
+            ...(process.env.GITHUB_RUN_ID ? { github_run_id: String(process.env.GITHUB_RUN_ID) } : {}),
+            ...(process.env.GITHUB_RUN_NUMBER ? { github_run_number: Number(process.env.GITHUB_RUN_NUMBER) } : {}),
+            did: cleanDid,
+            id: cleanDid,
+            tracking: order.external_order_number || String(idPedido),
+            tracking_url: trackingUrlVal,
+            status: 'A retirar',
+            courier: 'CARRIER EXTERNO',
+            comercio: order.comercio,
+            label_only: false,
+            last_mode: 'full'
+          }
+        };
+
+    if (!isLabelOnlySingle) {
+      // Actualizar bodega de los order_items correspondientes a la sucursal de pickeo antes del cambio de estado
+      const targetWarehouseId = getWarehouseIdFromSucursal(order.sucursal_pickeo);
+      const { error: itemsUpdateError } = await supabase
+        .from('order_items')
+        .update({ warehouse_id: targetWarehouseId })
+        .eq('order_id', idPedido);
+
+      if (itemsUpdateError) {
+        console.warn('⚠️ Error al actualizar bodega de los order_items:', itemsUpdateError.message);
       }
-    };
-
-    // Actualizar bodega de los order_items correspondientes a la sucursal de pickeo antes del cambio de estado
-    const targetWarehouseId = getWarehouseIdFromSucursal(order.sucursal_pickeo);
-    const { error: itemsUpdateError } = await supabase
-      .from('order_items')
-      .update({ warehouse_id: targetWarehouseId })
-      .eq('order_id', idPedido);
-
-    if (itemsUpdateError) {
-      console.warn('⚠️ Error al actualizar bodega de los order_items:', itemsUpdateError.message);
     }
 
     // Sincronizar en lightdata_envios y enviar al Picker ANTES de publicar tracking_number en orders,
@@ -1132,14 +1158,18 @@ async function handleIndividualMode(idPedido) {
       console.warn('⚠️ No se pudo guardar en lightdata_envios:', ldErr.message);
     }
 
-    const mergedOrder = {
-      ...order,
-      ...updatedOrderData
-    };
-    try {
-      await sendSingleOrderToPicker(mergedOrder);
-    } catch (pickerErr) {
-      console.error('❌ Error al enviar al sistema Picker:', pickerErr.message);
+    if (!isLabelOnlySingle) {
+      const mergedOrder = {
+        ...order,
+        ...updatedOrderData
+      };
+      try {
+        await sendSingleOrderToPicker(mergedOrder);
+      } catch (pickerErr) {
+        console.error('❌ Error al enviar al sistema Picker:', pickerErr.message);
+      }
+    } else {
+      console.log(`🏷️ [SOLO ETIQUETA] Pedido ${order.external_order_number || idPedido}: omitiendo actualización de bodegas, estado WMS y envío al Picker.`);
     }
 
     const { error: updateError } = await supabase
@@ -1743,51 +1773,78 @@ async function handleBulkMode(limiteCarga) {
     await runWithConcurrency(verifiedOrderMatches, 6, async (matchItem) => {
       const { order, did, trackingUrl, labelBase64 } = matchItem;
 
+      const isLabelOnlyBulk = cliLabelOnly || order.raw_lightdata_data?.label_only === true;
       const isHeldOrderBulk = Boolean(
         order.wms_on_hold === true ||
         order.raw_shopify_data?.wms_on_hold?.active === true ||
         order.raw_woocommerce_data?.wms_on_hold?.active === true ||
         order.raw_jumpseller_data?.wms_on_hold?.active === true
       );
-      const updatedOrderData = {
-        tracking_number: did,
-        tracking_url: trackingUrl,
-        courier: 'CARRIER EXTERNO',
-        label_base64: labelBase64 || null,
-        ...(!isHeldOrderBulk ? { estado_wms: 'En preparación' } : {}),
-        fecha_procesamiento: fechaProcesamientoVal,
-        agenda: 'RM',
-        operador: 'ALPHA',
-        raw_lightdata_data: {
-          ...(order.raw_lightdata_data || {}),
-          ...(process.env.GITHUB_RUN_ID ? { github_run_id: String(process.env.GITHUB_RUN_ID) } : {}),
-          ...(process.env.GITHUB_RUN_NUMBER ? { github_run_number: Number(process.env.GITHUB_RUN_NUMBER) } : {}),
-          did: did,
-          id: did,
-          tracking: order.external_order_number,
-          tracking_url: trackingUrl,
-          courier: 'CARRIER EXTERNO',
-          comercio: order.comercio,
-          status: 'A retirar'
-        }
-      };
+      const updatedOrderData = isLabelOnlyBulk
+        ? {
+            tracking_number: did,
+            tracking_url: trackingUrl,
+            label_base64: labelBase64 || null,
+            raw_lightdata_data: {
+              ...(order.raw_lightdata_data || {}),
+              ...(process.env.GITHUB_RUN_ID ? { github_run_id: String(process.env.GITHUB_RUN_ID) } : {}),
+              ...(process.env.GITHUB_RUN_NUMBER ? { github_run_number: Number(process.env.GITHUB_RUN_NUMBER) } : {}),
+              did: did,
+              id: did,
+              tracking: order.external_order_number,
+              tracking_url: trackingUrl,
+              courier: 'CARRIER EXTERNO',
+              comercio: order.comercio,
+              status: 'A retirar',
+              label_only: false,
+              last_mode: 'label_only'
+            }
+          }
+        : {
+            tracking_number: did,
+            tracking_url: trackingUrl,
+            courier: 'CARRIER EXTERNO',
+            label_base64: labelBase64 || null,
+            ...(!isHeldOrderBulk ? { estado_wms: 'En preparación' } : {}),
+            fecha_procesamiento: fechaProcesamientoVal,
+            agenda: 'RM',
+            operador: 'ALPHA',
+            raw_lightdata_data: {
+              ...(order.raw_lightdata_data || {}),
+              ...(process.env.GITHUB_RUN_ID ? { github_run_id: String(process.env.GITHUB_RUN_ID) } : {}),
+              ...(process.env.GITHUB_RUN_NUMBER ? { github_run_number: Number(process.env.GITHUB_RUN_NUMBER) } : {}),
+              did: did,
+              id: did,
+              tracking: order.external_order_number,
+              tracking_url: trackingUrl,
+              courier: 'CARRIER EXTERNO',
+              comercio: order.comercio,
+              status: 'A retirar',
+              label_only: false,
+              last_mode: 'full'
+            }
+          };
 
-      const targetWarehouseId = getWarehouseIdFromSucursal(order.sucursal_pickeo);
-      const mergedOrder = {
-        ...order,
-        ...updatedOrderData
-      };
-      // Actualizar bodega y enviar al Picker ANTES de publicar tracking_number en orders,
-      // para evitar condición de carrera con pollForLightDataTracking del navegador WMS.
-      await Promise.all([
-        supabase
-          .from('order_items')
-          .update({ warehouse_id: targetWarehouseId })
-          .eq('order_id', order.id),
-        sendSingleOrderToPicker(mergedOrder).catch((pickerErr) => {
-          console.error(`❌ Error al enviar la orden ${order.external_order_number} al Picker:`, pickerErr.message);
-        })
-      ]);
+      if (!isLabelOnlyBulk) {
+        const targetWarehouseId = getWarehouseIdFromSucursal(order.sucursal_pickeo);
+        const mergedOrder = {
+          ...order,
+          ...updatedOrderData
+        };
+        // Actualizar bodega y enviar al Picker ANTES de publicar tracking_number en orders,
+        // para evitar condición de carrera con pollForLightDataTracking del navegador WMS.
+        await Promise.all([
+          supabase
+            .from('order_items')
+            .update({ warehouse_id: targetWarehouseId })
+            .eq('order_id', order.id),
+          sendSingleOrderToPicker(mergedOrder).catch((pickerErr) => {
+            console.error(`❌ Error al enviar la orden ${order.external_order_number} al Picker:`, pickerErr.message);
+          })
+        ]);
+      } else {
+        console.log(`🏷️ [SOLO ETIQUETA] Pedido ${order.external_order_number || order.id}: guardando solo tracking y etiqueta sin modificar bodegas, estado ni Picker.`);
+      }
 
       const { error: updateError } = await supabase
         .from('orders')

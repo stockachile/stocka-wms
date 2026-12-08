@@ -24,6 +24,11 @@ on:
         description: 'Lista de IDs de ordenes separados por comas (Solo modo bulk específico)'
         required: false
         type: string
+      labelOnly:
+        description: 'Solo emitir etiqueta sin modificar estado, bodegas ni Picker (true/false)'
+        required: false
+        default: 'false'
+        type: string
 
   repository_dispatch:
     types: [create_label]
@@ -82,20 +87,23 @@ jobs:
             ORDER_ID="${{ github.event.client_payload.orderId }}"
             LIMIT="${{ github.event.client_payload.limit }}"
             ORDER_IDS="${{ github.event.client_payload.orderIds }}"
+            LABEL_ONLY="${{ github.event.client_payload.labelOnly }}"
           else
             MODE="${{ github.event.inputs.mode }}"
             ORDER_ID="${{ github.event.inputs.orderId }}"
             LIMIT="${{ github.event.inputs.limit }}"
             ORDER_IDS="${{ github.event.inputs.orderIds }}"
+            LABEL_ONLY="${{ github.event.inputs.labelOnly }}"
           fi
 
-          echo "Ejecutando en modo: $MODE"
+          LABEL_ONLY_VAL=${LABEL_ONLY:-false}
+          echo "Ejecutando en modo: $MODE (labelOnly=$LABEL_ONLY_VAL)"
           
           if [ "$MODE" = "individual" ]; then
-            node create_lightdata_labels.js --mode=individual --orderId="$ORDER_ID"
+            node create_lightdata_labels.js --mode=individual --orderId="$ORDER_ID" --labelOnly="$LABEL_ONLY_VAL"
           elif [ "$MODE" = "bulk" ]; then
             LIMIT_VAL=${LIMIT:-10}
-            node create_lightdata_labels.js --mode=bulk --limit="$LIMIT_VAL" --orderIds="$ORDER_IDS"
+            node create_lightdata_labels.js --mode=bulk --limit="$LIMIT_VAL" --orderIds="$ORDER_IDS" --labelOnly="$LABEL_ONLY_VAL"
           else
             echo "❌ Modo no válido especificado."
             exit 1

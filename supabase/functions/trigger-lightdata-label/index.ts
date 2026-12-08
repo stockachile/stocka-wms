@@ -91,11 +91,11 @@ serve(async (req) => {
     }
 
     // Parsear cuerpo de la petición (POST)
-    const { orderId, mode, limit, orderIds } = await req.json()
+    const { orderId, mode, limit, orderIds, labelOnly } = await req.json()
 
     const workflowFile = 'create_lightdata_labels.yml'
     
-    console.log(`Triggering GitHub Action workflow: ${workflowFile} for mode ${mode || 'individual'}...`)
+    console.log(`Triggering GitHub Action workflow: ${workflowFile} for mode ${mode || 'individual'} (labelOnly=${Boolean(labelOnly)})...`)
     
     // Ejecutar trigger en GitHub Actions con reintentos ante errores 5xx transitorios de GitHub
     const dispatchPayload = JSON.stringify({
@@ -104,7 +104,8 @@ serve(async (req) => {
         mode: mode || 'individual',
         orderId: orderId || '',
         limit: String(limit || '10'),
-        orderIds: orderIds || ''
+        orderIds: orderIds || '',
+        labelOnly: labelOnly ? 'true' : 'false'
       }
     })
 
