@@ -2440,7 +2440,6 @@ body.swal2-toast-shown .swal2-popup.swal2-toast,
 }
 
 /* Floating Bulk Actions Bar & Sticky Action Containers */
-#wms-bulk-actions-container,
 #wms-sticky-actions-container,
 #catalog-bulk-actions-container,
 #merchants-bulk-actions-container {
@@ -2449,15 +2448,10 @@ body.swal2-toast-shown .swal2-popup.swal2-toast,
   z-index: 950;
 }
 
-#wms-bulk-actions-container .bulk-actions-bar {
-  margin-bottom: 0.5rem;
-}
-
-/* Card Unificada del Gestor de Pedidos con Panel de Control y Fila Superior Sticky */
 #wms-orders-card {
   overflow: visible !important;
   --wms-control-bar-top: 0px;
-  --wms-table-header-top: 51px;
+  --wms-table-header-top: 54px;
 }
 
 #wms-orders-card .card-body {
@@ -2469,6 +2463,17 @@ body.swal2-toast-shown .swal2-popup.swal2-toast,
   top: var(--wms-control-bar-top, 0px) !important;
   z-index: 920 !important;
   background-color: var(--color-surface) !important;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+#wms-orders-control-bar.is-bulk-active {
+  background-color: #f8f6ff !important;
+  border-bottom: 2px solid var(--color-accent, #5e17eb) !important;
+}
+
+[data-theme="dark"] #wms-orders-control-bar.is-bulk-active {
+  background-color: #1c1736 !important;
+  border-bottom: 2px solid #8b5cf6 !important;
 }
 
 .wms-admin-orders-table {
@@ -2522,6 +2527,771 @@ body.swal2-toast-shown .swal2-popup.swal2-toast,
     opacity: 1;
     transform: translateY(0);
   }
+}
+
+/* ==========================================================================
+   WMS Orders Bulk Actions Bar — Option A (In-Place Contextual Replacement)
+   ========================================================================== */
+@keyframes wmsBulkInPlaceFade {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.wms-control-panel-bar__default,
+.wms-control-panel-bar__bulk {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.65rem;
+  min-height: 34px;
+}
+
+.wms-bulk-bar {
+  width: 100%;
+  background: transparent;
+  color: var(--color-text-main, #0f172a);
+  padding: 0;
+  border-radius: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.45rem;
+  box-shadow: none;
+  border: none;
+  animation: wmsBulkInPlaceFade 0.16s ease;
+}
+
+.wms-bulk-bar__cluster {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.wms-bulk-bar__cluster--right {
+  margin-left: auto;
+}
+
+.wms-bulk-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--color-border, #cbd5e1);
+  margin: 0 0.25rem;
+  flex-shrink: 0;
+}
+
+[data-theme="dark"] .wms-bulk-divider {
+  background: rgba(148, 163, 184, 0.25);
+}
+
+/* Selection Counter Pill */
+.wms-bulk-count-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 30px;
+  padding: 0 0.25rem 0 0.6rem;
+  border-radius: 7px;
+  background: #ede9fe;
+  border: 1px solid #ddd6fe;
+  color: #4b12bd;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.wms-bulk-count-pill strong {
+  color: #3b0d99;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.wms-bulk-count-pill__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--color-accent, #5e17eb);
+  flex-shrink: 0;
+}
+
+[data-theme="dark"] .wms-bulk-count-pill {
+  background: rgba(139, 92, 246, 0.22);
+  border-color: rgba(167, 139, 250, 0.38);
+  color: #ede9fe;
+}
+
+[data-theme="dark"] .wms-bulk-count-pill strong {
+  color: #ffffff;
+}
+
+[data-theme="dark"] .wms-bulk-count-pill__dot {
+  background: #a78bfa;
+}
+
+.wms-bulk-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #6d28d9;
+  cursor: pointer;
+  font-size: 0.95rem;
+  line-height: 1;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.wms-bulk-clear-btn:hover {
+  background: rgba(94, 23, 235, 0.14);
+  color: #3b0d99;
+}
+
+[data-theme="dark"] .wms-bulk-clear-btn {
+  color: #c4b5fd;
+}
+
+[data-theme="dark"] .wms-bulk-clear-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
+}
+
+/* Status Selector Group (TOP Action) */
+.wms-bulk-status-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.wms-bulk-select {
+  height: 30px;
+  padding: 0 0.55rem;
+  font-size: 0.79rem;
+  font-weight: 500;
+  color: var(--color-text-main, #0f172a);
+  background-color: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #cbd5e1);
+  border-radius: 7px;
+  cursor: pointer;
+  outline: none;
+  max-width: 170px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.wms-bulk-select:hover {
+  border-color: #94a3b8;
+}
+
+.wms-bulk-select:focus {
+  border-color: var(--color-accent, #5e17eb);
+  box-shadow: 0 0 0 2px rgba(94, 23, 235, 0.18);
+}
+
+[data-theme="dark"] .wms-bulk-select {
+  background-color: #131b2e;
+  border-color: rgba(148, 163, 184, 0.32);
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .wms-bulk-select option {
+  background-color: #131b2e;
+  color: #f8fafc;
+}
+
+/* Standardized Ghost Button (Clean, Zero Box Clutter) */
+.wms-bulk-btn {
+  height: 30px;
+  padding: 0 0.52rem;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #334155;
+  font-size: 0.79rem;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: none;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.wms-bulk-btn i {
+  font-size: 0.92rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.wms-bulk-btn:hover {
+  background: rgba(94, 23, 235, 0.08);
+  color: #4b12bd;
+}
+
+.wms-bulk-btn:active {
+  background: rgba(94, 23, 235, 0.14);
+}
+
+.wms-bulk-btn.is-open {
+  background: rgba(94, 23, 235, 0.12);
+  border-color: rgba(94, 23, 235, 0.25);
+  color: #4b12bd;
+}
+
+[data-theme="dark"] .wms-bulk-btn {
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .wms-bulk-btn:hover,
+[data-theme="dark"] .wms-bulk-btn.is-open {
+  background: rgba(167, 139, 250, 0.16);
+  color: #ffffff;
+}
+
+[data-theme="dark"] .wms-bulk-btn.is-open {
+  border-color: rgba(167, 139, 250, 0.35);
+}
+
+/* Primary CTA: Stocka Purple Solid Button ("Aplicar") */
+.wms-bulk-btn--primary {
+  background: var(--color-accent, #5e17eb);
+  border-color: var(--color-accent, #5e17eb);
+  color: #ffffff;
+  font-weight: 700;
+  padding: 0 0.78rem;
+  border-radius: 7px;
+}
+
+.wms-bulk-btn--primary:hover:not(:disabled) {
+  background: var(--color-accent-hover, #4b12bd);
+  border-color: var(--color-accent-hover, #4b12bd);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(94, 23, 235, 0.32);
+}
+
+.wms-bulk-btn--primary:disabled {
+  background: rgba(94, 23, 235, 0.16);
+  border-color: transparent;
+  color: rgba(75, 18, 189, 0.5);
+  cursor: not-allowed;
+}
+
+[data-theme="dark"] .wms-bulk-btn--primary {
+  background: #7c3aed;
+  border-color: #7c3aed;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .wms-bulk-btn--primary:hover:not(:disabled) {
+  background: #6d28d9;
+  border-color: #6d28d9;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .wms-bulk-btn--primary:disabled {
+  background: rgba(139, 92, 246, 0.22);
+  border-color: transparent;
+  color: rgba(237, 233, 254, 0.45);
+}
+
+/* Subtle Icon-Only Semantic Accents (Light + Dark readable) */
+.wms-bulk-icon--danger {
+  color: #dc2626;
+}
+
+.wms-bulk-icon--warning {
+  color: #d97706;
+}
+
+.wms-bulk-icon--alpha {
+  color: #db2777;
+}
+
+.wms-bulk-icon--labels {
+  color: #2563eb;
+}
+
+[data-theme="dark"] .wms-bulk-icon--danger {
+  color: #f87171;
+}
+
+[data-theme="dark"] .wms-bulk-icon--warning {
+  color: #fbbf24;
+}
+
+[data-theme="dark"] .wms-bulk-icon--alpha {
+  color: #f472b6;
+}
+
+[data-theme="dark"] .wms-bulk-icon--labels {
+  color: #60a5fa;
+}
+
+.wms-bulk-copy-badge {
+  font-size: 0.64rem;
+  font-weight: 700;
+  padding: 0.08rem 0.35rem;
+  border-radius: 4px;
+  background: rgba(94, 23, 235, 0.12);
+  color: #4b12bd;
+  letter-spacing: 0.01em;
+}
+
+[data-theme="dark"] .wms-bulk-copy-badge {
+  background: rgba(167, 139, 250, 0.22);
+  color: #ede9fe;
+}
+
+/* ==========================================================================
+   WMS Orders Control Panel Header Bar (Standardized, Hero "Crear Pedido")
+   ========================================================================== */
+.wms-control-panel-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  background: var(--color-surface);
+  border: none;
+  border-bottom: 1px solid var(--color-border);
+  border-top-left-radius: var(--radius-lg);
+  border-top-right-radius: var(--radius-lg);
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  padding: 0.6rem 1.15rem;
+  position: sticky;
+  top: var(--wms-control-bar-top, 0px);
+  z-index: 920;
+  margin: 0;
+}
+
+.wms-control-panel-bar__title {
+  margin: 0;
+  font-size: 1.05rem;
+  color: var(--color-text-main);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.wms-control-panel-bar__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.wms-ctrl-divider {
+  width: 1px;
+  height: 22px;
+  background: var(--color-border, #cbd5e1);
+  margin: 0 0.15rem;
+  flex-shrink: 0;
+}
+
+.wms-ctrl-btn {
+  height: 32px;
+  padding: 0 0.72rem;
+  border-radius: 7px;
+  border: 1px solid var(--color-border, #cbd5e1);
+  background: var(--color-surface, #ffffff);
+  color: var(--color-text-main, #0f172a);
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: none;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+}
+
+.wms-ctrl-btn i {
+  font-size: 0.95rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.wms-ctrl-btn:hover {
+  background: var(--color-surface-hover, #f1f5f9);
+  border-color: #94a3b8;
+}
+
+.wms-ctrl-btn.is-open {
+  background: var(--color-surface-hover, #f1f5f9);
+  border-color: var(--color-accent, #5e17eb);
+}
+
+[data-theme="dark"] .wms-ctrl-btn {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(148, 163, 184, 0.25);
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .wms-ctrl-btn:hover,
+[data-theme="dark"] .wms-ctrl-btn.is-open {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(148, 163, 184, 0.45);
+  color: #ffffff;
+}
+
+/* Hero Primary CTA: "Crear Pedido" */
+.wms-ctrl-btn--create {
+  height: 34px;
+  padding: 0 1rem;
+  border-radius: 8px;
+  border: 1px solid #1d4ed8;
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+  color: #ffffff;
+  font-size: 0.84rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  box-shadow: 0 3px 10px -2px rgba(37, 99, 235, 0.42);
+}
+
+.wms-ctrl-btn--create i {
+  font-size: 1.02rem;
+}
+
+.wms-ctrl-btn--create:hover {
+  background: linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%);
+  border-color: #1e40af;
+  color: #ffffff;
+  box-shadow: 0 5px 14px -2px rgba(37, 99, 235, 0.5);
+  transform: translateY(-1px);
+}
+
+.wms-ctrl-btn--create:active {
+  transform: translateY(0);
+}
+
+[data-theme="dark"] .wms-ctrl-btn--create {
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  border-color: rgba(147, 197, 253, 0.4);
+  color: #ffffff;
+}
+
+/* Split button in Control Bar (Actualizar) */
+.wms-ctrl-split {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+
+.wms-ctrl-split > .wms-ctrl-btn:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.wms-ctrl-split > .wms-ctrl-btn:last-of-type {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  margin-left: -1px;
+  padding: 0 0.4rem;
+  min-width: 26px;
+}
+
+.wms-ctrl-split > .wms-ctrl-btn:hover {
+  position: relative;
+  z-index: 1;
+}
+
+/* Subtle Icon Accents in Control Bar */
+.wms-ctrl-icon--stox {
+  color: #10b981;
+}
+
+.wms-ctrl-icon--sync {
+  color: var(--color-accent, #5e17eb);
+}
+
+[data-theme="dark"] .wms-ctrl-icon--sync {
+  color: #c084fc;
+}
+
+.wms-ctrl-icon--refresh {
+  color: var(--color-primary, #2563eb);
+}
+
+[data-theme="dark"] .wms-ctrl-icon--refresh {
+  color: #60a5fa;
+}
+
+/* ==========================================================================
+   WMS Compact Status Tabs (1-Row + "Otros ▾" Dropdown) & Slim Alerts Strip
+   ========================================================================== */
+.wms-status-tabs-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.wms-status-tab-btn {
+  height: 31px;
+  padding: 0 0.62rem;
+  border-radius: 7px;
+  font-weight: 600;
+  font-size: 0.78rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.wms-status-tab-btn:hover {
+  filter: brightness(0.97);
+}
+
+.wms-status-other-wrapper {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.wms-status-other-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #dc2626;
+  flex-shrink: 0;
+}
+
+.wms-slim-alerts-strip {
+  margin-top: 0.4rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.32rem 0.7rem;
+  border-radius: 8px;
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e8f0);
+}
+
+.wms-slim-alerts-strip__items {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.wms-slim-alert-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.18rem 0.55rem;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: filter 0.14s ease, background 0.14s ease;
+}
+
+.wms-slim-alert-chip:hover {
+  filter: brightness(0.95);
+}
+
+.wms-slim-alert-chip--danger {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+.wms-slim-alert-chip--danger.is-active {
+  background: #dc2626;
+  color: #ffffff;
+  border-color: #b91c1c;
+}
+
+.wms-slim-alert-chip--warning {
+  background: #fffbeb;
+  color: #b45309;
+  border-color: #fde68a;
+}
+
+.wms-slim-alert-chip--warning.is-active {
+  background: #d97706;
+  color: #ffffff;
+  border-color: #b45309;
+}
+
+[data-theme="dark"] .wms-slim-alert-chip--danger:not(.is-active) {
+  background: rgba(239, 68, 68, 0.15);
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+[data-theme="dark"] .wms-slim-alert-chip--warning:not(.is-active) {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+/* Connected Pair (Agenda + Operador) & Split Buttons (Copiar N°, Alpha) */
+.wms-bulk-split,
+.wms-bulk-btn-group {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+
+.wms-bulk-split > .wms-bulk-btn:first-child,
+.wms-bulk-btn-group > .wms-bulk-btn:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.wms-bulk-split > .wms-bulk-btn:last-of-type,
+.wms-bulk-btn-group > .wms-bulk-btn:last-of-type {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  margin-left: -1px;
+}
+
+.wms-bulk-split > .wms-bulk-btn:hover,
+.wms-bulk-btn-group > .wms-bulk-btn:hover {
+  position: relative;
+  z-index: 1;
+}
+
+.wms-bulk-split__toggle {
+  padding: 0 0.35rem;
+  min-width: 24px;
+}
+
+/* Unified Dropdown Menu Surface */
+.wms-bulk-dropdown {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  background: var(--color-surface, #ffffff);
+  color: var(--color-text-main, #0f172a);
+  border: 1px solid var(--color-border, #cbd5e1);
+  border-radius: 10px;
+  box-shadow: 0 14px 32px -6px rgba(15, 23, 42, 0.28), 0 4px 10px -2px rgba(15, 23, 42, 0.12);
+  z-index: 1060;
+  min-width: 260px;
+  max-width: 95vw;
+  padding: 0.35rem 0;
+  text-align: left;
+}
+
+.wms-bulk-dropdown--right {
+  left: auto;
+  right: 0;
+}
+
+.wms-bulk-dropdown--wide {
+  min-width: 365px;
+}
+
+.wms-bulk-dropdown__section {
+  padding: 0.4rem 0.85rem 0.25rem;
+  font-size: 0.67rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-muted, #64748b);
+}
+
+.wms-bulk-dropdown__divider {
+  height: 1px;
+  background: var(--color-border, #e2e8f0);
+  margin: 0.3rem 0;
+}
+
+.wms-bulk-dropdown__item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.45rem 0.85rem;
+  background: transparent;
+  border: none;
+  text-align: left;
+  text-decoration: none;
+  color: var(--color-text-main, #0f172a);
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.wms-bulk-dropdown__item:hover {
+  background: var(--color-surface-hover, #f1f5f9);
+}
+
+.wms-bulk-dropdown__item i {
+  font-size: 0.98rem;
+  color: var(--color-text-muted, #64748b);
+  width: 16px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.wms-bulk-dropdown__item:hover i {
+  color: var(--color-primary, #2563eb);
+}
+
+.wms-bulk-dropdown__item--muted {
+  color: var(--color-text-muted, #64748b);
+}
+
+.wms-bulk-dropdown__item-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.wms-bulk-dropdown__item-title {
+  font-weight: 600;
+  font-size: 0.8rem;
+  line-height: 1.25;
+}
+
+.wms-bulk-dropdown__item-desc {
+  font-size: 0.7rem;
+  color: var(--color-text-muted, #64748b);
+  line-height: 1.25;
+  margin-top: 1px;
+}
+
+.wms-bulk-dropdown__badge {
+  margin-left: auto;
+  font-size: 0.64rem;
+  font-weight: 700;
+  padding: 0.1rem 0.4rem;
+  border-radius: 99px;
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+  flex-shrink: 0;
 }
 
 /* WMS Order Badges / Tags Interactive Styling */
