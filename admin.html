@@ -27,6 +27,7 @@
   <link rel="stylesheet" href="./css/inventory_coverage.css?v=1.2.1">
   <link rel="stylesheet" href="./css/pwa_setup.css?v=1.0.0">
   <link rel="stylesheet" href="./css/picker_kpis.css?v=1.1.0">
+  <link rel="stylesheet" href="./css/admin_dashboard_v2.css?v=1.0.0">
   <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
   <!-- Quill Rich Text Editor CDN -->
   <link href="https://cdn.jsdelivr.net/npm/quill@1.3.7/dist/quill.snow.css" rel="stylesheet">
@@ -1177,25 +1178,31 @@
 
       <!-- Content Area -->
       <main class="content-area" id="app-content">
-        <!-- Skeleton inicial de Dashboard Admin mientras hidratan módulos -->
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.35rem; background: var(--color-surface); padding: 1rem 1.35rem; border-radius: 12px; border: 1px solid var(--color-border); box-shadow: var(--shadow-sm);">
-          <div>
-            <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.2rem;">
-              <span style="background: rgba(37, 99, 235, 0.1); color: var(--color-primary); font-size: 0.7rem; font-weight: 800; padding: 0.15rem 0.55rem; border-radius: 99px; text-transform: uppercase; letter-spacing: 0.04em;"><i class="ri-radar-line"></i> Torre de Control WMS</span>
+        <!-- Skeleton inicial de Dashboard Admin 2.0 mientras hidratan módulos -->
+        <div class="ad2-wrapper">
+          <div class="ad2-header-card">
+            <div class="ad2-header-top">
+              <div class="ad2-title-block">
+                <div class="ad2-badge-row">
+                  <span class="ad2-pill ad2-pill-primary"><i class="ri-radar-line"></i> Torre Ejecutiva 2.0</span>
+                </div>
+                <h2 class="ad2-title">Dashboard Admin WMS STOCKA</h2>
+                <p class="ad2-subtitle">KPIs en vivo de fulfillment, SLA de cortes, picking multibodega y retención de cartera.</p>
+              </div>
+              <div style="display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.8rem; font-weight: 600; color: var(--color-text-muted);">
+                <i class="ri-loader-4-line ri-spin" style="font-size: 1.1rem; color: var(--color-primary);"></i>
+                <span>Sincronizando métricas ejecutivas...</span>
+              </div>
             </div>
-            <h2 style="font-size: 1.4rem; font-weight: 800; margin: 0; color: var(--color-text-main); letter-spacing: -0.02em;">Dashboard Operativo Admin (Pulse 360°)</h2>
-            <p style="color: var(--color-text-muted); font-size: 0.82rem; margin: 0.15rem 0 0 0;">Control multibodega, flujo de fulfillment, cobertura proyectada a 30 días e ingresos en andén.</p>
           </div>
-          <div style="display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.8rem; font-weight: 600; color: var(--color-text-muted);">
-            <i class="ri-loader-4-line ri-spin" style="font-size: 1.1rem; color: var(--color-primary);"></i>
-            <span>Sincronizando vista operativa...</span>
+          <div class="ad2-skeleton-grid">
+            <div class="ad2-skeleton-box"></div>
+            <div class="ad2-skeleton-box"></div>
+            <div class="ad2-skeleton-box"></div>
+            <div class="ad2-skeleton-box"></div>
+            <div class="ad2-skeleton-box"></div>
+            <div class="ad2-skeleton-box"></div>
           </div>
-        </div>
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-bottom: 1.25rem;">
-          <div style="height: 104px; border-radius: 12px; background: var(--color-surface); border: 1px solid var(--color-border); opacity: 0.75;"></div>
-          <div style="height: 104px; border-radius: 12px; background: var(--color-surface); border: 1px solid var(--color-border); opacity: 0.75;"></div>
-          <div style="height: 104px; border-radius: 12px; background: var(--color-surface); border: 1px solid var(--color-border); opacity: 0.75;"></div>
-          <div style="height: 104px; border-radius: 12px; background: var(--color-surface); border: 1px solid var(--color-border); opacity: 0.75;"></div>
         </div>
       </main>
     </div>
@@ -5092,7 +5099,7 @@
   <script src="./js/agendas_grid.js?v=1.0.13"></script>
   <script type="module" src="./js/merchants_radar.js?v=1.7.3"></script>
   <script src="./js/db-cache.js?v=1.0.1"></script>
-  <script type="module" src="./js/admin.js?v=1.5.115"></script>
+  <script type="module" src="./js/admin.js?v=1.5.116"></script>
   <script type="module" src="./js/bulk_orders_csv.js?v=1.0.0"></script>
   <script type="module" src="./js/lioren_invoicing.js?v=1.1.6"></script>
   <script type="module" src="./js/stock_transfers.js?v=1.1.2"></script>

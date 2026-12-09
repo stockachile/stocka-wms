@@ -12,6 +12,7 @@ import { renderInventoryCountAdmin } from './inventory_count.js?v=1.1.0';
 import { renderReturnsWidgetCustomizer } from './returns_widget_customizer.js';
 import './reverse_rma_manager.js';
 import './manual_order_number_validator.js?v=1.0.1';
+import { renderAdminDashboardV2 } from './admin_dashboard_v2.js?v=1.0.0';
 
 window.renderSurveysAdmin = renderSurveysAdmin;
 window.renderInventoryCountAdmin = renderInventoryCountAdmin;
@@ -61522,6 +61523,9 @@ async function renderAdminDashboard() {
     console.log('DEBUG: Omitiendo renderAdminDashboard porque hay una Página de Pedido activa.');
     return;
   }
+  if (typeof renderAdminDashboardV2 === 'function') {
+    return renderAdminDashboardV2(false);
+  }
   const appContent = document.getElementById('app-content');
 
   try {
@@ -61615,6 +61619,9 @@ async function renderAdminDashboard() {
 }
 
 async function fetchAndRenderAdminMetrics(selectedCommerce) {
+  if (typeof window.refreshAdminDashboardV2 === 'function') {
+    return window.refreshAdminDashboardV2(true, typeof selectedCommerce === 'string' ? selectedCommerce : undefined);
+  }
   const contentDiv = document.getElementById('admin-metrics-dashboard-content');
   if (!contentDiv) return;
 
