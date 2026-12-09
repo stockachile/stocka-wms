@@ -12,7 +12,7 @@ import { renderInventoryCountAdmin } from './inventory_count.js?v=1.1.0';
 import { renderReturnsWidgetCustomizer } from './returns_widget_customizer.js';
 import './reverse_rma_manager.js';
 import './manual_order_number_validator.js?v=1.0.1';
-import { renderAdminDashboardV2 } from './admin_dashboard_v2.js?v=1.0.0';
+import { renderAdminDashboardV2 } from './admin_dashboard_v2.js?v=1.0.1';
 
 window.renderSurveysAdmin = renderSurveysAdmin;
 window.renderInventoryCountAdmin = renderInventoryCountAdmin;

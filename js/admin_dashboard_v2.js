@@ -240,6 +240,9 @@ async function ad2ResolveFinanceAuth() {
 }
 
 function ad2GetPickerClient() {
+  if (typeof window.getPickerSupabaseClient === 'function') {
+    return window.getPickerSupabaseClient();
+  }
   if (ad2PickerClient) return ad2PickerClient;
   if (window.supabase && typeof window.supabase.createClient === 'function') {
     ad2PickerClient = window.supabase.createClient(AD2_PICKER_URL, AD2_PICKER_ANON_KEY, {

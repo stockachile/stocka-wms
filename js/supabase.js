@@ -4,8 +4,139 @@ import './demo.js';
 const SUPABASE_URL = 'https://ejtjfaucnxbikrwjwwdu.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVqdGpmYXVjbnhiaWtyd2p3d2R1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk4MzExODUsImV4cCI6MjA5NTQwNzE4NX0.cnuyxOpbqr-182Q3MJFJu0prtFSvwk1RgbiVBhjYUak';
 
-// Inicializar cliente Supabase real
-const actualSupabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+// Protección contra QuotaExceededError en localStorage (evita que GoTrueClient caiga a RAM y pierda sesión al navegar)
+const AUTH_PROTECTED_LS_KEYS = new Set([
+  'sb-ejtjfaucnxbikrwjwwdu-auth-token',
+  'sb-ejtjfaucnxbikrwjwwdu-auth-token-code-verifier',
+  'sb-ejtjfaucnxbikrwjwwdu-auth-token-user',
+  'stocka-theme',
+  'sidebar-collapsed'
+]);
+
+function purgeBulkyLocalStorageCaches(aggressive = false) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const entries = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || AUTH_PROTECTED_LS_KEYS.has(k) || k.startsWith('sb-ejtjfaucnxbikrwjwwdu-auth-token')) continue;
+      const v = localStorage.getItem(k) || '';
+      entries.push({ key: k, size: v.length });
+    }
+    // Ordenar de mayor a menor tamaño para liberar cuota rápidamente
+    entries.sort((a, b) => b.size - a.size);
+
+    let freedBytes = 0;
+    for (const item of entries) {
+      const isKnownCache =
+        item.size > 16384 ||
+        item.key.includes('cache') ||
+        item.key.includes('snapshot') ||
+        item.key.includes('billing') ||
+        item.key.includes('optiroute') ||
+        item.key.includes('cobertura') ||
+        item.key.startsWith('wms_dec_printed_') ||
+        item.key.startsWith('wms_news_read_') ||
+        item.key.startsWith('wms_feature_popups') ||
+        item.key.startsWith('stocka_wms_quote_leads') ||
+        item.key === 'sb-wms-admin-session-backup' ||
+        item.key === 'wms_admin_profile_v1';
+
+      if (aggressive || isKnownCache) {
+        localStorage.removeItem(item.key);
+        freedBytes += item.size;
+        if (!aggressive && freedBytes >= 1024 * 1024) break; // Al menos 1 MB liberado
+      }
+    }
+    if (freedBytes > 0) {
+      console.warn(`[WMS Auth Storage] Cuota localStorage saturada; se liberaron ~${Math.round(freedBytes / 1024)} KB de cachés antiguos.`);
+    }
+  } catch (err) {
+    console.warn('[WMS Auth Storage] Error limpiando localStorage:', err);
+  }
+}
+
+function ensureLocalStorageWritable() {
+  const probeKey = '__stocka_ls_probe__';
+  try {
+    localStorage.setItem(probeKey, '1');
+    localStorage.removeItem(probeKey);
+    return true;
+  } catch (_) {
+    purgeBulkyLocalStorageCaches(false);
+    try {
+      localStorage.setItem(probeKey, '1');
+      localStorage.removeItem(probeKey);
+      return true;
+    } catch (__) {
+      purgeBulkyLocalStorageCaches(true);
+      try {
+        localStorage.setItem(probeKey, '1');
+        localStorage.removeItem(probeKey);
+        return true;
+      } catch (___) {
+        return false;
+      }
+    }
+  }
+}
+
+ensureLocalStorageWritable();
+
+// Adaptador resiliente: persiste en localStorage con auto-liberación de cuota y respaldo en sessionStorage
+const resilientAuthStorage = {
+  getItem(key) {
+    try {
+      const val = localStorage.getItem(key);
+      if (val !== null) return val;
+    } catch (_) {}
+    try {
+      return sessionStorage.getItem(key);
+    } catch (_) {
+      return null;
+    }
+  },
+  setItem(key, value) {
+    let savedToLocal = false;
+    try {
+      localStorage.setItem(key, value);
+      savedToLocal = true;
+    } catch (_) {
+      purgeBulkyLocalStorageCaches(false);
+      try {
+        localStorage.setItem(key, value);
+        savedToLocal = true;
+      } catch (__) {
+        purgeBulkyLocalStorageCaches(true);
+        try {
+          localStorage.setItem(key, value);
+          savedToLocal = true;
+        } catch (___) {}
+      }
+    }
+    try {
+      if (!savedToLocal) {
+        sessionStorage.setItem(key, value);
+      } else {
+        sessionStorage.removeItem(key);
+      }
+    } catch (_) {}
+  },
+  removeItem(key) {
+    try { localStorage.removeItem(key); } catch (_) {}
+    try { sessionStorage.removeItem(key); } catch (_) {}
+  }
+};
+
+// Inicializar cliente Supabase real con almacenamiento resiliente
+const actualSupabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: {
+    storage: resilientAuthStorage,
+    persistSession: true,
+    autoRefreshToken: true,
+    detectSessionInUrl: true
+  }
+});
 
 // Obtener el ID del usuario actual de la sesión (real o mock)
 window.getDemoUserId = function() {
@@ -61,8 +192,18 @@ class MockQueryBuilder {
     return this;
   }
 
+  gt(column, value) {
+    this.filters.push(item => item[column] > value);
+    return this;
+  }
+
   lte(column, value) {
     this.filters.push(item => item[column] <= value);
+    return this;
+  }
+
+  lt(column, value) {
+    this.filters.push(item => item[column] < value);
     return this;
   }
 

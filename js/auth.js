@@ -303,6 +303,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
       const res = await fetch('https://ejtjfaucnxbikrwjwwdu.supabase.co/rest/v1/', {
         method: 'GET',
+        headers: {
+          apikey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVqdGpmYXVjbnhiaWtyd2p3d2R1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk4MzExODUsImV4cCI6MjA5NTQwNzE4NX0.cnuyxOpbqr-182Q3MJFJu0prtFSvwk1RgbiVBhjYUak'
+        },
         signal: controller.signal
       });
       clearTimeout(timeoutId);
