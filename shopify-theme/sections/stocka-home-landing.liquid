@@ -20,6 +20,7 @@
   }
   .stk-home-v2 h1, .stk-home-v2 h2, .stk-home-v2 h3, .stk-home-v2 h4 {
     font-family: var(--font-display) !important;
+    color: inherit;
     margin-top: 0;
   }
   .stk-home-v2 a { text-decoration: none; }
@@ -1867,12 +1868,17 @@
       font-family: var(--font-display);
       font-size: 1.3rem;
       font-weight: 800;
+      color: var(--stk-ink);
       margin-bottom: 1.15rem;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 0.75rem;
       flex-wrap: wrap;
+    }
+
+    .stk-home-v2 .vs-card.stocka h3 {
+      color: #ffffff;
     }
 
     .stk-home-v2 .vs-list {
@@ -2485,6 +2491,10 @@
 
       .stk-home-v2 .cta-banner { grid-template-columns: 1fr; padding: 2.25rem 1.5rem; }
 
+    }
+
+    .stk-home-v2 .cta-banner h2 {
+      color: #ffffff !important;
     }
 
     .stk-home-v2 .cta-hq-box {
@@ -3411,7 +3421,7 @@
       <div class="cta-banner" id="contacto">
         <div>
           <span class="sec-tag" style="background:rgba(92,36,255,0.28);color:#ddd6fe;border:1px solid rgba(167,139,250,0.4);">¿Listo para escalar tu ecommerce?</span>
-          <h2 style="font-family:var(--font-display);font-size:clamp(1.75rem,3vw,2.45rem);font-weight:800;line-height:1.15;margin-bottom:0.85rem;">Cotiza tu operación en 30 segundos y recibe tu propuesta formal.</h2>
+          <h2 style="font-family:var(--font-display);font-size:clamp(1.75rem,3vw,2.45rem);font-weight:800;line-height:1.15;margin-bottom:0.85rem;color:#ffffff;">Cotiza tu operación en 30 segundos y recibe tu propuesta formal.</h2>
           <p style="color:#cbd5e1;font-size:0.95rem;line-height:1.6;margin-bottom:1.6rem;">Sin contratos forzosos ni cobros adelantados. Nuestro equipo evalúa tu volumen y te acompaña en todo el traspaso.</p>
           <div style="display:flex;flex-wrap:wrap;gap:0.75rem;">
             <a href="/pages/cotizador" class="btn btn-lg btn-primary">Simular en Cotizador 360</a>
