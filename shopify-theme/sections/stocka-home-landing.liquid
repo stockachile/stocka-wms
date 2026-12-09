@@ -1,0 +1,3943 @@
+{%- comment -%}
+  Stocka Home Landing V2 (SaaS Editorial + Live WMS KPIs + WMS v2 Showcase + Couriers + Tech Stack + Meet + Blog)
+  Generado nativamente en Liquid para máxima velocidad, SEO y continuidad visual con /pages/tarifas y /pages/cotizador.
+{%- endcomment -%}
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+
+<style>
+
+  .stk-home-v2 {
+    position: relative;
+    font-family: var(--font-body);
+    color: var(--stk-ink);
+    background: var(--stk-bg);
+    overflow-x: clip;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .stk-home-v2 h1, .stk-home-v2 h2, .stk-home-v2 h3, .stk-home-v2 h4 {
+    font-family: var(--font-display) !important;
+    margin-top: 0;
+  }
+  .stk-home-v2 a { text-decoration: none; }
+  .stk-home-v2 ul { list-style: none; padding: 0; }
+  .stk-home-v2 button { text-transform: none; letter-spacing: normal; line-height: 1.3; }
+  .stk-home-v2 .meet-notice-box {
+    background: linear-gradient(135deg, #0f172a 0%, #1c1545 60%, #0f172a 100%);
+    color: #f8fafc;
+    border: 1px solid rgba(139, 92, 246, 0.35);
+    border-radius: 16px;
+    padding: 1.05rem 1.2rem;
+    margin: 0.85rem 1rem 0.25rem;
+    position: relative;
+    overflow: hidden;
+  }
+  .stk-home-v2 .meet-notice-box::before {
+    content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px;
+    background: linear-gradient(90deg, #5c24ff 0%, #3b82f6 55%, #06d6a0 100%);
+  }
+  .stk-home-v2 .meet-notice-badge {
+    display: inline-flex; align-items: center; gap: 0.35rem;
+    padding: 0.2rem 0.6rem; border-radius: 9999px;
+    background: rgba(92, 36, 255, 0.28); border: 1px solid rgba(167, 139, 250, 0.45);
+    color: #ede9fe; font-size: 0.66rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
+    margin-bottom: 0.45rem;
+  }
+  .stk-home-v2 .meet-notice-box h4 { font-size: 0.94rem; font-weight: 800; color: #ffffff; margin: 0 0 0.3rem; }
+  .stk-home-v2 .meet-notice-box p { font-size: 0.81rem; color: #cbd5e1; margin: 0; line-height: 1.5; }
+
+    .stk-home-v2 {
+      --stk-bg: #ffffff;
+      --stk-subtle: #f8fafc;
+      --stk-ink: #0f172a;
+      --stk-ink-2: #334155;
+      --stk-muted: #64748b;
+      --stk-border: #e2e8f0;
+      --stk-purple: #5c24ff;
+      --stk-purple-dark: #4318d1;
+      --stk-purple-soft: rgba(92, 36, 255, 0.08);
+      --stk-emerald: #059669;
+      --stk-mint: #06d6a0;
+      --stk-obsidian: #090d1a;
+      --font-display: 'Plus Jakarta Sans', 'Inter', sans-serif;
+      --font-body: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    .stk-home-v2 * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    .stk-home-v2 { scroll-behavior: smooth; }
+
+    .stk-home-v2 {
+      font-family: var(--font-body);
+      color: var(--stk-ink);
+      background: var(--stk-bg);
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    .stk-home-v2 img { max-width: 100%; display: block; }
+
+    .stk-home-v2 a { text-decoration: none; color: inherit; }
+
+
+    .stk-home-v2 .container {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 0 1.5rem;
+    }
+
+    @media (max-width: 640px) {
+
+      .stk-home-v2 .container { padding: 0 1rem; }
+
+    }
+
+
+    .stk-home-v2 .ico {
+      width: 16px;
+      height: 16px;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      fill: none;
+      flex-shrink: 0;
+    }
+
+    .stk-home-v2 .ico-lg { width: 20px; height: 20px; }
+
+
+    /* ================= HEADER ================= */
+    
+    
+    
+    
+    
+    
+    .stk-home-v2 .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      font-family: var(--font-body);
+      font-weight: 700;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+      border: 1.5px solid transparent;
+      white-space: nowrap;
+    }
+
+    .stk-home-v2 .btn-sm { padding: 0.55rem 1rem; font-size: 0.84rem; border-radius: 10px; }
+
+    .stk-home-v2 .btn-lg { padding: 0.92rem 1.55rem; font-size: 0.95rem; border-radius: 14px; }
+
+    .stk-home-v2 .btn-primary {
+      background: linear-gradient(135deg, #5c24ff 0%, #4318d1 100%);
+      color: #ffffff;
+      box-shadow: 0 10px 24px -8px rgba(92, 36, 255, 0.55);
+    }
+
+    .stk-home-v2 .btn-primary:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 16px 32px -8px rgba(92, 36, 255, 0.65);
+    }
+
+    .stk-home-v2 .btn-outline {
+      background: #ffffff;
+      color: var(--stk-ink);
+      border-color: var(--stk-border);
+    }
+
+    .stk-home-v2 .btn-outline:hover {
+      border-color: var(--stk-purple);
+      color: var(--stk-purple);
+      background: #faf9ff;
+    }
+
+    .stk-home-v2 .btn-dark {
+      background: var(--stk-ink);
+      color: #ffffff;
+    }
+
+    .stk-home-v2 .btn-dark:hover { background: #1e293b; transform: translateY(-1px); }
+
+    @media (max-width: 960px) {
+
+      
+      
+    }
+
+
+    /* ================= HERO EDITORIAL SPLIT ================= */
+    .stk-home-v2 .hero-sec {
+      position: relative;
+      padding: 4.25rem 0 4.5rem;
+      background:
+        radial-gradient(900px 460px at 85% 15%, rgba(92, 36, 255, 0.08), transparent 65%),
+        radial-gradient(640px 420px at 10% 80%, rgba(6, 214, 160, 0.07), transparent 65%),
+        linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+      overflow: hidden;
+    }
+
+    .stk-home-v2 .hero-sec::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background-image: radial-gradient(rgba(15, 23, 42, 0.06) 1px, transparent 1px);
+      background-size: 28px 28px;
+      mask-image: linear-gradient(180deg, rgba(0,0,0,0.45) 0%, transparent 80%);
+      -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,0.45) 0%, transparent 80%);
+      pointer-events: none;
+    }
+
+    .stk-home-v2 .hero-grid {
+      position: relative;
+      z-index: 2;
+      display: grid;
+      grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+      gap: 3.5rem;
+      align-items: center;
+    }
+
+    @media (max-width: 1024px) {
+
+      .stk-home-v2 .hero-sec { padding: 2.75rem 0 3.25rem; }
+
+      .stk-home-v2 .hero-grid { grid-template-columns: 1fr; gap: 2.5rem; }
+
+    }
+
+    .stk-home-v2 .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.38rem 0.9rem;
+      border-radius: 9999px;
+      background: #ffffff;
+      border: 1px solid rgba(92, 36, 255, 0.22);
+      box-shadow: 0 4px 14px -4px rgba(92, 36, 255, 0.14);
+      font-size: 0.75rem;
+      font-weight: 800;
+      color: var(--stk-purple);
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      margin-bottom: 1.35rem;
+    }
+
+    .stk-home-v2 .eyebrow-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--stk-mint);
+      box-shadow: 0 0 0 3px rgba(6, 214, 160, 0.22);
+    }
+
+    .stk-home-v2 .hero-h1 {
+      font-family: var(--font-display);
+      font-size: clamp(2.45rem, 4.6vw, 3.85rem);
+      font-weight: 800;
+      line-height: 1.07;
+      letter-spacing: -0.035em;
+      color: var(--stk-ink);
+      margin-bottom: 1.25rem;
+    }
+
+    .stk-home-v2 .hero-h1 .accent {
+      background: linear-gradient(135deg, #5c24ff 0%, #3b82f6 55%, #059669 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .stk-home-v2 .hero-sub {
+      font-size: 1.08rem;
+      line-height: 1.65;
+      color: var(--stk-ink-2);
+      max-width: 560px;
+      margin-bottom: 1.85rem;
+    }
+
+    .stk-home-v2 .hero-ctas {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.85rem;
+      margin-bottom: 1.85rem;
+    }
+
+    .stk-home-v2 .hero-zero-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem 1.25rem;
+      padding: 0.9rem 1.15rem;
+      border-radius: 14px;
+      background: #ffffff;
+      border: 1px solid var(--stk-border);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--stk-ink-2);
+      margin-bottom: 1.5rem;
+    }
+
+    .stk-home-v2 .hero-zero-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .stk-home-v2 .hero-zero-item svg { color: var(--stk-emerald); width: 15px; height: 15px; }
+
+    .stk-home-v2 section[id], .stk-home-v2 div[id] { scroll-margin-top: 86px; }
+
+    .stk-home-v2 .hero-proof {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 1rem;
+      padding-top: 1.25rem;
+      border-top: 1px solid var(--stk-border);
+    }
+
+    @media (max-width: 640px) {
+
+      .stk-home-v2 .hero-proof { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+    }
+
+    .stk-home-v2 .proof-stat {
+      padding-right: 0.75rem;
+      border-right: 1px solid var(--stk-border);
+    }
+
+    .stk-home-v2 .proof-stat:last-child { border-right: none; padding-right: 0; }
+
+    @media (max-width: 640px) {
+
+      .stk-home-v2 .proof-stat { border-right: none; padding-right: 0; }
+
+    }
+
+    .stk-home-v2 .proof-stat strong {
+      display: block;
+      font-family: var(--font-display);
+      font-size: 1.32rem;
+      font-weight: 800;
+      color: var(--stk-ink);
+      line-height: 1.1;
+    }
+
+    .stk-home-v2 .proof-stat span {
+      font-size: 0.74rem;
+      color: var(--stk-muted);
+      font-weight: 600;
+    }
+
+    .stk-home-v2 .proof-divider { display: none; }
+
+
+    /* Hero Stage */
+    .stk-home-v2 .hero-stage {
+      position: relative;
+    }
+
+    .stk-home-v2 .hero-media-card {
+      position: relative;
+      border-radius: 28px;
+      overflow: hidden;
+      aspect-ratio: 4 / 4.25;
+      background: #0f172a;
+      box-shadow: 0 32px 64px -20px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(15, 23, 42, 0.08);
+    }
+
+    .stk-home-v2 .hero-slide {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0;
+      transform: scale(1.03);
+      transition: opacity 0.45s ease, transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .stk-home-v2 .hero-slide.active {
+      opacity: 1;
+      transform: scale(1);
+      z-index: 2;
+    }
+
+    .stk-home-v2 .hero-media-scrim {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(9,13,26,0.18) 0%, rgba(9,13,26,0) 40%, rgba(9,13,26,0.72) 100%);
+      z-index: 3;
+      pointer-events: none;
+    }
+
+    .stk-home-v2 .hero-live-pill {
+      position: absolute;
+      top: 18px;
+      left: 18px;
+      z-index: 5;
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      padding: 0.6rem 0.9rem;
+      border-radius: 14px;
+      background: rgba(9, 13, 26, 0.78);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+      max-width: calc(100% - 36px);
+    }
+
+    .stk-home-v2 .hero-live-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: rgba(6, 214, 160, 0.18);
+      color: var(--stk-mint);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .stk-home-v2 .hero-live-pill strong { display: block; font-size: 0.8rem; font-weight: 700; }
+
+    .stk-home-v2 .hero-live-pill span { display: block; font-size: 0.71rem; color: #cbd5e1; }
+
+    .stk-home-v2 .hero-tabs {
+      position: absolute;
+      bottom: 18px;
+      left: 18px;
+      right: 18px;
+      z-index: 5;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      padding: 6px;
+      border-radius: 16px;
+      background: rgba(15, 23, 42, 0.68);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+
+    .stk-home-v2 .hero-tab {
+      position: relative;
+      overflow: hidden;
+      border: none;
+      background: transparent;
+      color: #cbd5e1;
+      padding: 0.6rem 0.5rem;
+      border-radius: 11px;
+      font-family: var(--font-body);
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.35rem;
+      transition: all 0.2s ease;
+    }
+
+    .stk-home-v2 .hero-tab:hover { color: #ffffff; background: rgba(255, 255, 255, 0.08); }
+
+    .stk-home-v2 .hero-tab.active {
+      background: #ffffff;
+      color: var(--stk-ink);
+      box-shadow: 0 6px 16px -4px rgba(0, 0, 0, 0.35);
+    }
+
+    .stk-home-v2 .hero-tab.active::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      height: 3px;
+      width: 100%;
+      background: linear-gradient(90deg, #5c24ff 0%, #3b82f6 60%, #06d6a0 100%);
+      transform-origin: left center;
+      animation: heroTabProgress 4.5s linear forwards;
+    }
+
+    .stk-home-v2 .hero-media-card.is-paused .hero-tab.active::after {
+      animation-play-state: paused;
+    }
+
+    @keyframes heroTabProgress {
+      from { transform: scaleX(0); }
+      to { transform: scaleX(1); }
+    }
+
+
+    /* ================= ECOSYSTEM LOGOS ================= */
+    .stk-home-v2 .logos-sec {
+      padding: 2.75rem 0;
+      background: #ffffff;
+      border-top: 1px solid var(--stk-border);
+      border-bottom: 1px solid var(--stk-border);
+    }
+
+    .stk-home-v2 .logos-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      margin-bottom: 1.45rem;
+    }
+
+    .stk-home-v2 .logos-label {
+      font-size: 0.78rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--stk-muted);
+    }
+
+    .stk-home-v2 .logos-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.28rem 0.75rem;
+      border-radius: 9999px;
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #065f46;
+      font-size: 0.74rem;
+      font-weight: 700;
+    }
+
+    .stk-home-v2 .logos-grid {
+      display: grid;
+      grid-template-columns: repeat(9, minmax(0, 1fr));
+      gap: 0.65rem;
+    }
+
+    @media (max-width: 1024px) {
+
+      .stk-home-v2 .logos-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+
+    }
+
+    @media (max-width: 560px) {
+
+      .stk-home-v2 .logos-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+    }
+
+    .stk-home-v2 .logo-tile {
+      height: 54px;
+      background: #f8fafc;
+      border: 1px solid var(--stk-border);
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.5rem 0.65rem;
+      transition: all 0.2s ease;
+    }
+
+    .stk-home-v2 .logo-tile:hover {
+      background: #ffffff;
+      border-color: rgba(92, 36, 255, 0.35);
+      transform: translateY(-2px);
+      box-shadow: 0 8px 20px -10px rgba(92, 36, 255, 0.25);
+    }
+
+    .stk-home-v2 .logo-tile img {
+      max-height: 28px;
+      max-width: 100%;
+      width: auto;
+      object-fit: contain;
+    }
+
+
+    /* ================= SECTION HEADERS ================= */
+    .stk-home-v2 .sec { padding: 5.5rem 0; }
+
+    .stk-home-v2 .sec-subtle { background: var(--stk-subtle); }
+
+    @media (max-width: 768px) {
+ .stk-home-v2 .sec { padding: 3.75rem 0; }
+ }
+
+    .stk-home-v2 .sec-head {
+      max-width: 720px;
+      margin-bottom: 3rem;
+    }
+
+    .stk-home-v2 .sec-head.center { text-align: center; margin-left: auto; margin-right: auto; }
+
+    .stk-home-v2 .sec-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.74rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--stk-purple);
+      background: var(--stk-purple-soft);
+      padding: 0.32rem 0.8rem;
+      border-radius: 9999px;
+      margin-bottom: 0.9rem;
+    }
+
+    .stk-home-v2 .sec-title {
+      font-family: var(--font-display);
+      font-size: clamp(1.85rem, 3.2vw, 2.65rem);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.14;
+      color: var(--stk-ink);
+      margin-bottom: 0.85rem;
+    }
+
+    .stk-home-v2 .sec-desc {
+      font-size: 1rem;
+      line-height: 1.65;
+      color: var(--stk-muted);
+    }
+
+
+    /* ================= BENTO GRID FULFILLMENT 360 ================= */
+    .stk-home-v2 .bento-grid {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      gap: 1.25rem;
+    }
+
+    .stk-home-v2 .bento-card {
+      background: #ffffff;
+      border: 1.5px solid var(--stk-border);
+      border-radius: 22px;
+      padding: 1.75rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .stk-home-v2 .bento-card:hover {
+      border-color: rgba(92, 36, 255, 0.4);
+      transform: translateY(-3px);
+      box-shadow: 0 20px 40px -18px rgba(15, 23, 42, 0.12);
+    }
+
+    .stk-home-v2 .span-7 { grid-column: span 7; }
+
+    .stk-home-v2 .span-5 { grid-column: span 5; }
+
+    .stk-home-v2 .span-4 { grid-column: span 4; }
+
+    .stk-home-v2 .span-6 { grid-column: span 6; }
+
+    .stk-home-v2 .span-8 { grid-column: span 8; }
+
+    @media (max-width: 960px) {
+
+      .stk-home-v2 .span-7, .stk-home-v2 .span-5, .stk-home-v2 .span-4, .stk-home-v2 .span-6, .stk-home-v2 .span-8 { grid-column: span 12; }
+
+    }
+
+    .stk-home-v2 .bento-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: var(--stk-purple-soft);
+      color: var(--stk-purple);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 1.1rem;
+    }
+
+    .stk-home-v2 .bento-icon.mint { background: #ecfdf5; color: var(--stk-emerald); }
+
+    .stk-home-v2 .bento-card h3 {
+      font-family: var(--font-display);
+      font-size: 1.22rem;
+      font-weight: 800;
+      margin-bottom: 0.45rem;
+      color: var(--stk-ink);
+    }
+
+    .stk-home-v2 .bento-card p {
+      font-size: 0.9rem;
+      line-height: 1.58;
+      color: var(--stk-muted);
+      margin-bottom: 1.15rem;
+    }
+
+    .stk-home-v2 .bento-kpi-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+
+    .stk-home-v2 .micro-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      padding: 0.3rem 0.65rem;
+      border-radius: 8px;
+      background: #f8fafc;
+      border: 1px solid var(--stk-border);
+      font-size: 0.76rem;
+      font-weight: 700;
+      color: var(--stk-ink-2);
+    }
+
+    .stk-home-v2 .micro-chip.green { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
+
+    .stk-home-v2 .bento-split {
+      display: grid;
+      grid-template-columns: 1.1fr 0.9fr;
+      gap: 1.25rem;
+      align-items: center;
+    }
+
+    @media (max-width: 640px) {
+ .stk-home-v2 .bento-split { grid-template-columns: 1fr; }
+ }
+
+    .stk-home-v2 .picker-slider-card {
+      border-radius: 16px;
+      background: #0c1222;
+      border: 1px solid rgba(15, 23, 42, 0.16);
+      overflow: hidden;
+      box-shadow: 0 18px 36px -14px rgba(15, 23, 42, 0.34), 0 0 0 1px rgba(92, 36, 255, 0.18);
+    }
+
+    .stk-home-v2 .picker-stage {
+      position: relative;
+      aspect-ratio: 640 / 420;
+      width: 100%;
+      background: #0c1222;
+      overflow: hidden;
+    }
+
+    .stk-home-v2 .picker-slide {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0;
+      transform: scale(1.015);
+      transition: opacity 0.38s ease, transform 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+      pointer-events: none;
+      display: block;
+    }
+
+    .stk-home-v2 .picker-slide.active {
+      opacity: 1;
+      transform: scale(1);
+      z-index: 2;
+      pointer-events: auto;
+    }
+
+    .stk-home-v2 .picker-controls {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 4px;
+      padding: 6px;
+      background: #080d1a;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .stk-home-v2 .picker-tab {
+      border: 1px solid transparent;
+      background: transparent;
+      color: #94a3b8;
+      padding: 0.42rem 0.35rem;
+      border-radius: 9px;
+      font-family: var(--font-body);
+      font-size: 0.68rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      white-space: nowrap;
+      text-align: center;
+    }
+
+    .stk-home-v2 .picker-tab:hover { color: #ffffff; background: rgba(255, 255, 255, 0.06); }
+
+    .stk-home-v2 .picker-tab.active {
+      background: rgba(92, 36, 255, 0.28);
+      border-color: rgba(167, 139, 250, 0.45);
+      color: #ffffff;
+    }
+
+    .stk-home-v2 .wms-mini-frame {
+      border-radius: 16px;
+      background: #101727;
+      border: 1px solid rgba(15, 23, 42, 0.16);
+      overflow: hidden;
+      box-shadow: 0 18px 36px -14px rgba(15, 23, 42, 0.34), 0 0 0 1px rgba(92, 36, 255, 0.16);
+    }
+
+    .stk-home-v2 .wms-mini-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.58rem 0.85rem;
+      background: #0d1322;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: #cbd5e1;
+    }
+
+    .stk-home-v2 .wms-mini-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .stk-home-v2 .wms-mini-title svg { width: 13px; height: 13px; color: #818cf8; }
+
+    .stk-home-v2 .wms-mini-live {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.32rem;
+      color: #34d399;
+      font-size: 0.67rem;
+      font-weight: 700;
+    }
+
+    .stk-home-v2 .wms-mini-live::before {
+      content: '';
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #10b981;
+      box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25);
+    }
+
+    .stk-home-v2 .wms-mini-crop {
+      background: #101727;
+      padding: 0.35rem 0 0;
+    }
+
+    .stk-home-v2 .wms-mini-frame img {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    .stk-home-v2 .wms-mini-stats {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.35rem;
+      padding: 0.6rem 0.75rem 0.68rem;
+      background: #0d1322;
+      border-top: 1px solid rgba(255, 255, 255, 0.07);
+    }
+
+    .stk-home-v2 .wms-mini-stat span {
+      display: block;
+      font-size: 0.62rem;
+      font-weight: 600;
+      color: #94a3b8;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .stk-home-v2 .wms-mini-stat strong {
+      display: block;
+      font-family: var(--font-display);
+      font-size: 0.8rem;
+      font-weight: 800;
+      color: #ffffff;
+      margin-top: 1px;
+    }
+
+    .stk-home-v2 .wms-mini-stat strong.amber { color: #fbbf24; }
+
+    .stk-home-v2 .wms-mini-stat strong.mint { color: #34d399; }
+
+
+    /* ================= WMS DARK SHOWCASE ================= */
+    .stk-home-v2 .wms-sec {
+      background:
+        radial-gradient(960px 540px at 50% 0%, rgba(92, 36, 255, 0.26), transparent 68%),
+        radial-gradient(640px 420px at 85% 95%, rgba(6, 214, 160, 0.1), transparent 70%),
+        var(--stk-obsidian);
+      color: #ffffff;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .stk-home-v2 .wms-sec .sec-tag {
+      background: rgba(92, 36, 255, 0.24);
+      border: 1px solid rgba(167, 139, 250, 0.35);
+      color: #ddd6fe;
+    }
+
+    .stk-home-v2 .wms-sec .sec-title { color: #ffffff; }
+
+    .stk-home-v2 .wms-sec .sec-desc { color: #94a3b8; }
+
+    .stk-home-v2 .wms-tabs {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 2rem;
+    }
+
+    .stk-home-v2 .wms-tab {
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      background: rgba(255, 255, 255, 0.045);
+      color: #cbd5e1;
+      padding: 0.62rem 1.08rem;
+      border-radius: 9999px;
+      font-family: var(--font-body);
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      transition: all 0.22s ease;
+    }
+
+    .stk-home-v2 .wms-tab:hover { background: rgba(255, 255, 255, 0.11); color: #ffffff; border-color: rgba(255, 255, 255, 0.25); }
+
+    .stk-home-v2 .wms-tab.active {
+      background: linear-gradient(135deg, #5c24ff 0%, #6d3bff 100%);
+      border-color: rgba(196, 181, 253, 0.6);
+      color: #ffffff;
+      box-shadow: 0 12px 28px -8px rgba(92, 36, 255, 0.68);
+    }
+
+    .stk-home-v2 .wms-stage-wrap {
+      max-width: 1120px;
+      margin: 0 auto;
+      position: relative;
+    }
+
+    .stk-home-v2 .wms-stage-wrap::before {
+      content: '';
+      position: absolute;
+      inset: -1px;
+      border-radius: 24px;
+      padding: 1px;
+      background: linear-gradient(180deg, rgba(167, 139, 250, 0.45) 0%, rgba(255, 255, 255, 0.12) 45%, rgba(6, 214, 160, 0.28) 100%);
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      pointer-events: none;
+      z-index: 3;
+    }
+
+    .stk-home-v2 .wms-browser {
+      border-radius: 23px;
+      background: #0b1121;
+      box-shadow:
+        0 45px 100px -24px rgba(0, 0, 0, 0.78),
+        0 0 70px -20px rgba(92, 36, 255, 0.35);
+      overflow: hidden;
+      position: relative;
+      z-index: 2;
+    }
+
+    .stk-home-v2 .wms-browser-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.72rem 1.15rem;
+      background: #0f1629;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .stk-home-v2 .wms-dots { display: flex; gap: 6px; }
+
+    .stk-home-v2 .wms-dots span { width: 10px; height: 10px; border-radius: 50%; background: rgba(255, 255, 255, 0.18); }
+
+    .stk-home-v2 .wms-dots span:nth-child(1) { background: rgba(248, 113, 113, 0.7); }
+
+    .stk-home-v2 .wms-dots span:nth-child(2) { background: rgba(251, 191, 36, 0.7); }
+
+    .stk-home-v2 .wms-dots span:nth-child(3) { background: rgba(52, 211, 153, 0.7); }
+
+    .stk-home-v2 .wms-url {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.74rem;
+      font-weight: 600;
+      color: #cbd5e1;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 0.26rem 0.95rem;
+      border-radius: 9999px;
+    }
+
+    .stk-home-v2 .wms-url svg { width: 12px; height: 12px; color: var(--stk-mint); }
+
+    .stk-home-v2 .wms-free-pill {
+      font-size: 0.7rem;
+      font-weight: 800;
+      color: var(--stk-mint);
+      background: rgba(6, 214, 160, 0.13);
+      border: 1px solid rgba(6, 214, 160, 0.32);
+      padding: 0.24rem 0.7rem;
+      border-radius: 9999px;
+      letter-spacing: 0.02em;
+    }
+
+    @media (max-width: 640px) {
+ .stk-home-v2 .wms-url { display: none; }
+ }
+
+    .stk-home-v2 .wms-screen-wrap {
+      position: relative;
+      background: #0b1121;
+      aspect-ratio: 1520 / 860;
+      overflow: hidden;
+    }
+
+    .stk-home-v2 .wms-screen-slide {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: top left;
+      opacity: 0;
+      transform: scale(1.012);
+      transition: opacity 0.36s ease, transform 0.48s cubic-bezier(0.16, 1, 0.3, 1);
+      pointer-events: none;
+    }
+
+    .stk-home-v2 .wms-screen-slide.active {
+      opacity: 1;
+      transform: scale(1);
+      z-index: 2;
+      pointer-events: auto;
+    }
+
+    .stk-home-v2 .wms-caption-bar {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 1.25rem;
+      align-items: center;
+      padding: 1.25rem 1.5rem;
+      background: linear-gradient(180deg, rgba(15, 22, 41, 0.92) 0%, rgba(11, 17, 33, 0.98) 100%);
+      border-top: 1px solid rgba(255, 255, 255, 0.09);
+    }
+
+    @media (max-width: 820px) {
+
+      .stk-home-v2 .wms-caption-bar { grid-template-columns: 1fr; padding: 1.1rem 1.15rem; }
+
+    }
+
+    .stk-home-v2 .wms-caption-title {
+      font-family: var(--font-display);
+      font-size: 0.98rem;
+      font-weight: 800;
+      color: #ffffff;
+      margin-bottom: 0.28rem;
+    }
+
+    .stk-home-v2 .wms-caption-desc {
+      font-size: 0.85rem;
+      color: #94a3b8;
+      line-height: 1.5;
+      margin-bottom: 0.7rem;
+    }
+
+    .stk-home-v2 .wms-highlights {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem 1.1rem;
+    }
+
+    .stk-home-v2 .wms-hl-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: #e2e8f0;
+    }
+
+    .stk-home-v2 .wms-hl-item svg { width: 13px; height: 13px; color: var(--stk-mint); flex-shrink: 0; }
+
+    .stk-home-v2 .wms-caption-cta {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.4rem;
+      padding: 0.65rem 1.15rem;
+      border-radius: 12px;
+      background: rgba(92, 36, 255, 0.18);
+      border: 1px solid rgba(167, 139, 250, 0.42);
+      color: #e9d5ff;
+      font-size: 0.82rem;
+      font-weight: 700;
+      white-space: nowrap;
+      transition: all 0.2s ease;
+    }
+
+    .stk-home-v2 .wms-caption-cta:hover {
+      background: var(--stk-purple);
+      border-color: #7c4dff;
+      color: #ffffff;
+    }
+
+
+    /* ================= LAST MILE COURIERS SECTION ================= */
+    .stk-home-v2 .couriers-sec {
+      padding: 4rem 0;
+      background: #f8fafc;
+      border-top: 1px solid var(--stk-border);
+      border-bottom: 1px solid var(--stk-border);
+    }
+
+    .stk-home-v2 .couriers-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 1.25rem;
+      margin-bottom: 2rem;
+    }
+
+    .stk-home-v2 .couriers-head-copy { max-width: 660px; }
+
+    .stk-home-v2 .couriers-head-copy h2 {
+      font-family: var(--font-display);
+      font-size: clamp(1.45rem, 2.5vw, 2rem);
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      line-height: 1.18;
+      color: var(--stk-ink);
+      margin-bottom: 0.4rem;
+    }
+
+    .stk-home-v2 .couriers-head-copy p {
+      font-size: 0.92rem;
+      color: var(--stk-muted);
+      line-height: 1.55;
+    }
+
+    .stk-home-v2 .couriers-sla-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.45rem 0.95rem;
+      border-radius: 9999px;
+      background: #ffffff;
+      border: 1.5px solid var(--stk-border);
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--stk-ink);
+      box-shadow: 0 4px 14px -8px rgba(15, 23, 42, 0.14);
+    }
+
+    .stk-home-v2 .couriers-sla-pill svg { color: var(--stk-emerald); width: 15px; height: 15px; }
+
+    .stk-home-v2 .couriers-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.95rem;
+    }
+
+    @media (max-width: 900px) {
+
+      .stk-home-v2 .couriers-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+    }
+
+    .stk-home-v2 .courier-card {
+      background: #ffffff;
+      border: 1.5px solid var(--stk-border);
+      border-radius: 16px;
+      padding: 1.15rem 1rem 0.95rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      min-height: 108px;
+      transition: all 0.22s ease;
+    }
+
+    .stk-home-v2 .courier-card:hover {
+      border-color: rgba(92, 36, 255, 0.35);
+      transform: translateY(-2px);
+      box-shadow: 0 14px 28px -16px rgba(92, 36, 255, 0.22);
+    }
+
+    .stk-home-v2 .courier-logo-box {
+      height: 36px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+    }
+
+    .stk-home-v2 .courier-logo-box img {
+      max-height: 34px;
+      max-width: 148px;
+      width: auto;
+      object-fit: contain;
+    }
+
+    .stk-home-v2 .courier-wordmark-pair {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      font-family: var(--font-display);
+      font-size: 0.96rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--stk-ink);
+    }
+
+    @media (max-width: 520px) {
+      .stk-home-v2 .courier-wordmark-pair {
+        font-size: 0.8rem;
+        gap: 0.25rem;
+      }
+      .stk-home-v2 .courier-wordmark-pair svg {
+        display: none;
+      }
+    }
+
+    .stk-home-v2 .courier-wordmark-pair .sep { color: #cbd5e1; font-weight: 500; }
+
+    .stk-home-v2 .courier-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      padding: 0.18rem 0.6rem;
+      border-radius: 9999px;
+      background: #f1f5f9;
+      color: #475569;
+      font-size: 0.68rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .stk-home-v2 .courier-tag.same-day {
+      background: #ecfdf5;
+      color: #065f46;
+      border: 1px solid #a7f3d0;
+    }
+
+    .stk-home-v2 .courier-tag.hub {
+      background: var(--stk-purple-soft);
+      color: var(--stk-purple);
+      border: 1px solid rgba(92, 36, 255, 0.22);
+    }
+
+
+    /* ================= TECH BACKING & INFRASTRUCTURE (INSIDE DARK WMS) ================= */
+    .stk-home-v2 .tech-stack-wrap {
+      max-width: 1120px;
+      margin: 3.75rem auto 0;
+      padding-top: 3.25rem;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .stk-home-v2 .tech-stack-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 1rem;
+      margin-bottom: 1.75rem;
+    }
+
+    .stk-home-v2 .tech-stack-head h3 {
+      font-family: var(--font-display);
+      font-size: clamp(1.35rem, 2.2vw, 1.85rem);
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      color: #ffffff;
+      margin: 0.45rem 0 0.3rem;
+    }
+
+    .stk-home-v2 .tech-stack-head p {
+      font-size: 0.9rem;
+      color: #94a3b8;
+      max-width: 680px;
+      line-height: 1.55;
+    }
+
+    .stk-home-v2 .tech-hero-card {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr);
+      gap: 1.5rem;
+      align-items: center;
+      padding: 1.65rem 1.85rem;
+      border-radius: 20px;
+      background: linear-gradient(135deg, rgba(92, 36, 255, 0.16) 0%, rgba(15, 23, 42, 0.85) 55%, rgba(6, 214, 160, 0.08) 100%);
+      border: 1px solid rgba(167, 139, 250, 0.28);
+      margin-bottom: 1.15rem;
+    }
+
+    @media (max-width: 860px) {
+
+      .stk-home-v2 .tech-hero-card { grid-template-columns: 1fr; padding: 1.35rem; }
+
+    }
+
+    .stk-home-v2 .tech-co-brand {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.6rem;
+      margin-bottom: 0.85rem;
+    }
+
+    .stk-home-v2 .tech-brand-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.42rem;
+      padding: 0.34rem 0.78rem;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font-family: var(--font-display);
+      font-size: 0.82rem;
+      font-weight: 800;
+      color: #ffffff;
+    }
+
+    .stk-home-v2 .tech-brand-chip.stocka-light {
+      background: #ffffff;
+      color: var(--stk-ink);
+      border-color: transparent;
+    }
+
+    .stk-home-v2 .tech-brand-chip.stocka-light img { height: 18px; width: auto; }
+
+    .stk-home-v2 .tech-brand-plus { color: #94a3b8; font-weight: 700; font-size: 0.85rem; }
+
+    .stk-home-v2 .tech-hero-card h4 {
+      font-family: var(--font-display);
+      font-size: 1.15rem;
+      font-weight: 800;
+      color: #ffffff;
+      margin-bottom: 0.45rem;
+    }
+
+    .stk-home-v2 .tech-hero-card p {
+      font-size: 0.86rem;
+      color: #cbd5e1;
+      line-height: 1.58;
+    }
+
+    .stk-home-v2 .tech-platforms-col {
+      display: grid;
+      gap: 0.7rem;
+    }
+
+    .stk-home-v2 .tech-plat-pill {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 0.82rem 1rem;
+      border-radius: 14px;
+      background: rgba(11, 17, 33, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+    }
+
+    .stk-home-v2 .tech-plat-ico {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: rgba(92, 36, 255, 0.22);
+      color: #c4b5fd;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .stk-home-v2 .tech-plat-ico.mint { background: rgba(6, 214, 160, 0.16); color: #34d399; }
+
+    .stk-home-v2 .tech-plat-pill strong { display: block; font-size: 0.84rem; color: #ffffff; font-weight: 700; }
+
+    .stk-home-v2 .tech-plat-pill span { display: block; font-size: 0.73rem; color: #94a3b8; }
+
+
+    .stk-home-v2 .tech-partners-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1.05rem;
+    }
+
+    @media (max-width: 820px) {
+
+      .stk-home-v2 .tech-partners-grid { grid-template-columns: 1fr; }
+
+    }
+
+    .stk-home-v2 .tech-partner-card {
+      padding: 1.35rem 1.4rem;
+      border-radius: 18px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 0.85rem;
+      transition: all 0.22s ease;
+    }
+
+    .stk-home-v2 .tech-partner-card:hover {
+      background: rgba(255, 255, 255, 0.06);
+      border-color: rgba(167, 139, 250, 0.35);
+      transform: translateY(-2px);
+    }
+
+    .stk-home-v2 .tech-partner-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+
+    .stk-home-v2 .tech-partner-logo {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.52rem;
+      font-family: var(--font-display);
+      font-size: 1rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: #ffffff;
+    }
+
+    .stk-home-v2 .tech-partner-badge {
+      font-size: 0.65rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 0.2rem 0.55rem;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.08);
+      color: #cbd5e1;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      white-space: nowrap;
+    }
+
+    .stk-home-v2 .tech-partner-badge.emerald {
+      background: rgba(62, 207, 142, 0.14);
+      color: #3ecf8e;
+      border-color: rgba(62, 207, 142, 0.3);
+    }
+
+    .stk-home-v2 .tech-partner-badge.violet {
+      background: rgba(139, 92, 246, 0.2);
+      color: #ddd6fe;
+      border-color: rgba(167, 139, 250, 0.35);
+    }
+
+    .stk-home-v2 .tech-partner-badge.shopify {
+      background: rgba(149, 191, 71, 0.16);
+      color: #bef264;
+      border-color: rgba(149, 191, 71, 0.32);
+    }
+
+    .stk-home-v2 .tech-partner-card p {
+      font-size: 0.82rem;
+      color: #94a3b8;
+      line-height: 1.55;
+    }
+
+
+    /* ================= LIVE KPI COUNTER SECTION ================= */
+    .stk-home-v2 .kpi-live-sec {
+      padding: 5.25rem 0;
+      background: #ffffff;
+      border-bottom: 1px solid var(--stk-border);
+    }
+
+    @media (max-width: 768px) {
+ .stk-home-v2 .kpi-live-sec { padding: 3.75rem 0; }
+ }
+
+    .stk-home-v2 .kpi-live-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.34rem 0.85rem;
+      border-radius: 9999px;
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #065f46;
+      font-size: 0.72rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      margin-bottom: 0.9rem;
+    }
+
+    .stk-home-v2 .kpi-live-pulse {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #10b981;
+      box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.25);
+      animation: kpiPulse 2s infinite;
+    }
+
+    @keyframes kpiPulse {
+      0%, 100% { box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25); }
+      50% { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0.08); }
+    }
+
+    .stk-home-v2 .kpi-pillars-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 1.5rem;
+      margin-top: 2.75rem;
+    }
+
+    @media (max-width: 900px) {
+
+      .stk-home-v2 .kpi-pillars-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+
+    }
+
+    .stk-home-v2 .kpi-pillar {
+      position: relative;
+      text-align: center;
+      padding: 2rem 1.25rem 1.75rem;
+      border-radius: 22px;
+      background: #f8fafc;
+      border: 1.5px solid var(--stk-border);
+      transition: all 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .stk-home-v2 .kpi-pillar.is-live-card {
+      background: linear-gradient(180deg, #ffffff 0%, #f8f7ff 100%);
+      border-color: rgba(92, 36, 255, 0.24);
+      box-shadow: 0 12px 30px -18px rgba(92, 36, 255, 0.22);
+    }
+
+    .stk-home-v2 .kpi-pillar.tick-flash {
+      border-color: #10b981;
+      box-shadow: 0 16px 36px -14px rgba(16, 185, 129, 0.32), 0 0 0 3px rgba(16, 185, 129, 0.14);
+    }
+
+    .stk-home-v2 .kpi-card-live {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.32rem;
+      padding: 0.2rem 0.52rem;
+      border-radius: 9999px;
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #047857;
+      font-size: 0.63rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .stk-home-v2 .kpi-card-live i {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #10b981;
+      animation: kpiPulse 1.6s infinite;
+    }
+
+    .stk-home-v2 .kpi-tick-toast {
+      position: absolute;
+      top: 46px;
+      right: 12px;
+      padding: 0.16rem 0.5rem;
+      border-radius: 9999px;
+      background: #059669;
+      color: #ffffff;
+      font-size: 0.66rem;
+      font-weight: 800;
+      opacity: 0;
+      transform: translateY(6px) scale(0.92);
+      transition: opacity 0.3s ease, transform 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+      pointer-events: none;
+      box-shadow: 0 6px 14px -4px rgba(5, 150, 105, 0.5);
+    }
+
+    .stk-home-v2 .kpi-tick-toast.show {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+
+    .stk-home-v2 .kpi-odo {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      font-family: var(--font-display);
+      font-size: clamp(1.55rem, 2.5vw, 2.15rem);
+      font-weight: 800;
+      color: var(--stk-purple);
+      line-height: 1;
+      margin-bottom: 0.55rem;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stk-home-v2 .odo-prefix {
+      margin-right: 1px;
+      font-weight: 800;
+      color: var(--stk-purple);
+    }
+
+    .stk-home-v2 .odo-sep {
+      width: 0.24em;
+      text-align: center;
+      color: rgba(92, 36, 255, 0.55);
+      align-self: flex-end;
+      padding-bottom: 2px;
+    }
+
+    .stk-home-v2 .odo-digit {
+      display: inline-block;
+      position: relative;
+      height: 1.28em;
+      width: 0.72em;
+      overflow: hidden;
+      border-radius: 7px;
+      background: #ffffff;
+      border: 1px solid rgba(92, 36, 255, 0.18);
+      box-shadow: inset 0 -4px 8px rgba(92, 36, 255, 0.06), 0 2px 6px -2px rgba(15, 23, 42, 0.08);
+    }
+
+    .stk-home-v2 .odo-reel {
+      display: flex;
+      flex-direction: column;
+      transition: transform 0.68s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform;
+    }
+
+    .stk-home-v2 .odo-reel span {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 1.28em;
+      line-height: 1.28em;
+    }
+
+    .stk-home-v2 .kpi-pillar:hover {
+      background: #ffffff;
+      border-color: rgba(92, 36, 255, 0.35);
+      transform: translateY(-3px);
+      box-shadow: 0 18px 36px -18px rgba(92, 36, 255, 0.18);
+    }
+
+    .stk-home-v2 .kpi-pillar-icon {
+      width: 48px;
+      height: 48px;
+      margin: 0 auto 1rem;
+      border-radius: 14px;
+      background: #ffffff;
+      border: 1px solid var(--stk-border);
+      color: var(--stk-ink);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.08);
+    }
+
+    .stk-home-v2 .kpi-pillar-icon svg {
+      width: 24px;
+      height: 24px;
+      stroke: currentColor;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      fill: none;
+    }
+
+    .stk-home-v2 .kpi-pillar-num {
+      font-family: var(--font-display);
+      font-size: clamp(1.85rem, 3.1vw, 2.55rem);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      color: var(--stk-purple);
+      line-height: 1.08;
+      margin-bottom: 0.45rem;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stk-home-v2 .kpi-pillar-label {
+      font-size: 0.94rem;
+      font-weight: 700;
+      color: var(--stk-ink);
+      margin-bottom: 0.25rem;
+    }
+
+    .stk-home-v2 .kpi-pillar-sub {
+      font-size: 0.74rem;
+      color: var(--stk-muted);
+      font-weight: 500;
+    }
+
+    .stk-home-v2 .kpi-telemetry-bar {
+      margin-top: 1.75rem;
+      padding: 0.85rem 1.35rem;
+      border-radius: 14px;
+      background: #0f172a;
+      color: #cbd5e1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.75rem 1.5rem;
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+
+    .stk-home-v2 .kpi-tel-group {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.6rem 1.4rem;
+    }
+
+    .stk-home-v2 .kpi-tel-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .stk-home-v2 .kpi-tel-item strong { color: #ffffff; font-variant-numeric: tabular-nums; }
+
+    .stk-home-v2 .kpi-tel-item svg { color: var(--stk-mint); width: 14px; height: 14px; }
+
+
+    /* ================= TRUSTED MERCHANTS MARQUEE CAROUSEL ================= */
+    .stk-home-v2 .clients-marquee-wrap {
+      margin-top: 3rem;
+      padding-top: 2.35rem;
+      border-top: 1px solid var(--stk-border);
+    }
+
+    .stk-home-v2 .clients-marquee-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      margin-bottom: 1.35rem;
+    }
+
+    .stk-home-v2 .clients-marquee-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      font-size: 0.76rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--stk-muted);
+    }
+
+    .stk-home-v2 .clients-marquee-label svg { color: var(--stk-purple); width: 15px; height: 15px; }
+
+    .stk-home-v2 .clients-marquee-note {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--stk-muted);
+    }
+
+    .stk-home-v2 .clients-marquee-viewport {
+      position: relative;
+      overflow: hidden;
+      width: 100%;
+      padding: 6px 0;
+      -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 7%, #000 93%, transparent 100%);
+      mask-image: linear-gradient(90deg, transparent 0%, #000 7%, #000 93%, transparent 100%);
+    }
+
+    .stk-home-v2 .clients-marquee-track {
+      display: flex;
+      align-items: center;
+      gap: 0.95rem;
+      width: max-content;
+      animation: stkClientsScroll 42s linear infinite;
+      will-change: transform;
+    }
+
+    .stk-home-v2 .clients-marquee-viewport:hover .clients-marquee-track {
+      animation-play-state: paused;
+    }
+
+    @keyframes stkClientsScroll {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-50%); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+
+      .stk-home-v2 .clients-marquee-track { animation: none; flex-wrap: wrap; justify-content: center; width: 100%; }
+
+    }
+
+    .stk-home-v2 .client-logo-card {
+      flex: 0 0 auto;
+      width: 164px;
+      height: 76px;
+      border-radius: 14px;
+      background: #ffffff;
+      border: 1.5px solid var(--stk-border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 14px;
+      transition: all 0.22s ease;
+    }
+
+    .stk-home-v2 .client-logo-card:hover {
+      border-color: rgba(92, 36, 255, 0.38);
+      transform: translateY(-2px);
+      box-shadow: 0 12px 24px -14px rgba(92, 36, 255, 0.26);
+    }
+
+    .stk-home-v2 .client-logo-card img {
+      max-height: 50px;
+      max-width: 132px;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      border-radius: 6px;
+      display: block;
+    }
+
+
+    /* ================= VS COMPARISON (TRANSPARENCIA RADICAL) ================= */
+    .stk-home-v2 .vs-sec {
+      padding: 5.25rem 0;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--stk-border);
+    }
+
+    @media (max-width: 768px) {
+ .stk-home-v2 .vs-sec { padding: 3.75rem 0; }
+ }
+
+    .stk-home-v2 .vs-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1.5rem;
+      margin-top: 2.5rem;
+    }
+
+    @media (max-width: 820px) {
+ .stk-home-v2 .vs-grid { grid-template-columns: 1fr; }
+ }
+
+    .stk-home-v2 .vs-card {
+      border-radius: 22px;
+      padding: 2rem;
+      border: 1.5px solid var(--stk-border);
+      background: #ffffff;
+    }
+
+    .stk-home-v2 .vs-card.stocka {
+      background: linear-gradient(155deg, #090d1a 0%, #191240 70%, #0f172a 100%);
+      color: #ffffff;
+      border-color: rgba(139, 92, 246, 0.45);
+      box-shadow: 0 24px 55px -18px rgba(92, 36, 255, 0.35);
+    }
+
+    .stk-home-v2 .vs-card h3 {
+      font-family: var(--font-display);
+      font-size: 1.3rem;
+      font-weight: 800;
+      margin-bottom: 1.15rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .stk-home-v2 .vs-list {
+      list-style: none;
+      display: grid;
+      gap: 0.8rem;
+    }
+
+    .stk-home-v2 .vs-list li {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.65rem;
+      font-size: 0.9rem;
+      line-height: 1.48;
+      color: var(--stk-muted);
+    }
+
+    .stk-home-v2 .vs-card.stocka .vs-list li { color: #e2e8f0; }
+
+    .stk-home-v2 .vs-card.stocka .vs-list strong { color: #ffffff; }
+
+    .stk-home-v2 .vs-list li svg { margin-top: 2px; flex-shrink: 0; }
+
+
+    /* ================= MINI PRICING SIMULATOR + ZERO FEES ================= */
+    .stk-home-v2 .pricing-split {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: 1.5rem;
+      align-items: stretch;
+    }
+
+    @media (max-width: 960px) {
+ .stk-home-v2 .pricing-split { grid-template-columns: 1fr; }
+ }
+
+    .stk-home-v2 .sim-card {
+      background: #ffffff;
+      border: 1.5px solid var(--stk-border);
+      border-radius: 24px;
+      padding: 2rem;
+      box-shadow: 0 20px 45px -20px rgba(15, 23, 42, 0.08);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .stk-home-v2 .stage-kicker {
+      display: block;
+      font-size: 0.72rem;
+      font-weight: 800;
+      color: var(--stk-purple);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 0.25rem;
+    }
+
+    .stk-home-v2 .stage-heading {
+      font-family: var(--font-display);
+      font-size: 1.25rem;
+      font-weight: 800;
+      color: var(--stk-ink);
+      margin-bottom: 0.9rem;
+    }
+
+    .stk-home-v2 .stage-pills {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.55rem;
+      margin-bottom: 1.35rem;
+    }
+
+    .stk-home-v2 .stage-btn {
+      padding: 0.72rem 0.9rem;
+      border-radius: 12px;
+      border: 1.5px solid var(--stk-border);
+      background: #f8fafc;
+      color: var(--stk-ink);
+      text-align: left;
+      cursor: pointer;
+      font-family: var(--font-body);
+      transition: all 0.2s ease;
+    }
+
+    .stk-home-v2 .stage-btn:hover { border-color: rgba(92, 36, 255, 0.38); background: #ffffff; }
+
+    .stk-home-v2 .stage-btn strong { display: block; font-size: 0.86rem; font-weight: 800; color: var(--stk-ink); }
+
+    .stk-home-v2 .stage-btn span { display: block; font-size: 0.74rem; color: var(--stk-muted); margin-top: 1px; }
+
+    .stk-home-v2 .stage-btn.active {
+      background: #f5f3ff;
+      border-color: var(--stk-purple);
+      box-shadow: 0 8px 20px -12px rgba(92, 36, 255, 0.45);
+    }
+
+    .stk-home-v2 .stage-btn.active strong { color: var(--stk-purple); }
+
+    .stk-home-v2 .sim-note-bar {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: #065f46;
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      border-radius: 10px;
+      padding: 0.55rem 0.85rem;
+      margin-bottom: 1.25rem;
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    .stk-home-v2 .sim-note-bar svg { width: 15px; height: 15px; color: var(--stk-emerald); flex-shrink: 0; }
+
+    .stk-home-v2 .sim-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 1rem;
+    }
+
+    .stk-home-v2 .sim-vol {
+      font-family: var(--font-display);
+      font-size: 1.85rem;
+      font-weight: 800;
+      color: var(--stk-purple);
+    }
+
+    .stk-home-v2 .sim-tier-pill {
+      padding: 0.3rem 0.8rem;
+      border-radius: 9999px;
+      background: var(--stk-purple-soft);
+      color: var(--stk-purple);
+      font-size: 0.76rem;
+      font-weight: 800;
+    }
+
+    .stk-home-v2 .sim-slider {
+      width: 100%;
+      height: 8px;
+      border-radius: 9999px;
+      appearance: none;
+      background: linear-gradient(90deg, #5c24ff 0%, #3b82f6 50%, #e2e8f0 50%);
+      outline: none;
+      margin: 0.85rem 0 1.35rem;
+      cursor: pointer;
+    }
+
+    .stk-home-v2 .sim-slider::-webkit-slider-thumb {
+      appearance: none;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 3px solid var(--stk-purple);
+      box-shadow: 0 4px 12px rgba(92, 36, 255, 0.35);
+    }
+
+    .stk-home-v2 .sim-rates {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.75rem;
+      margin-bottom: 1.5rem;
+    }
+
+    @media (max-width: 560px) {
+ .stk-home-v2 .sim-rates { grid-template-columns: 1fr; }
+ }
+
+    .stk-home-v2 .sim-rate-box {
+      padding: 1rem;
+      border-radius: 14px;
+      background: #f8fafc;
+      border: 1px solid var(--stk-border);
+    }
+
+    .stk-home-v2 .sim-rate-box span { display: block; font-size: 0.72rem; font-weight: 700; color: var(--stk-muted); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 0.3rem; }
+
+    .stk-home-v2 .sim-rate-box strong { display: block; font-family: var(--font-display); font-size: 1.35rem; font-weight: 800; color: var(--stk-ink); }
+
+    .stk-home-v2 .sim-rate-box small { font-size: 0.72rem; color: var(--stk-muted); }
+
+
+    .stk-home-v2 .zero-card {
+      background: linear-gradient(155deg, #ecfdf5 0%, #ffffff 55%, #f5f3ff 100%);
+      border: 1.5px solid #a7f3d0;
+      border-radius: 24px;
+      padding: 2rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .stk-home-v2 .zero-list {
+      list-style: none;
+      display: grid;
+      gap: 0.75rem;
+      margin: 1.25rem 0 1.5rem;
+    }
+
+    .stk-home-v2 .zero-list li {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.65rem 0.9rem;
+      background: rgba(255, 255, 255, 0.85);
+      border: 1px solid rgba(16, 185, 129, 0.22);
+      border-radius: 12px;
+      font-size: 0.86rem;
+      font-weight: 600;
+      color: var(--stk-ink);
+    }
+
+    .stk-home-v2 .zero-val {
+      padding: 0.18rem 0.55rem;
+      border-radius: 9999px;
+      background: #059669;
+      color: #ffffff;
+      font-size: 0.74rem;
+      font-weight: 800;
+    }
+
+
+    /* ================= 3 STEPS TIMELINE + FINAL CTA ================= */
+    .stk-home-v2 .steps-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1.5rem;
+    }
+
+    @media (max-width: 820px) {
+ .stk-home-v2 .steps-grid { grid-template-columns: 1fr; }
+ }
+
+    .stk-home-v2 .step-card {
+      background: #ffffff;
+      border: 1.5px solid var(--stk-border);
+      border-radius: 20px;
+      padding: 1.75rem;
+    }
+
+    .stk-home-v2 .step-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: var(--stk-ink);
+      color: #ffffff;
+      font-family: var(--font-display);
+      font-size: 0.95rem;
+      font-weight: 800;
+      margin-bottom: 1rem;
+    }
+
+    .stk-home-v2 .step-card h3 { font-family: var(--font-display); font-size: 1.12rem; font-weight: 800; margin-bottom: 0.45rem; }
+
+    .stk-home-v2 .step-card p { font-size: 0.88rem; color: var(--stk-muted); line-height: 1.58; }
+
+
+    /* ================= GOOGLE MEET SCHEDULER SECTION ================= */
+    .stk-home-v2 .meet-sec {
+      padding: 5.25rem 0;
+      background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
+      border-top: 1px solid var(--stk-border);
+      border-bottom: 1px solid var(--stk-border);
+    }
+
+    @media (max-width: 768px) {
+ .stk-home-v2 .meet-sec { padding: 3.75rem 0; }
+ }
+
+    .stk-home-v2 .meet-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
+      gap: 2.5rem;
+      align-items: start;
+    }
+
+    @media (max-width: 980px) {
+
+      .stk-home-v2 .meet-grid { grid-template-columns: 1fr; gap: 2rem; }
+
+    }
+
+    .stk-home-v2 .meet-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.36rem 0.85rem;
+      border-radius: 9999px;
+      background: #ffffff;
+      border: 1.5px solid var(--stk-border);
+      font-size: 0.75rem;
+      font-weight: 800;
+      color: var(--stk-ink);
+      margin-bottom: 1rem;
+      box-shadow: 0 4px 12px -6px rgba(15, 23, 42, 0.12);
+    }
+
+    .stk-home-v2 .meet-points {
+      list-style: none;
+      display: grid;
+      gap: 0.9rem;
+      margin: 1.75rem 0 2rem;
+    }
+
+    .stk-home-v2 .meet-points li {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.85rem;
+      padding: 0.95rem 1.05rem;
+      background: #ffffff;
+      border: 1.5px solid var(--stk-border);
+      border-radius: 16px;
+      transition: border-color 0.2s ease;
+    }
+
+    .stk-home-v2 .meet-points li:hover { border-color: rgba(92, 36, 255, 0.35); }
+
+    .stk-home-v2 .meet-point-ico {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--stk-purple-soft);
+      color: var(--stk-purple);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .stk-home-v2 .meet-point-ico.mint { background: #ecfdf5; color: var(--stk-emerald); }
+
+    .stk-home-v2 .meet-points strong {
+      display: block;
+      font-size: 0.92rem;
+      font-weight: 800;
+      color: var(--stk-ink);
+      margin-bottom: 0.15rem;
+    }
+
+    .stk-home-v2 .meet-points span {
+      display: block;
+      font-size: 0.82rem;
+      color: var(--stk-muted);
+      line-height: 1.48;
+    }
+
+    .stk-home-v2 .meet-alt-card {
+      padding: 1.15rem 1.25rem;
+      border-radius: 16px;
+      background: #0f172a;
+      color: #cbd5e1;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+
+    .stk-home-v2 .meet-alt-card strong { color: #ffffff; font-size: 0.88rem; }
+
+    .stk-home-v2 .meet-alt-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.6rem;
+    }
+
+    .stk-home-v2 .meet-alt-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.5rem 0.88rem;
+      border-radius: 10px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      transition: all 0.2s ease;
+    }
+
+    .stk-home-v2 .meet-alt-btn.primary { background: var(--stk-purple); color: #ffffff; }
+
+    .stk-home-v2 .meet-alt-btn.primary:hover { background: var(--stk-purple-dark); }
+
+    .stk-home-v2 .meet-alt-btn.ghost {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+    }
+
+    .stk-home-v2 .meet-alt-btn.ghost:hover { background: rgba(255, 255, 255, 0.15); }
+
+    .stk-home-v2 .meet-embed-card {
+      background: #ffffff;
+      border: 1.5px solid var(--stk-border);
+      border-radius: 24px;
+      overflow: hidden;
+      box-shadow: 0 24px 55px -24px rgba(15, 23, 42, 0.14);
+    }
+
+    .stk-home-v2 .meet-embed-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      padding: 1rem 1.35rem;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--stk-border);
+    }
+
+    .stk-home-v2 .meet-embed-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.55rem;
+      font-size: 0.84rem;
+      font-weight: 800;
+      color: var(--stk-ink);
+    }
+
+    .stk-home-v2 .meet-embed-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.22rem 0.65rem;
+      border-radius: 9999px;
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #047857;
+      font-size: 0.7rem;
+      font-weight: 800;
+    }
+
+    .stk-home-v2 .meet-embed-pill i {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #10b981;
+    }
+
+    .stk-home-v2 .meet-iframe-wrap {
+      min-height: 620px;
+      padding: 0.5rem;
+      background: #ffffff;
+    }
+
+    .stk-home-v2 .meet-iframe-wrap .meetings-iframe-container {
+      min-height: 610px;
+      width: 100%;
+    }
+
+
+    /* ================= BLOG & RESOURCES SECTION ================= */
+    .stk-home-v2 .blog-sec {
+      padding: 5rem 0 2.5rem;
+      background: #ffffff;
+    }
+
+    @media (max-width: 768px) {
+ .stk-home-v2 .blog-sec { padding: 3.5rem 0 2rem; }
+ }
+
+    .stk-home-v2 .blog-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 1.25rem;
+      margin-bottom: 2.5rem;
+    }
+
+    .stk-home-v2 .blog-head-copy { max-width: 640px; }
+
+    .stk-home-v2 .blog-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1.5rem;
+    }
+
+    @media (max-width: 920px) {
+
+      .stk-home-v2 .blog-grid { grid-template-columns: 1fr; }
+
+    }
+
+    .stk-home-v2 .blog-card {
+      background: #ffffff;
+      border: 1.5px solid var(--stk-border);
+      border-radius: 20px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .stk-home-v2 .blog-card:hover {
+      border-color: rgba(92, 36, 255, 0.38);
+      transform: translateY(-4px);
+      box-shadow: 0 22px 42px -20px rgba(15, 23, 42, 0.16);
+    }
+
+    .stk-home-v2 .blog-thumb {
+      position: relative;
+      aspect-ratio: 16 / 10;
+      overflow: hidden;
+      background: #f1f5f9;
+    }
+
+    .stk-home-v2 .blog-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+      display: block;
+    }
+
+    .stk-home-v2 .blog-card:hover .blog-thumb img { transform: scale(1.045); }
+
+    .stk-home-v2 .blog-cat-pill {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      padding: 0.24rem 0.68rem;
+      border-radius: 9999px;
+      background: rgba(9, 13, 26, 0.78);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #ffffff;
+      font-size: 0.68rem;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .stk-home-v2 .blog-body {
+      padding: 1.4rem 1.45rem 1.5rem;
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      justify-content: space-between;
+    }
+
+    .stk-home-v2 .blog-meta {
+      display: flex;
+      align-items: center;
+      gap: 0.85rem;
+      font-size: 0.74rem;
+      font-weight: 600;
+      color: var(--stk-muted);
+      margin-bottom: 0.65rem;
+    }
+
+    .stk-home-v2 .blog-meta span { display: inline-flex; align-items: center; gap: 0.3rem; }
+
+    .stk-home-v2 .blog-meta svg { width: 13px; height: 13px; color: var(--stk-purple); }
+
+    .stk-home-v2 .blog-card h3 {
+      font-family: var(--font-display);
+      font-size: 1.06rem;
+      font-weight: 800;
+      line-height: 1.32;
+      color: var(--stk-ink);
+      margin-bottom: 0.55rem;
+    }
+
+    .stk-home-v2 .blog-card p {
+      font-size: 0.85rem;
+      color: var(--stk-muted);
+      line-height: 1.55;
+      margin-bottom: 1.15rem;
+    }
+
+    .stk-home-v2 .blog-read-more {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.38rem;
+      font-size: 0.82rem;
+      font-weight: 800;
+      color: var(--stk-purple);
+      transition: gap 0.2s ease;
+    }
+
+    .stk-home-v2 .blog-card:hover .blog-read-more { gap: 0.62rem; }
+
+
+    .stk-home-v2 .cta-banner {
+      border-radius: 28px;
+      background: linear-gradient(135deg, #090d1a 0%, #1c1347 58%, #0f172a 100%);
+      color: #ffffff;
+      padding: 3.5rem 3rem;
+      display: grid;
+      grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
+      gap: 2.5rem;
+      align-items: center;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .stk-home-v2 .cta-banner::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0; height: 4px;
+      background: linear-gradient(90deg, #5c24ff 0%, #3b82f6 55%, #06d6a0 100%);
+    }
+
+    @media (max-width: 900px) {
+
+      .stk-home-v2 .cta-banner { grid-template-columns: 1fr; padding: 2.25rem 1.5rem; }
+
+    }
+
+    .stk-home-v2 .cta-hq-box {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 18px;
+      padding: 1.35rem;
+      font-size: 0.85rem;
+      color: #cbd5e1;
+      display: grid;
+      gap: 0.75rem;
+    }
+
+    .stk-home-v2 .cta-hq-row { display: flex; align-items: flex-start; gap: 0.65rem; }
+
+    .stk-home-v2 .cta-hq-row svg { color: var(--stk-mint); margin-top: 2px; }
+
+    .stk-home-v2 .cta-hq-row strong { color: #ffffff; display: block; font-size: 0.88rem; }
+
+
+    /* ================= FLOATING PROPOSAL SWITCHER ================= */
+    
+    
+    
+    
+    @media (max-width: 520px) {
+
+      
+      
+    }
+
+  
+</style>
+
+<div class="stk-home-v2" id="stocka-home-{{ section.id }}">
+<!-- 1. HERO EDITORIAL SPLIT -->
+  <section class="hero-sec">
+    <div class="container">
+      <div class="hero-grid">
+        <div>
+          <div class="eyebrow">
+            <span class="eyebrow-dot"></span>
+            <span>Fulfillment 360 + WMS Propio en Chile</span>
+          </div>
+          <h1 class="hero-h1">
+            Almacenamos, empaquetamos y <span class="accent">despachamos por ti.</span>
+          </h1>
+          <p class="hero-sub">
+            Externaliza la logística de tu ecommerce sin barreras de entrada. Conecta Shopify, Mercado Libre o tus marketplaces en minutos y escala con entregas Same Day en Santiago y cobertura a todo Chile.
+          </p>
+
+          <div class="hero-ctas">
+            <a href="/pages/cotizador" class="btn btn-lg btn-primary">
+              <span>Simular mi Cotización</span>
+              <svg class="ico" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+            </a>
+            <a href="#wms" class="btn btn-lg btn-outline">
+              <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
+              <span>Ver Software WMS</span>
+            </a>
+          </div>
+
+          <div class="hero-zero-row">
+            <span class="hero-zero-item"><svg class="ico" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg> $0 Setup / Implementación</span>
+            <span class="hero-zero-item"><svg class="ico" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg> $0 Licencia WMS 24/7</span>
+            <span class="hero-zero-item"><svg class="ico" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg> 0% Comisiones de venta</span>
+          </div>
+
+          <div class="hero-proof">
+            <div class="proof-stat">
+              <strong id="a-hero-orders">+327K</strong>
+              <span>Pedidos gestionados</span>
+            </div>
+            <div class="proof-divider"></div>
+            <div class="proof-stat">
+              <strong id="a-hero-eff">+99,8%</strong>
+              <span>Efectividad de entrega</span>
+            </div>
+            <div class="proof-divider"></div>
+            <div class="proof-stat">
+              <strong id="a-hero-merchants">+43</strong>
+              <span>Comercios</span>
+            </div>
+            <div class="proof-divider"></div>
+            <div class="proof-stat">
+              <strong id="a-hero-centers">3 Centros</strong>
+              <span>Bodegas + Retiro Ñuñoa</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- INTERACTIVE VISUAL STAGE -->
+        <div class="hero-stage">
+          <div class="hero-media-card">
+            <img src="{{ 'stocka-bot-warehouse.jpg' | asset_url }}" alt="Almacenamiento On-Demand Stocka" class="hero-slide active" data-slide="0">
+            <img src="{{ 'stocka-bot-packing.jpg' | asset_url }}" alt="Pick and Pack Stocka" class="hero-slide" data-slide="1">
+            <img src="{{ 'stocka-bot-dispatch.jpg' | asset_url }}" alt="Despacho Same Day Stocka" class="hero-slide" data-slide="2">
+            <div class="hero-media-scrim"></div>
+
+            <div class="hero-live-pill" id="hero-live-pill">
+              <div class="hero-live-icon">
+                <svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
+              </div>
+              <div>
+                <strong id="hero-pill-title">Almacenaje On-Demand · CCTV 24/7</strong>
+                <span id="hero-pill-sub">Pagas solo m³ reales · Hasta 39% OFF por volumen</span>
+              </div>
+            </div>
+
+            <div class="hero-tabs" role="tablist">
+              <button type="button" class="hero-tab active" data-tab="0">01 Almacenaje</button>
+              <button type="button" class="hero-tab" data-tab="1">02 Pick &amp; Pack</button>
+              <button type="button" class="hero-tab" data-tab="2">03 Same Day</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. INTEGRATIONS LOGO BAR -->
+  <section class="logos-sec">
+    <div class="container">
+      <div class="logos-head">
+        <span class="logos-label">Integración nativa en tiempo real con tus canales de venta</span>
+        <span class="logos-badge">
+          <svg class="ico" viewBox="0 0 24 24" style="width:13px;height:13px;"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          $0 costo de integración + API REST abierta
+        </span>
+      </div>
+      <div class="logos-grid">
+        <div class="logo-tile"><img src="{{ 'stocka-int-shopify.png' | asset_url }}" alt="Shopify"></div>
+        <div class="logo-tile"><img src="{{ 'stocka-int-mercadolibre.png' | asset_url }}" alt="Mercado Libre"></div>
+        <div class="logo-tile"><img src="{{ 'stocka-int-woocommerce.png' | asset_url }}" alt="WooCommerce"></div>
+        <div class="logo-tile"><img src="{{ 'stocka-int-falabella.png' | asset_url }}" alt="Falabella"></div>
+        <div class="logo-tile"><img src="{{ 'stocka-int-ripley.png' | asset_url }}" alt="Ripley"></div>
+        <div class="logo-tile"><img src="{{ 'stocka-int-jumpseller.png' | asset_url }}" alt="Jumpseller"></div>
+        <div class="logo-tile"><img src="{{ 'stocka-int-paris.png' | asset_url }}" alt="Paris"></div>
+        <div class="logo-tile"><img src="{{ 'stocka-int-walmart.png' | asset_url }}" alt="Walmart Chile"></div>
+        <div class="logo-tile"><img src="{{ 'stocka-int-tiendanube.png' | asset_url }}" alt="Tiendanube"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. BENTO GRID FULFILLMENT 360 -->
+  <section class="sec" id="fulfillment">
+    <div class="container">
+      <div class="sec-head">
+        <span class="sec-tag">Operación End-to-End</span>
+        <h2 class="sec-title">Todo lo que tu ecommerce necesita para escalar sin tocar una caja.</h2>
+        <p class="sec-desc">Desde que entra tu mercadería hasta que el comprador abre su paquete en casa o retira en nuestra sucursal de Ñuñoa.</p>
+      </div>
+
+      <div class="bento-grid">
+        <div class="bento-card span-7">
+          <div class="bento-split">
+            <div>
+              <div class="bento-icon"><svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M3 21h18M3 7v14M21 7v14M6 3h12a1 1 0 0 1 1 1v3H5V4a1 1 0 0 1 1-1z"></path></svg></div>
+              <h3>Almacenamiento On-Demand por m³ reales</h3>
+              <p>Sin contratos ni mínimos forzosos. Tu inventario se controla por metro cúbico diario con curva de proyección en vivo, seguridad CCTV 24/7 y descuentos automáticos desde 10 m³.</p>
+              <div class="bento-kpi-row">
+                <span class="micro-chip green">Hasta 39% OFF desde 10 m³</span>
+                <span class="micro-chip">Ingreso etiquetado $0</span>
+              </div>
+            </div>
+            <div class="wms-mini-frame">
+              <div class="wms-mini-bar">
+                <span class="wms-mini-title">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+                  <span>Volumen Diario m³</span>
+                </span>
+                <span class="wms-mini-live">En vivo</span>
+              </div>
+              <div class="wms-mini-crop">
+                <img src="{{ 'stocka-wms-v2-volumen-chart.png' | asset_url }}" alt="Gráfico de Evolución de Volumen Diario m3 en Stocka WMS">
+              </div>
+              <div class="wms-mini-stats">
+                <div class="wms-mini-stat"><span>Actual</span><strong>12,66 m³</strong></div>
+                <div class="wms-mini-stat"><span>Peak mes</span><strong class="amber">14,30 m³</strong></div>
+                <div class="wms-mini-stat"><span>Proy. +2S</span><strong class="mint">11,76 m³</strong></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bento-card span-5">
+          <div>
+            <div class="bento-icon mint"><svg class="ico ico-lg" viewBox="0 0 24 24"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg></div>
+            <h3>Same Day RM, Regiones &amp; Tracking White-Label</h3>
+            <p>Tarifa plana Same Day en 36 comunas de Santiago y Mercado Libre Flex. Envíos a regiones vía Envíame y portal de seguimiento personalizado con la marca de tu tienda.</p>
+          </div>
+          <div class="bento-kpi-row">
+            <span class="micro-chip green">$3.200 + IVA Same Day RM</span>
+            <span class="micro-chip">Portal Tracking incluido</span>
+          </div>
+        </div>
+
+        <div class="bento-card span-5">
+          <div>
+            <div class="bento-icon"><svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg></div>
+            <h3>Sucursal Ñuñoa: Punto de Retiro $0, Vitrina y POS</h3>
+            <p>Ofrece retiro presencial gratuito a tus clientes en Av. Campos de Deportes 405 (a pasos de Metro Estadio Nacional y Ñuñoa), además de vitrina Showroom y venta física POS.</p>
+          </div>
+          <div class="bento-kpi-row">
+            <span class="micro-chip green">Retiro estándar $0</span>
+            <span class="micro-chip">Showroom 0,6 UF/mes</span>
+          </div>
+        </div>
+
+        <div class="bento-card span-7">
+          <div class="bento-split">
+            <div>
+              <div class="bento-icon"><svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg></div>
+              <h3>Pick &amp; Pack validado por código de barras</h3>
+              <p>Cada pedido se prepara con nuestra app Picker escaneando SKU por SKU para asegurar 99%+ de precisión. Incluye empaque estándar, respaldo vía lectura de código de barras y logística inversa.</p>
+              <div class="bento-kpi-row">
+                <span class="micro-chip green">Empaque estándar incluido</span>
+                <span class="micro-chip">Venta Protegida $650</span>
+              </div>
+            </div>
+            <div class="picker-slider-card" id="picker-slider-card">
+              <div class="picker-stage">
+                <img class="picker-slide active" data-picker-slide="0" src="{{ 'stocka-picker-v2-scan.png' | asset_url }}" alt="Stocka Picker App: escaneo SKU por código de barras 100% verificado">
+                <img class="picker-slide" data-picker-slide="1" src="{{ 'stocka-picker-v2-estacion.png' | asset_url }}" alt="Stocka Picker Estación Desktop: control de unidades y etiqueta courier">
+                <img class="picker-slide" data-picker-slide="2" src="{{ 'stocka-picker-v2-etiqueta.png' | asset_url }}" alt="Stocka Picker: respaldo vía lectura de código de barras y trazabilidad en WMS">
+              </div>
+              <div class="picker-controls" role="tablist" aria-label="Vistas Stocka Picker App">
+                <button type="button" class="picker-tab active" data-picker-tab="0">01 Escáner</button>
+                <button type="button" class="picker-tab" data-picker-tab="1">02 Estación</button>
+                <button type="button" class="picker-tab" data-picker-tab="2">03 Etiqueta</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3.5 RED DE ÚLTIMA MILLA & COURIERS OFICIALES -->
+  <section class="couriers-sec" id="ultima-milla">
+    <div class="container">
+      <div class="couriers-head">
+        <div class="couriers-head-copy">
+          <span class="sec-tag" style="margin-bottom:0.65rem;">Red de Última Milla · Santiago &amp; Regiones</span>
+          <h2>Despachamos con los principales couriers y operadores Same Day de Chile.</h2>
+          <p>Combinamos flota Same Day y Mercado Libre Flex en la Región Metropolitana con cobertura nacional multicourier vía Envíame y tarifas corporativas.</p>
+        </div>
+        <span class="couriers-sla-pill">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          <span>Same Day RM $3.200 + IVA · Cobertura a todo Chile</span>
+        </span>
+      </div>
+
+      <div class="couriers-grid">
+        <div class="courier-card">
+          <div class="courier-logo-box">
+            <img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/woocommerce_21.png" alt="Alpha Group Express">
+          </div>
+          <span class="courier-tag same-day">Same Day RM</span>
+        </div>
+
+        <div class="courier-card">
+          <div class="courier-logo-box">
+            <img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/woocommerce_15.png" alt="Envíame Multicourier">
+          </div>
+          <span class="courier-tag hub">Hub Multicourier</span>
+        </div>
+
+        <div class="courier-card">
+          <div class="courier-logo-box">
+            <img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/woocommerce_19.png" alt="Starken">
+          </div>
+          <span class="courier-tag">Todo Chile · Sucursales</span>
+        </div>
+
+        <div class="courier-card">
+          <div class="courier-logo-box">
+            <img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/woocommerce_18.png" alt="Blue Express Copec">
+          </div>
+          <span class="courier-tag">Domicilio &amp; Puntos Copec</span>
+        </div>
+
+        <div class="courier-card">
+          <div class="courier-logo-box">
+            <img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/woocommerce_16.png" alt="Chilexpress">
+          </div>
+          <span class="courier-tag">Express Nacional</span>
+        </div>
+
+        <div class="courier-card">
+          <div class="courier-logo-box">
+            <img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/woocommerce_20.png" alt="CorreosChile">
+          </div>
+          <span class="courier-tag">Cobertura Nacional</span>
+        </div>
+
+        <div class="courier-card">
+          <div class="courier-logo-box">
+            <img src="{{ 'stocka-int-mercadolibre.png' | asset_url }}" alt="Mercado Libre Flex">
+          </div>
+          <span class="courier-tag same-day">Mercado Libre Flex</span>
+        </div>
+
+        <div class="courier-card">
+          <div class="courier-logo-box">
+            <span class="courier-wordmark-pair">
+              <svg class="ico" viewBox="0 0 24 24" style="color:var(--stk-purple);"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
+              <span>Recíbelo</span><span class="sep">·</span><span>Welivery</span>
+            </span>
+          </div>
+          <span class="courier-tag same-day">Operadores Same Day</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. WMS DARK SHOWCASE (FRESH WMS V2 SCREENSHOTS) -->
+  <section class="sec wms-sec" id="wms">
+    <div class="container">
+      <div class="sec-head center">
+        <span class="sec-tag">Tecnología Propia · Incluida a $0</span>
+        <h2 class="sec-title">Control total de tu operación en el WMS de Stocka.</h2>
+        <p class="sec-desc">Olvídate de planillas Excel y correos pidiendo stock. Supervisa tu operación multicanal, proyección de volumen m³, cobertura de inventario a 30 días y portal de tracking con tu propia marca.</p>
+      </div>
+
+      <div class="wms-tabs" role="tablist">
+        <button type="button" class="wms-tab active" data-wms="dashboard">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1"></rect><rect x="14" y="3" width="7" height="5" rx="1"></rect><rect x="14" y="12" width="7" height="9" rx="1"></rect><rect x="3" y="16" width="7" height="5" rx="1"></rect></svg>
+          <span>Centro de Control 360°</span>
+        </button>
+        <button type="button" class="wms-tab" data-wms="pedidos">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line></svg>
+          <span>Pedidos Multicanal</span>
+        </button>
+        <button type="button" class="wms-tab" data-wms="volumen">
+          <svg class="ico" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+          <span>Volumen Diario m³</span>
+        </button>
+        <button type="button" class="wms-tab" data-wms="cobertura">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
+          <span>Cobertura 30d &amp; ABC</span>
+        </button>
+        <button type="button" class="wms-tab" data-wms="tracking">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
+          <span>Portal de Tracking</span>
+        </button>
+      </div>
+
+      <div class="wms-stage-wrap">
+        <div class="wms-browser">
+          <div class="wms-browser-bar">
+            <div class="wms-dots"><span></span><span></span><span></span></div>
+            <div class="wms-url">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+              <span id="wms-url-label">wms.stocka.cl / panel / dashboard</span>
+            </div>
+            <span class="wms-free-pill">Licencia $0 / mes</span>
+          </div>
+          <div class="wms-screen-wrap">
+            <img class="wms-screen-slide active" data-slide-key="dashboard" src="{{ 'stocka-wms-v2-dashboard.png' | asset_url }}" alt="Stocka WMS Pulse 360 Centro de Control Logístico">
+            <img class="wms-screen-slide" data-slide-key="pedidos" src="{{ 'stocka-wms-v2-pedidos.png' | asset_url }}" alt="Stocka WMS Pedidos Multicanal Shopify Mercado Libre WooCommerce Falabella">
+            <img class="wms-screen-slide" data-slide-key="volumen" src="{{ 'stocka-wms-v2-volumen.png' | asset_url }}" alt="Stocka WMS Evolución de Volumen Diario m3 con Proyección 30 días">
+            <img class="wms-screen-slide" data-slide-key="cobertura" src="{{ 'stocka-wms-v2-cobertura.png' | asset_url }}" alt="Stocka WMS Cobertura de Inventario Runway 30d y Rotación ABC">
+            <img class="wms-screen-slide" data-slide-key="tracking" src="{{ 'stocka-wms-v2-tracking.png' | asset_url }}" alt="Stocka WMS Portal de Seguimiento White-Label para clientes">
+          </div>
+          <div class="wms-caption-bar">
+            <div>
+              <div class="wms-caption-title" id="wms-caption-title">Pulse 360° · Estado Operativo y Salud de Inventario</div>
+              <div class="wms-caption-desc" id="wms-caption-text">Radiografía ejecutiva de pedidos en preparación, stock disponible por sucursal física, alertas tempranas de quiebre y ocupación diaria en m³.</div>
+              <div class="wms-highlights" id="wms-highlights">
+                <span class="wms-hl-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg> Desglose por sucursal física en vivo</span>
+                <span class="wms-hl-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg> Alertas de SKUs con &lt;7 días de stock</span>
+                <span class="wms-hl-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg> Cubicaje y estado de cuenta transparente</span>
+              </div>
+            </div>
+            <a href="/pages/cotizador" class="wms-caption-cta">
+              <span>Cotizar con WMS incluido</span>
+              <svg class="ico" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4.2 SOPORTE TECNOLÓGICO & RESPALDO DE INFRAESTRUCTURA -->
+      <div class="tech-stack-wrap" id="tecnologia">
+        <div class="tech-stack-head">
+          <div>
+            <span class="sec-tag" style="margin-bottom:0.4rem;">Soporte Tecnológico &amp; Respaldo</span>
+            <h3>Software propio desarrollado con Antigravity y respaldado por líderes cloud.</h3>
+            <p>A diferencia de operadores que dependen de software rígido de terceros, nuestras plataformas WMS y Picker evolucionan continuamente con tecnología de ingeniería de vanguardia.</p>
+          </div>
+        </div>
+
+        <div class="tech-hero-card">
+          <div>
+            <div class="tech-co-brand">
+              <span class="tech-brand-chip stocka-light">
+                <img src="{{ 'newlogotransp.png' | asset_url }}" alt="Stocka">
+                <span>WMS &amp; Picker</span>
+              </span>
+              <span class="tech-brand-plus">×</span>
+              <span class="tech-brand-chip">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="agGrad1" x1="2" y1="22" x2="22" y2="2" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#38bdf8"/>
+                      <stop offset="50%" stop-color="#818cf8"/>
+                      <stop offset="100%" stop-color="#c084fc"/>
+                    </linearGradient>
+                  </defs>
+                  <path d="M12 2.5L3.5 20.5H7.8L12 11.4L16.2 20.5H20.5L12 2.5Z" fill="url(#agGrad1)"/>
+                  <circle cx="12" cy="18" r="2.1" fill="#34d399"/>
+                </svg>
+                <span>Antigravity</span>
+              </span>
+            </div>
+            <h4>Stocka WMS y Stocka Picker App: creadas con Antigravity y su tecnología AI</h4>
+            <p>Diseñamos y potenciamos ambas plataformas sobre la arquitectura de desarrollo de <strong>Antigravity</strong>, permitiéndonos incorporar alertas predictivas de cobertura 30d, portal de tracking white-label, respaldo vía lectura de código de barras y mejoras cada semana sin costo extra para nuestros comercios.</p>
+          </div>
+
+          <div class="tech-platforms-col">
+            <div class="tech-plat-pill">
+              <div class="tech-plat-ico">
+                <svg class="ico ico-lg" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
+              </div>
+              <div>
+                <strong>Stocka WMS · Portal Web 24/7</strong>
+                <span>Pedidos multicanal, volumen m³, cobertura ABC y facturación auditable.</span>
+              </div>
+            </div>
+            <div class="tech-plat-pill">
+              <div class="tech-plat-ico mint">
+                <svg class="ico ico-lg" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>
+              </div>
+              <div>
+                <strong>Stocka Picker App · Operación Móvil</strong>
+                <span>Escaneo código de barras SKU por SKU, control de mesas y trazabilidad de armado.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tech-partners-grid">
+          <div class="tech-partner-card">
+            <div class="tech-partner-top">
+              <span class="tech-partner-logo">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="agGrad2" x1="2" y1="22" x2="22" y2="2" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#38bdf8"/>
+                      <stop offset="50%" stop-color="#818cf8"/>
+                      <stop offset="100%" stop-color="#c084fc"/>
+                    </linearGradient>
+                  </defs>
+                  <path d="M12 2.5L3.5 20.5H7.8L12 11.4L16.2 20.5H20.5L12 2.5Z" fill="url(#agGrad2)"/>
+                  <circle cx="12" cy="18" r="2.1" fill="#34d399"/>
+                </svg>
+                <span>Antigravity</span>
+              </span>
+              <span class="tech-partner-badge violet">Tecnología AI</span>
+            </div>
+            <p>Entorno y tecnología de ingeniería avanzada con la que construimos, mantenemos y evolucionamos tanto <strong>Stocka WMS</strong> como <strong>Stocka Picker</strong> a ritmo continuo.</p>
+          </div>
+
+          <div class="tech-partner-card">
+            <div class="tech-partner-top">
+              <span class="tech-partner-logo">
+                <svg width="22" height="22" viewBox="0 0 109 113" fill="none" aria-hidden="true">
+                  <path d="M63.7076 110.284C60.8481 113.885 55.0502 111.912 54.9813 107.314L53.9738 40.0627L99.1935 40.0627C107.384 40.0627 111.952 49.5228 106.859 55.9374L63.7076 110.284Z" fill="#24B47E"/>
+                  <path d="M45.317 2.07103C48.1765 -1.53037 53.9745 0.442937 54.0434 5.041L54.4849 72.2922H9.83113C1.64038 72.2922 -2.92775 62.8321 2.1655 56.4175L45.317 2.07103Z" fill="#3ECF8E"/>
+                </svg>
+                <span>Supabase</span>
+              </span>
+              <span class="tech-partner-badge emerald">Cloud &amp; PostgreSQL</span>
+            </div>
+            <p>Infraestructura cloud de alto rendimiento con base de datos PostgreSQL en tiempo real, Edge Functions globales, backups automáticos y seguridad por fila (RLS).</p>
+          </div>
+
+          <div class="tech-partner-card">
+            <div class="tech-partner-top">
+              <span class="tech-partner-logo">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M19.2 5.4c0-.1-.1-.2-.2-.2-.1 0-2-.1-2-.1s-1.3-1.3-1.5-1.4c-.1-.1-.4-.1-.5 0l-.7.2c-.4-1.2-1.2-2.3-2.5-2.3h-.4C11 1.1 10.5.9 10 .9 7.8.9 6.7 3.6 6.4 5l-2 .6c-.6.2-.6.2-.7.8L2 20.1 15.6 22.5 21.5 21.1 19.2 5.4z" fill="#95BF47"/>
+                  <path d="M19 5.2c-.1 0-2-.1-2-.1s-1.3-1.3-1.5-1.4c-.1-.1-.2-.1-.3-.1v18.9l6.3-1.4L19.2 5.4c0-.1-.1-.2-.2-.2z" fill="#5E8E3E"/>
+                  <path d="M12.3 9.4l-.8 2.4s-.7-.4-1.6-.4c-1.3 0-1.3.8-1.3 1 0 1.1 2.9 1.5 2.9 4.1 0 2-1.3 3.3-3 3.3-2.1 0-3.2-1.3-3.2-1.3l.6-1.8s1.1.9 2 .9c.6 0 .8-.5.8-.8 0-1.4-2.3-1.5-2.3-3.8 0-1.9 1.4-3.8 4.2-3.8 1.1 0 1.7.2 1.7.2z" fill="#FFFFFF"/>
+                </svg>
+                <span>Shopify Partners</span>
+              </span>
+              <span class="tech-partner-badge shopify">Partner Oficial</span>
+            </div>
+            <p>Respaldo oficial del ecosistema <strong>Shopify Partners</strong> para sincronización nativa bidireccional de inventario, órdenes, etiquetas y estados de fulfillment en segundos.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4.5 LIVE KPI COUNTER SECTION (BASE 300K + WMS EN VIVO) -->
+  <section class="kpi-live-sec" id="kpis-en-vivo">
+    <div class="container">
+      <div class="sec-head center" style="margin-bottom:0;">
+        <div class="kpi-live-badge">
+          <span class="kpi-live-pulse"></span>
+          <span>Datos en tiempo real · Conectado a Stocka WMS</span>
+        </div>
+        <h2 class="sec-title">Nuestro objetivo es entregarte la mejor solución logística</h2>
+        <p class="sec-desc">Súmate a la evolución del ecommerce con nuestro servicio de fulfillment 360.</p>
+      </div>
+
+      <div class="kpi-pillars-grid">
+        <div class="kpi-pillar is-live-card" id="a-kpi-orders-card">
+          <span class="kpi-card-live"><i></i>En vivo</span>
+          <span class="kpi-tick-toast" id="a-kpi-tick-toast">+1 pedido WMS</span>
+          <div class="kpi-pillar-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
+          </div>
+          <div class="kpi-odo" id="a-kpi-orders" aria-label="Pedidos gestionados en vivo">+327.604</div>
+          <div class="kpi-pillar-label">Pedidos gestionados</div>
+          <div class="kpi-pillar-sub" id="a-kpi-orders-sub">Actualizado en vivo desde nuestra operación</div>
+        </div>
+
+        <div class="kpi-pillar">
+          <div class="kpi-pillar-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
+          </div>
+          <div class="kpi-pillar-num" id="a-kpi-merchants">+43</div>
+          <div class="kpi-pillar-label">Comercios</div>
+          <div class="kpi-pillar-sub">Tiendas y marcas integradas en vivo</div>
+        </div>
+
+        <div class="kpi-pillar">
+          <div class="kpi-pillar-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+          </div>
+          <div class="kpi-pillar-num" id="a-kpi-eff">+99,8%</div>
+          <div class="kpi-pillar-label">Efectividad de Entrega</div>
+          <div class="kpi-pillar-sub">Medida en tiempo real sobre despachos WMS</div>
+        </div>
+
+        <div class="kpi-pillar">
+          <div class="kpi-pillar-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M3 21h18"></path><path d="M5 21V7l7-4 7 4v14"></path><path d="M9 21v-6h6v6"></path></svg>
+          </div>
+          <div class="kpi-pillar-num" id="a-kpi-centers">3</div>
+          <div class="kpi-pillar-label">Centros de Fulfillment</div>
+          <div class="kpi-pillar-sub">Bodegas operativas + Retiro Ñuñoa</div>
+        </div>
+      </div>
+
+      <div class="kpi-telemetry-bar">
+        <div class="kpi-tel-group">
+          <span class="kpi-tel-item">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
+            <span>Almacenaje en vivo: <strong id="a-kpi-m3">236,5 m³</strong> <span style="color:#94a3b8;font-weight:500;">(≈ <strong id="a-kpi-m2" style="color:#34d399;">355 m²</strong> de bodegaje)</span></span>
+          </span>
+          <span class="kpi-tel-item">
+            <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+            <span>Catálogo administrado: <strong id="a-kpi-skus">7.057 SKUs</strong></span>
+          </span>
+        </div>
+        <span style="font-size:0.74rem;color:#94a3b8;" id="a-kpi-updated">Sincronizado con wms.stocka.cl</span>
+      </div>
+
+      <!-- CARRUSEL DE COMERCIOS QUE CONFÍAN EN STOCKA -->
+      <div class="clients-marquee-wrap" id="comercios-confian">
+        <div class="clients-marquee-head">
+          <span class="clients-marquee-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
+            <span>Algunos de los comercios que ya confían en Stocka</span>
+          </span>
+          <span class="clients-marquee-note">Marcas ecommerce operando diariamente desde nuestras bodegas</span>
+        </div>
+
+        <div class="clients-marquee-viewport" aria-label="Comercios que confían en Stocka">
+          <div class="clients-marquee-track">
+            <!-- Set 1 (15 marcas oficiales) -->
+            <div class="client-logo-card"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_27.png" alt="AsiaClick" loading="lazy"></div>
+            <div class="client-logo-card"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_25.png" alt="MMEDD" loading="lazy"></div>
+            <div class="client-logo-card"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_2.png" alt="Portones Automat" loading="lazy"></div>
+            <div class="client-logo-card"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_17.png" alt="Marina Vital" loading="lazy"></div>
+            <div class="client-logo-card"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_3.png" alt="Frutz" loading="lazy"></div>
+            <div class="client-logo-card"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_14.png" alt="RelajARTE" loading="lazy"></div>
+            <div class="client-logo-card"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_8.png" alt="Dormilones" loading="lazy"></div>
+            <div class="client-logo-card"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_11.png" alt="Maese" loading="lazy"></div>
+            <div class="client-logo-card"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_9.png" alt="Back in Time" loading="lazy"></div>
+            <div class="client-logo-card"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_18.png" alt="Cromo Tienda" loading="lazy"></div>
+            <div class="client-logo-card"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_20.png" alt="RCT Chile" loading="lazy"></div>
+            <div class="client-logo-card"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_21.png" alt="b4life" loading="lazy"></div>
+            <div class="client-logo-card"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_22.png" alt="Laqu & Co Eco Pets" loading="lazy"></div>
+            <div class="client-logo-card"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_24.png" alt="guionbajo" loading="lazy"></div>
+            <div class="client-logo-card"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_26.png" alt="Vitality Foods" loading="lazy"></div>
+            <!-- Set 2 (duplicado para bucle infinito continuo sin saltos) -->
+            <div class="client-logo-card" aria-hidden="true"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_27.png" alt="" loading="lazy"></div>
+            <div class="client-logo-card" aria-hidden="true"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_25.png" alt="" loading="lazy"></div>
+            <div class="client-logo-card" aria-hidden="true"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_2.png" alt="" loading="lazy"></div>
+            <div class="client-logo-card" aria-hidden="true"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_17.png" alt="" loading="lazy"></div>
+            <div class="client-logo-card" aria-hidden="true"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_3.png" alt="" loading="lazy"></div>
+            <div class="client-logo-card" aria-hidden="true"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_14.png" alt="" loading="lazy"></div>
+            <div class="client-logo-card" aria-hidden="true"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_8.png" alt="" loading="lazy"></div>
+            <div class="client-logo-card" aria-hidden="true"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_11.png" alt="" loading="lazy"></div>
+            <div class="client-logo-card" aria-hidden="true"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_9.png" alt="" loading="lazy"></div>
+            <div class="client-logo-card" aria-hidden="true"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_18.png" alt="" loading="lazy"></div>
+            <div class="client-logo-card" aria-hidden="true"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_20.png" alt="" loading="lazy"></div>
+            <div class="client-logo-card" aria-hidden="true"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_21.png" alt="" loading="lazy"></div>
+            <div class="client-logo-card" aria-hidden="true"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_22.png" alt="" loading="lazy"></div>
+            <div class="client-logo-card" aria-hidden="true"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_24.png" alt="" loading="lazy"></div>
+            <div class="client-logo-card" aria-hidden="true"><img src="https://cdn.shopify.com/s/files/1/0625/6141/9483/files/ENTREGADO_300_x_120_px_26.png" alt="" loading="lazy"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4.8 COMPARATIVA DIRECTA: OTROS FULFILLMENT VS STOCKA 360 -->
+  <section class="vs-sec" id="ventaja">
+    <div class="container">
+      <div class="sec-head center" style="margin-bottom:0;">
+        <span class="sec-tag">Transparencia Radical</span>
+        <h2 class="sec-title">Por qué marcas en crecimiento migran a Stocka 360.</h2>
+        <p class="sec-desc">Eliminamos los cobros fijos abusivos y las licencias de software que frenan tu margen.</p>
+      </div>
+
+      <div class="vs-grid">
+        <div class="vs-card">
+          <h3>
+            <span>Otros Fulfillment</span>
+            <span style="font-size:0.74rem;font-weight:700;color:#dc2626;background:#fef2f2;padding:0.25rem 0.68rem;border-radius:9999px;">Costos ocultos</span>
+          </h3>
+          <ul class="vs-list">
+            <li><svg class="ico" viewBox="0 0 24 24" style="color:#dc2626;"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>Fee de implementación y onboarding al entrar</span></li>
+            <li><svg class="ico" viewBox="0 0 24 24" style="color:#dc2626;"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>Mensualidad aparte por licencia WMS o integraciones</span></li>
+            <li><svg class="ico" viewBox="0 0 24 24" style="color:#dc2626;"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>Cobro por bolsas, cinta, recepción o inventarios</span></li>
+            <li><svg class="ico" viewBox="0 0 24 24" style="color:#dc2626;"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>Contratos amarrados con mínimos altos de permanencia</span></li>
+            <li><svg class="ico" viewBox="0 0 24 24" style="color:#dc2626;"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>Sin punto físico de retiro ni vitrina para tus clientes</span></li>
+          </ul>
+        </div>
+
+        <div class="vs-card stocka">
+          <h3>
+            <span>Stocka 360</span>
+            <span style="font-size:0.74rem;font-weight:800;color:#06d6a0;background:rgba(6,214,160,0.16);border:1px solid rgba(6,214,160,0.35);padding:0.25rem 0.72rem;border-radius:9999px;">Todo incluido $0</span>
+          </h3>
+          <ul class="vs-list">
+            <li><svg class="ico" viewBox="0 0 24 24" style="color:#06d6a0;"><polyline points="20 6 9 17 4 12"></polyline></svg><span><strong>$0 Setup e implementación</strong> operativa en menos de 48 h</span></li>
+            <li><svg class="ico" viewBox="0 0 24 24" style="color:#06d6a0;"><polyline points="20 6 9 17 4 12"></polyline></svg><span><strong>$0 Licencia WMS 24/7</strong> y <strong>$0 Integraciones</strong> nativas</span></li>
+            <li><svg class="ico" viewBox="0 0 24 24" style="color:#06d6a0;"><polyline points="20 6 9 17 4 12"></polyline></svg><span><strong>0% Comisiones</strong> + empaque estándar e ingreso etiquetado $0</span></li>
+            <li><svg class="ico" viewBox="0 0 24 24" style="color:#06d6a0;"><polyline points="20 6 9 17 4 12"></polyline></svg><span><strong>Exento de costo fijo</strong> desde 75 pedidos/mes o 1,5 m³</span></li>
+            <li><svg class="ico" viewBox="0 0 24 24" style="color:#06d6a0;"><polyline points="20 6 9 17 4 12"></polyline></svg><span><strong>Retiro presencial $0</strong> en Sucursal Ñuñoa + opción POS/Showroom</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. MINI PRICING SIMULATOR + ZERO FEES -->
+  <section class="sec" id="tarifas">
+    <div class="container">
+      <div class="sec-head center">
+        <span class="sec-tag">Tarifario Transparente</span>
+        <h2 class="sec-title">Tarifas claras que bajan automáticamente cuando creces.</h2>
+        <p class="sec-desc">Mueve el deslizador para conocer tu tramo WMS al instante. Sin letra chica ni cobros sorpresa al final del mes.</p>
+      </div>
+
+      <div class="pricing-split">
+        <div class="sim-card">
+          <div>
+            <span class="stage-kicker">Selector Rápido de Escala</span>
+            <h3 class="stage-heading">¿En qué etapa está tu tienda?</h3>
+            <div class="stage-pills" role="group" aria-label="Etapas de volumen mensual">
+              <button type="button" class="stage-btn" data-stage="inicio" data-orders="80">
+                <strong>Inicio</strong>
+                <span>26 – 100 ped/mes</span>
+              </button>
+              <button type="button" class="stage-btn active" data-stage="crecimiento" data-orders="300">
+                <strong>Crecimiento</strong>
+                <span>201 – 500 ped/mes</span>
+              </button>
+              <button type="button" class="stage-btn" data-stage="escala" data-orders="800">
+                <strong>Escala</strong>
+                <span>501 – 1.500 ped/mes</span>
+              </button>
+              <button type="button" class="stage-btn" data-stage="enterprise" data-orders="3600">
+                <strong>Enterprise+</strong>
+                <span>+3.500 ped/mes</span>
+              </button>
+            </div>
+
+            <div class="sim-top">
+              <div>
+                <span style="font-size:0.74rem;font-weight:700;color:var(--stk-muted);text-transform:uppercase;letter-spacing:0.05em;">Ajuste fino mensual</span>
+                <div class="sim-vol"><span id="a-sim-orders">300</span> pedidos / mes</div>
+              </div>
+              <span class="sim-tier-pill" id="a-sim-tier">Rango 4: 201 – 500 ped</span>
+            </div>
+
+            <input type="range" id="a-sim-slider" class="sim-slider" min="20" max="3600" step="10" value="300" aria-label="Pedidos mensuales">
+
+            <div class="sim-rates">
+              <div class="sim-rate-box">
+                <span>Pick &amp; Pack</span>
+                <strong id="a-sim-pp">$1.100</strong>
+                <small>+ IVA / pedido</small>
+              </div>
+              <div class="sim-rate-box">
+                <span>Almacenamiento</span>
+                <strong id="a-sim-st">$38.500</strong>
+                <small>+ IVA / m³ mes</small>
+              </div>
+              <div class="sim-rate-box">
+                <span>Same Day RM</span>
+                <strong>$3.200</strong>
+                <small>+ IVA (≤ 10 kg)</small>
+              </div>
+            </div>
+
+            <div class="sim-note-bar">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              <span id="a-sim-note">Exento de costo fijo mensual · Descuentos hasta 39% OFF en m³.</span>
+            </div>
+          </div>
+
+          <div style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;justify-content:space-between;padding-top:1.15rem;border-top:1px dashed var(--stk-border);">
+            <span style="font-size:0.84rem;color:var(--stk-muted);">¿Quieres calcular con m³, regiones y extras?</span>
+            <a href="/pages/cotizador" class="btn btn-sm btn-primary">
+              <span>Abrir Cotizador 360 Completo</span>
+              <svg class="ico" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+            </a>
+          </div>
+        </div>
+
+        <div class="zero-card">
+          <div>
+            <span class="micro-chip green" style="margin-bottom:0.75rem;">Ventaja Stocka · Sin costos ocultos</span>
+            <h3 style="font-family:var(--font-display);font-size:1.35rem;font-weight:800;margin-bottom:0.35rem;">Lo que NO cobramos ($0)</h3>
+            <p style="font-size:0.86rem;color:var(--stk-ink-2);">Incluido desde el día 1, mientras otros fulfillment lo cobran aparte:</p>
+            <ul class="zero-list">
+              <li><span>Implementación y Setup</span><span class="zero-val">$0</span></li>
+              <li><span>Licencia Software WMS 24/7</span><span class="zero-val">$0 / mes</span></li>
+              <li><span>Integraciones Shopify / ML / Marketplaces</span><span class="zero-val">$0</span></li>
+              <li><span>Comisiones sobre tus ventas</span><span class="zero-val">0%</span></li>
+              <li><span>Punto de Retiro Presencial Ñuñoa</span><span class="zero-val">$0</span></li>
+              <li><span>Empaque estándar (bolsa, film y cinta)</span><span class="zero-val">Incluido</span></li>
+            </ul>
+          </div>
+          <a href="/pages/tarifas" class="btn btn-sm btn-dark" style="width:100%;">Ver detalle completo de tarifas</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. 3 STEPS + FINAL CTA -->
+  <section class="sec" id="como-empezar">
+    <div class="container">
+      <div class="sec-head center">
+        <span class="sec-tag">Onboarding Ágil</span>
+        <h2 class="sec-title">Empieza a operar con Stocka en menos de 48 horas.</h2>
+      </div>
+      <div class="steps-grid">
+        <div class="step-card">
+          <div class="step-num">01</div>
+          <h3>Conecta tus canales en 1 clic</h3>
+          <p>Vinculamos Shopify, Mercado Libre, WooCommerce o tus marketplaces directamente a tu cuenta WMS sin costos de setup.</p>
+        </div>
+        <div class="step-card">
+          <div class="step-num">02</div>
+          <h3>Ingresamos y ubicamos tu stock</h3>
+          <p>Recepcionamos tu mercadería en nuestra bodega, validamos unidades y queda disponible en tiempo real para vender.</p>
+        </div>
+        <div class="step-card">
+          <div class="step-num">03</div>
+          <h3>Tú vendes, nosotros despachamos</h3>
+          <p>Cada orden entra automático a Picker, se prepara con respaldo vía lectura de código de barras y sale a ruta Same Day o a regiones el mismo día.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6.5 AGENDAR LLAMADA POR GOOGLE MEET -->
+  <section class="meet-sec" id="agendar-meet">
+    <div class="container">
+      <div class="meet-grid">
+        <div>
+          <span class="meet-badge">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M14.5 11.5L18.5 8.2C19.1 7.7 20 8.1 20 8.9V15.1C20 15.9 19.1 16.3 18.5 15.8L14.5 12.5V11.5Z" fill="#00832D"/>
+              <path d="M4 7.5C4 6.4 4.9 5.5 6 5.5H13.5C14.6 5.5 15.5 6.4 15.5 7.5V16.5C15.5 17.6 14.6 18.5 13.5 18.5H6C4.9 18.5 4 17.6 4 16.5V7.5Z" fill="#0066DA"/>
+              <path d="M15.5 7.5V12H10.5V5.5H13.5C14.6 5.5 15.5 6.4 15.5 7.5Z" fill="#00AC47"/>
+              <path d="M15.5 12V16.5C15.5 17.6 14.6 18.5 13.5 18.5H10.5V12H15.5Z" fill="#FFBA00"/>
+              <path d="M10.5 5.5V10.5H4V7.5C4 6.4 4.9 5.5 6 5.5H10.5Z" fill="#EA4335"/>
+            </svg>
+            <span>Videollamada 1 a 1 · Google Meet (20–30 min)</span>
+          </span>
+          <h2 class="sec-title">Agenda una llamada por Meet y revisemos tu operación en vivo.</h2>
+          <p class="sec-desc">Elige directamente en nuestro calendario el día y horario que mejor te acomode. Te mostramos el WMS por dentro y evaluamos el plan ideal para tu tienda.</p>
+
+          <ul class="meet-points">
+            <li>
+              <div class="meet-point-ico">
+                <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
+              </div>
+              <div>
+                <strong>Demo en vivo de Stocka WMS &amp; Picker App</strong>
+                <span>Recorremos el portal de clientes, pedidos multicanal, volumen m³ y alertas de cobertura 30d.</span>
+              </div>
+            </li>
+            <li>
+              <div class="meet-point-ico mint">
+                <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+              </div>
+              <div>
+                <strong>Simulación tarifaria exacta para tu ecommerce</strong>
+                <span>Estimamos tus costos de almacenaje, Pick &amp; Pack y despachos Same Day o regiones sin sorpresas.</span>
+              </div>
+            </li>
+            <li>
+              <div class="meet-point-ico">
+                <svg class="ico" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+              </div>
+              <div>
+                <strong>Hoja de ruta para partir en 48 horas ($0 Setup)</strong>
+                <span>Coordinamos la integración de tus canales y el ingreso de tu stock en nuestra bodega de Ñuñoa.</span>
+              </div>
+            </li>
+          </ul>
+
+          <div class="meet-alt-card">
+            <div>
+              <strong>¿Prefieres abrir la agenda en pantalla completa o escribirnos ahora?</strong>
+            </div>
+            <div class="meet-alt-actions">
+              <a href="https://meetings.hubspot.com/stocka" target="_blank" rel="noopener" class="meet-alt-btn primary">
+                <span>Abrir calendario Meet</span>
+                <svg class="ico" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+              </a>
+              <a href="https://wa.me/56939247487?text=Hola!%20Quisiera%20agendar%20una%20reuni%C3%B3n%20por%20Meet%20para%20conocer%20Stocka." target="_blank" rel="noopener" class="meet-alt-btn ghost">
+                <span>WhatsApp +56 9 3924 7487</span>
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <div class="meet-embed-card">
+          <div class="meet-embed-head">
+            <span class="meet-embed-title">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5c24ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+              <span>Calendario Stocka · Google Meet</span>
+            </span>
+            <span class="meet-embed-pill"><i></i>Confirmación inmediata</span>
+          </div>
+          {%- if section.settings.show_agenda_notice -%}
+            <div class="meet-notice-box" role="status">
+              <div class="meet-notice-badge">{{ section.settings.agenda_notice_badge | default: "AGENDA PAUSADA" }}</div>
+              <h4>{{ section.settings.agenda_notice_title | default: "Agenda para información de servicio temporalmente pausada" }}</h4>
+              <p>{{ section.settings.agenda_notice_text }}</p>
+            </div>
+          {%- endif -%}
+          <div class="meet-iframe-wrap">
+            <!-- HubSpot Meetings Embed (Google Meet oficial de Stocka) -->
+            <div class="meetings-iframe-container" data-src="https://meetings.hubspot.com/stocka?embed=true"></div>
+            <script type="text/javascript" src="https://static.hsappstatic.net/MeetingsEmbed/ex/MeetingsEmbedCode.js"></script>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+    <!-- 6.8 BLOG & RECURSOS ECOMMERCE (DINÁMICO DESDE SHOPIFY BLOG) -->
+  {%- assign stk_blog_handle = section.settings.blog_handle | default: 'news' -%}
+  {%- assign stk_blog = blogs[stk_blog_handle] -%}
+  {%- if stk_blog != blank and stk_blog.articles_count > 0 -%}
+  <section class="blog-sec" id="blog">
+    <div class="container">
+      <div class="blog-head">
+        <div class="blog-head-copy">
+          <span class="sec-tag">Blog &amp; Recursos Ecommerce</span>
+          <h2 class="sec-title" style="margin-bottom:0.45rem;">Guías prácticas para escalar tus ventas y tu logística.</h2>
+          <p class="sec-desc">Estrategias reales de fulfillment, preparación para Cyber &amp; Black Friday y tendencias de marketplaces en Chile.</p>
+        </div>
+        <a href="{{ stk_blog.url }}" class="btn btn-sm btn-outline">
+          <span>Ver todos los artículos</span>
+          <svg class="ico" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+        </a>
+      </div>
+
+      <div class="blog-grid">
+        {%- for article in stk_blog.articles limit: 3 -%}
+          {%- assign words_count = article.content | strip_html | split: ' ' | size -%}
+          {%- assign read_mins = words_count | divided_by: 180 -%}
+          {%- if read_mins < 3 -%}{%- assign read_mins = 4 -%}{%- endif -%}
+          {%- assign cat_label = article.tags.first | default: 'Fulfillment 360' -%}
+          <a href="{{ article.url }}" class="blog-card">
+            <div class="blog-thumb">
+              {%- if article.image != blank -%}
+                <img src="{{ article.image | image_url: width: 900 }}" alt="{{ article.image.alt | default: article.title | escape }}" decoding="async">
+              {%- else -%}
+                <img src="{{ 'stocka-bot-warehouse.jpg' | asset_url }}" alt="{{ article.title | escape }}" decoding="async">
+              {%- endif -%}
+              <span class="blog-cat-pill">{{ cat_label | truncate: 22 }}</span>
+            </div>
+            <div class="blog-body">
+              <div>
+                <div class="blog-meta">
+                  <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg> {{ article.published_at | date: "%d %b %Y" }}</span>
+                  <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg> {{ read_mins }} min lectura</span>
+                </div>
+                <h3>{{ article.title | remove: '🚀' | remove: '🔥' | remove: '✨' | remove: '⚡' | remove: '📦' | remove: '🎯' | remove: '💡' | strip }}</h3>
+                <p>{{ article.excerpt_or_content | strip_html | remove: '🚀' | remove: '🔥' | remove: '✨' | remove: '⚡' | remove: '📦' | remove: '🎯' | remove: '💡' | strip | truncate: 135 }}</p>
+              </div>
+              <span class="blog-read-more">
+                <span>Leer artículo</span>
+                <svg class="ico" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+              </span>
+            </div>
+          </a>
+        {%- endfor -%}
+      </div>
+    </div>
+  </section>
+  {%- endif -%}
+
+  <!-- 7. FINAL CTA & SUCURSAL ÑUÑOA -->
+  <section class="sec" style="padding-top:4rem;">
+    <div class="container">
+      <div class="cta-banner" id="contacto">
+        <div>
+          <span class="sec-tag" style="background:rgba(92,36,255,0.28);color:#ddd6fe;border:1px solid rgba(167,139,250,0.4);">¿Listo para escalar tu ecommerce?</span>
+          <h2 style="font-family:var(--font-display);font-size:clamp(1.75rem,3vw,2.45rem);font-weight:800;line-height:1.15;margin-bottom:0.85rem;">Cotiza tu operación en 30 segundos y recibe tu propuesta formal.</h2>
+          <p style="color:#cbd5e1;font-size:0.95rem;line-height:1.6;margin-bottom:1.6rem;">Sin contratos forzosos ni cobros adelantados. Nuestro equipo evalúa tu volumen y te acompaña en todo el traspaso.</p>
+          <div style="display:flex;flex-wrap:wrap;gap:0.75rem;">
+            <a href="/pages/cotizador" class="btn btn-lg btn-primary">Simular en Cotizador 360</a>
+            <a href="https://wa.me/56939247487?text=Hola!%20Quisiera%20cotizar%20el%20servicio%20de%20Fulfillment%20360%20en%20Stocka.cl" target="_blank" rel="noopener" class="btn btn-lg" style="background:rgba(255,255,255,0.1);color:#fff;border-color:rgba(255,255,255,0.22);">Hablar por WhatsApp</a>
+          </div>
+        </div>
+        <div class="cta-hq-box">
+          <div class="cta-hq-row">
+            <svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
+            <div><strong>Casa Matriz &amp; Retiro Ñuñoa</strong>Av. Campos de Deportes 405, Ñuñoa, Santiago.</div>
+          </div>
+          <div class="cta-hq-row">
+            <svg class="ico ico-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+            <div><strong>Horario de Operaciones</strong>Lun–Vie 10:30–14:00 y 15:00–17:00 · Sáb 10:30–14:00.</div>
+          </div>
+          <div class="cta-hq-row">
+            <svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
+            <div><strong>Contacto Directo</strong>contacto@stocka.cl · +56 9 3924 7487</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+(function() {
+// Hero automatic & cyclic slideshow (4.5s per slide, pauses smoothly on hover)
+    (function initHeroSlideshow() {
+      const HERO_META = [
+        { title: 'Almacenaje On-Demand · CCTV 24/7', sub: 'Pagas solo m³ reales · Hasta 39% OFF por volumen' },
+        { title: 'Pick & Pack Verificado · Código de Barras', sub: '0% comisiones · Empaque estándar incluido hasta 50 cm' },
+        { title: 'Despacho Same Day RM · 99% a tiempo', sub: '$3.200 + IVA en 36 comunas + Regiones vía Envíame' }
+      ];
+      const DURATION = 4500;
+      const card = document.querySelector('.hero-media-card');
+      const heroTabs = document.querySelectorAll('.hero-tab');
+      const heroSlides = document.querySelectorAll('.hero-slide');
+      const pillTitle = document.getElementById('hero-pill-title');
+      const pillSub = document.getElementById('hero-pill-sub');
+      if (!heroTabs.length || !heroSlides.length) return;
+
+      let currentIdx = 0;
+      let timerId = null;
+      let remaining = DURATION;
+      let startedAt = Date.now();
+      let isHovered = false;
+
+      function goToSlide(nextIdx) {
+        currentIdx = (nextIdx + heroSlides.length) % heroSlides.length;
+        heroTabs.forEach(b => {
+          b.classList.remove('active');
+          if (Number(b.dataset.tab) === currentIdx) {
+            void b.offsetWidth; // restart CSS progress bar cleanly
+            b.classList.add('active');
+          }
+        });
+        heroSlides.forEach(s => s.classList.toggle('active', Number(s.dataset.slide) === currentIdx));
+        if (pillTitle) pillTitle.textContent = HERO_META[currentIdx].title;
+        if (pillSub) pillSub.textContent = HERO_META[currentIdx].sub;
+        remaining = DURATION;
+        if (!isHovered) scheduleNext();
+      }
+
+      function scheduleNext() {
+        clearTimeout(timerId);
+        startedAt = Date.now();
+        timerId = setTimeout(() => goToSlide(currentIdx + 1), remaining);
+      }
+
+      heroTabs.forEach(btn => {
+        btn.addEventListener('click', () => {
+          clearTimeout(timerId);
+          goToSlide(Number(btn.dataset.tab));
+        });
+      });
+
+      if (card) {
+        card.addEventListener('mouseenter', () => {
+          isHovered = true;
+          card.classList.add('is-paused');
+          clearTimeout(timerId);
+          remaining = Math.max(300, remaining - (Date.now() - startedAt));
+        });
+        card.addEventListener('mouseleave', () => {
+          isHovered = false;
+          card.classList.remove('is-paused');
+          scheduleNext();
+        });
+      }
+
+      scheduleNext();
+    })();
+
+    // Picker App 3-slide interactive carousel inside Bento Grid (cyclic auto-rotation, pauses on hover)
+    (function initPickerCarousel() {
+      const card = document.getElementById('picker-slider-card');
+      const tabs = document.querySelectorAll('.picker-tab');
+      const slides = document.querySelectorAll('.picker-slide');
+      if (!tabs.length || !slides.length) return;
+      let idx = 0;
+      let hovered = false;
+      let timer = null;
+      function schedule() {
+        clearInterval(timer);
+        timer = setInterval(() => {
+          if (!hovered) setSlide(idx + 1, false);
+        }, 4200);
+      }
+      function setSlide(nextIdx, resetTimer = true) {
+        idx = (nextIdx + slides.length) % slides.length;
+        tabs.forEach(t => t.classList.toggle('active', Number(t.dataset.pickerTab) === idx));
+        slides.forEach(s => s.classList.toggle('active', Number(s.dataset.pickerSlide) === idx));
+        if (resetTimer) schedule();
+      }
+      tabs.forEach(btn => {
+        btn.addEventListener('click', () => setSlide(Number(btn.dataset.pickerTab), true));
+      });
+      if (card) {
+        card.addEventListener('mouseenter', () => { hovered = true; });
+        card.addEventListener('mouseleave', () => { hovered = false; });
+      }
+      schedule();
+    })();
+
+    // WMS Showcase tabs (5 fresh WMS v2 screens with crossfade + highlights)
+    const WMS_META = {
+      dashboard: {
+        url: 'wms.stocka.cl / panel / dashboard',
+        title: 'Pulse 360° · Estado Operativo y Salud de Inventario',
+        caption: 'Radiografía ejecutiva de pedidos en preparación, stock disponible por sucursal física, alertas tempranas de quiebre y ocupación diaria en m³.',
+        highlights: [
+          'Desglose por sucursal física en vivo',
+          'Alertas de SKUs con <7 días de stock',
+          'Cubicaje y estado de cuenta transparente'
+        ]
+      },
+      pedidos: {
+        url: 'wms.stocka.cl / panel / pedidos',
+        title: 'Pedidos Multicanal · Sincronización en Vivo',
+        caption: 'Consolida automáticamente tus ventas de Shopify, Mercado Libre, WooCommerce, Falabella y Ripley con estado de picking, etiquetas y courier en un solo lugar.',
+        highlights: [
+          'Integración nativa con tus canales a $0',
+          'Estados WMS y verificación de Picker',
+          'Filtros por courier, fecha y etiquetas'
+        ]
+      },
+      volumen: {
+        url: 'wms.stocka.cl / panel / volumen-diario',
+        title: 'Evolución de Volumen Diario (m³) y Proyección +2 Semanas',
+        caption: 'Audita tu consumo real de metros cúbicos día a día, revisa peak, mínimo y promedio de cobro, y proyecta tu espacio para planificar reposiciones.',
+        highlights: [
+          'Cálculo transparente por m³ efectivo diario',
+          'Proyección automática a +2 semanas',
+          'Desglose volumétrico por cada SKU'
+        ]
+      },
+      cobertura: {
+        url: 'wms.stocka.cl / panel / cobertura-30d',
+        title: 'Inteligencia de Inventario · Cobertura 30d & Rotación ABC',
+        caption: 'Anticípate a los quiebres de stock con velocidad real de salida, clasificación Pareto ABC y simulador de demanda para campañas o Cyber.',
+        highlights: [
+          'Runway en días por SKU y alertas críticas',
+          'Simulador Actual 1.0x / Campaña 1.5x / Cyber 2.5x',
+          'Detección automática de sobrestock en m³'
+        ]
+      },
+      tracking: {
+        url: 'wms.stocka.cl / panel / portal-tracking',
+        title: 'Portal de Tracking White-Label para tu Tienda',
+        caption: 'Personaliza colores, logo y dominio para que tus compradores consulten el estado de su despacho directamente en tu web sin salir de tu marca.',
+        highlights: [
+          'Embebible en Shopify, WooCommerce o Jumpseller',
+          'Colores, logotipo y textos 100% de tu marca',
+          'Reduce consultas "¿dónde está mi pedido?"'
+        ]
+      }
+    };
+    const wmsTabs = document.querySelectorAll('.wms-tab');
+    const wmsSlides = document.querySelectorAll('.wms-screen-slide');
+    const wmsUrl = document.getElementById('wms-url-label');
+    const wmsTitle = document.getElementById('wms-caption-title');
+    const wmsCap = document.getElementById('wms-caption-text');
+    const wmsHl = document.getElementById('wms-highlights');
+    const CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+    wmsTabs.forEach(tab => {
+      tab.addEventListener('click', () => {
+        const key = tab.dataset.wms;
+        const m = WMS_META[key];
+        if (!m) return;
+        wmsTabs.forEach(t => t.classList.toggle('active', t === tab));
+        wmsSlides.forEach(s => s.classList.toggle('active', s.dataset.slideKey === key));
+        wmsUrl.textContent = m.url;
+        wmsTitle.textContent = m.title;
+        wmsCap.textContent = m.caption;
+        wmsHl.innerHTML = m.highlights.map(h => `<span class="wms-hl-item">${CHECK_SVG} ${h}</span>`).join('');
+      });
+    });
+
+    // Mini Pricing Simulator + 4-stage quick selector (synced bidirectionally with 8 official WMS tiers)
+    const TIERS = [
+      { max: 25, label: 'Rango 1: 0 – 25 ped', pp: 1250, st: 44500, stage: 'inicio', note: 'Sin setup ($0) · Exento de costo fijo desde 75 ped/mes o 1,5 m³.' },
+      { max: 100, label: 'Rango 2: 26 – 100 ped', pp: 1200, st: 43500, stage: 'inicio', note: 'Exento de costo fijo desde 75 pedidos/mes o 1,5 m³ almacenados.' },
+      { max: 200, label: 'Rango 3: 101 – 200 ped', pp: 1150, st: 41500, stage: 'crecimiento', note: 'Exento de costo fijo mensual · Descuentos progresivos en m³.' },
+      { max: 500, label: 'Rango 4: 201 – 500 ped', pp: 1100, st: 38500, stage: 'crecimiento', note: 'Exento de costo fijo mensual · Descuentos hasta 39% OFF en m³.' },
+      { max: 1500, label: 'Rango 5: 501 – 1.500 ped', pp: 1000, st: 34500, stage: 'escala', note: 'Prioridad operativa, tarifas corporativas y hasta 39% OFF en m³.' },
+      { max: 2500, label: 'Rango 6: 1.501 – 2.500 ped', pp: 900, st: 30500, stage: 'escala', note: 'Volumen avanzado · Descuentos corporativos en Pick & Pack y m³.' },
+      { max: 3500, label: 'Rango 7: 2.501 – 3.500 ped', pp: 850, st: 28000, stage: 'enterprise', note: 'Escala alta · Tarifa preferencial con soporte dedicado.' },
+      { max: Infinity, label: 'Rango 8: +3.500 Enterprise+', pp: 800, st: 25500, stage: 'enterprise', note: 'Tarifa Enterprise+ con ejecutiva dedicada y 39% OFF en bodegaje.' }
+    ];
+    const slider = document.getElementById('a-sim-slider');
+    const ordEl = document.getElementById('a-sim-orders');
+    const tierEl = document.getElementById('a-sim-tier');
+    const ppEl = document.getElementById('a-sim-pp');
+    const stEl = document.getElementById('a-sim-st');
+    const noteEl = document.getElementById('a-sim-note');
+    const stageBtns = document.querySelectorAll('.stage-btn');
+
+    function updateSim() {
+      const v = Number(slider.value);
+      const t = TIERS.find(x => v <= x.max) || TIERS[TIERS.length - 1];
+      const pct = ((v - 20) / (3600 - 20)) * 100;
+      slider.style.background = `linear-gradient(90deg, #5c24ff 0%, #3b82f6 ${pct}%, #e2e8f0 ${pct}%)`;
+      ordEl.textContent = v >= 3600 ? '+3.500' : v.toLocaleString('es-CL');
+      tierEl.textContent = t.label;
+      ppEl.textContent = '$' + t.pp.toLocaleString('es-CL');
+      stEl.textContent = '$' + t.st.toLocaleString('es-CL');
+      if (noteEl) noteEl.textContent = t.note;
+      stageBtns.forEach(b => b.classList.toggle('active', b.dataset.stage === t.stage));
+    }
+
+    stageBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        slider.value = btn.dataset.orders;
+        updateSim();
+      });
+    });
+
+    slider.addEventListener('input', updateSim);
+    updateSim();
+
+    // Live WMS KPIs: synchronized 60fps scroll-triggered count-up + mechanical rolling odometer + 15s live polling
+    (function initLiveKpisA() {
+      const state = {
+        total_orders: 327609,
+        stored_m3: 236.5,
+        equivalent_m2: 355,
+        merchants_count: 41,
+        delivery_effectiveness_pct: 99.8,
+        fulfillment_centers: 3,
+        skus_managed: 7057
+      };
+      let hasAnimated = false;
+      let isAnimatingEntry = false;
+      let odoInitialized = false;
+      let displayedTotal = 0;
+      let replayTimers = [];
+      let odoRafId = null;
+
+      const ordEl = document.getElementById('a-kpi-orders');
+      const ordCard = document.getElementById('a-kpi-orders-card');
+      const tickToast = document.getElementById('a-kpi-tick-toast');
+      const subEl = document.getElementById('a-kpi-orders-sub');
+      const merEl = document.getElementById('a-kpi-merchants');
+      const effEl = document.getElementById('a-kpi-eff');
+      const cenEl = document.getElementById('a-kpi-centers');
+      const m3El = document.getElementById('a-kpi-m3');
+      const m2El = document.getElementById('a-kpi-m2');
+      const skuEl = document.getElementById('a-kpi-skus');
+      const updEl = document.getElementById('a-kpi-updated');
+
+      function formatPaddedOrders(num, minDigits = 6) {
+        const clean = Math.max(0, Math.round(num));
+        const raw = String(clean).padStart(minDigits, '0');
+        return raw.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      }
+
+      function buildOdometer(el, formattedStr) {
+        if (!el) return;
+        const digitsHtml = '<span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span>';
+        let html = '<span class="odo-prefix">+</span>';
+        for (const ch of formattedStr) {
+          if (ch >= '0' && ch <= '9') {
+            html += `<span class="odo-digit"><span class="odo-reel" data-digit="${ch}" style="transform:translateY(-${Number(ch) * 10}%)">${digitsHtml}</span></span>`;
+          } else {
+            html += `<span class="odo-sep">${ch}</span>`;
+          }
+        }
+        el.innerHTML = html;
+        odoInitialized = true;
+      }
+
+      function setOdometerValue(num, mode = 'smooth') {
+        if (!ordEl) return;
+        const minLen = Math.max(6, String(Math.round(state.total_orders)).length);
+        const formatted = formatPaddedOrders(num, minLen);
+        const digitChars = formatted.replace(/\D/g, '');
+        const currentReels = ordEl.querySelectorAll('.odo-reel');
+
+        if (!odoInitialized || currentReels.length !== digitChars.length) {
+          buildOdometer(ordEl, formatted);
+          displayedTotal = Math.round(num);
+        } else {
+          const transitionCss =
+            mode === 'instant'
+              ? 'none'
+              : mode === 'fast'
+                ? 'transform 75ms linear'
+                : 'transform 0.68s cubic-bezier(0.22, 1, 0.36, 1)';
+          currentReels.forEach((reel, idx) => {
+            const d = Number(digitChars[idx]);
+            reel.style.transition = transitionCss;
+            reel.style.transform = `translateY(-${d * 10}%)`;
+          });
+          if (mode === 'instant') void ordEl.offsetHeight;
+          displayedTotal = Math.round(num);
+        }
+      }
+
+      function triggerTickFeedback(delta) {
+        if (tickToast) {
+          tickToast.textContent = delta > 1 ? `+${delta} pedidos WMS` : '+1 pedido WMS';
+          tickToast.classList.add('show');
+          setTimeout(() => tickToast.classList.remove('show'), 1700);
+        }
+        if (ordCard) {
+          ordCard.classList.add('tick-flash');
+          setTimeout(() => ordCard.classList.remove('tick-flash'), 1100);
+        }
+      }
+
+      function animateValue(el, start, end, duration, formatter) {
+        if (!el) return;
+        const t0 = performance.now();
+        function step(now) {
+          const p = Math.min(1, (now - t0) / duration);
+          const eased = 1 - Math.pow(1 - p, 3);
+          el.textContent = formatter(start + (end - start) * eased);
+          if (p < 1) requestAnimationFrame(step);
+        }
+        requestAnimationFrame(step);
+      }
+
+      function renderHeroSync() {
+        const hOrd = document.getElementById('a-hero-orders');
+        const hEff = document.getElementById('a-hero-eff');
+        const hMer = document.getElementById('a-hero-merchants');
+        const hCen = document.getElementById('a-hero-centers');
+        if (hOrd) hOrd.textContent = '+' + Math.floor(state.total_orders / 1000) + 'K';
+        if (hEff) hEff.textContent = '+' + state.delivery_effectiveness_pct.toFixed(1).replace('.', ',') + '%';
+        if (hMer) hMer.textContent = '+' + state.merchants_count;
+        if (hCen) hCen.textContent = state.fulfillment_centers + ' Centros';
+      }
+
+      function updateTimestamp() {
+        if (updEl && state.updated_at) {
+          const dt = new Date(state.updated_at);
+          const hhmm = dt.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          updEl.textContent = `En vivo · WMS Stocka (${hhmm})`;
+        }
+      }
+
+      function renderReadyZeroState() {
+        setOdometerValue(0, 'instant');
+        if (merEl) merEl.textContent = '+0';
+        if (effEl) effEl.textContent = '+0,0%';
+        if (cenEl) cenEl.textContent = '0';
+        if (m3El) m3El.textContent = '0,0 m³';
+        if (m2El) m2El.textContent = '0 m²';
+        if (skuEl) skuEl.textContent = '0 SKUs';
+      }
+
+      function runFullScrollCountUp() {
+        replayTimers.forEach(t => clearTimeout(t));
+        replayTimers = [];
+        if (odoRafId) cancelAnimationFrame(odoRafId);
+        isAnimatingEntry = true;
+
+        const targetOrders = state.total_orders;
+        const sweepEnd = Math.max(0, targetOrders - 3);
+        const sweepDuration = 1850;
+        const t0 = performance.now();
+
+        // 1. Sweep all 6 odometer reels smoothly from 000.000 -> (realTotal - 3)
+        function stepOdo(now) {
+          const p = Math.min(1, (now - t0) / sweepDuration);
+          const eased = 1 - Math.pow(1 - p, 3);
+          const current = Math.round(sweepEnd * eased);
+          setOdometerValue(current, 'fast');
+          if (p < 1) {
+            odoRafId = requestAnimationFrame(stepOdo);
+          } else {
+            // 2. Mechanical final 3 live ticks (+1, +1, +1) stopping at exact real WMS total
+            [1, 2, 3].forEach((step, idx) => {
+              const nextVal = sweepEnd + step;
+              if (nextVal <= targetOrders) {
+                replayTimers.push(setTimeout(() => {
+                  setOdometerValue(nextVal, 'smooth');
+                  triggerTickFeedback(1);
+                  if (nextVal === targetOrders) isAnimatingEntry = false;
+                }, 420 + idx * 1750));
+              }
+            });
+          }
+        }
+        odoRafId = requestAnimationFrame(stepOdo);
+
+        // 3. Synchronized count-up for all other KPI cards & live telemetry numbers
+        animateValue(merEl, 0, state.merchants_count, 1650, v => '+' + Math.round(v));
+        animateValue(effEl, 0, state.delivery_effectiveness_pct, 1850, v => '+' + v.toFixed(1).replace('.', ',') + '%');
+        animateValue(cenEl, 0, state.fulfillment_centers, 1150, v => String(Math.round(v)));
+        animateValue(m3El, 0, Number(state.stored_m3 || 236.5), 1750, v => `${v.toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} m³`);
+        animateValue(m2El, 0, Math.round(state.equivalent_m2 || 355), 1750, v => `${Math.round(v).toLocaleString('es-CL')} m²`);
+        animateValue(skuEl, 0, state.skus_managed, 1900, v => `${Math.round(v).toLocaleString('es-CL')} SKUs`);
+        updateTimestamp();
+      }
+
+      // Start at clean 0 state so the count-up is unmistakable the moment the user scrolls into view
+      renderReadyZeroState();
+      renderHeroSync();
+
+      const sec = document.getElementById('kpis-en-vivo');
+      if (sec && 'IntersectionObserver' in window) {
+        const obs = new IntersectionObserver(entries => {
+          if (entries.some(e => e.isIntersecting) && !hasAnimated) {
+            hasAnimated = true;
+            // Short 180ms settle so user's eyes are comfortably on the section as digits count up
+            setTimeout(runFullScrollCountUp, 180);
+            obs.disconnect();
+          }
+        }, { threshold: 0.28 });
+        obs.observe(sec);
+      } else {
+        hasAnimated = true;
+        runFullScrollCountUp();
+      }
+
+      const endpoints = ['{{ section.settings.kpi_endpoint | default: "https://ejtjfaucnxbikrwjwwdu.supabase.co/functions/v1/public-wms-kpis" }}'];
+      async function pollLiveKpis(isInitial) {
+        for (const url of endpoints) {
+          try {
+            const res = await fetch(url, { cache: 'no-store' });
+            if (!res.ok) continue;
+            const data = await res.json();
+            if (data && data.total_orders) {
+              Object.assign(state, data);
+              renderHeroSync();
+              updateTimestamp();
+
+              // Only push static live updates AFTER the scroll-triggered count-up has finished
+              if (!isInitial && hasAnimated && !isAnimatingEntry) {
+                const diff = state.total_orders - displayedTotal;
+                if (diff > 0) {
+                  setOdometerValue(state.total_orders, 'smooth');
+                  triggerTickFeedback(diff);
+                }
+                if (merEl) merEl.textContent = '+' + state.merchants_count;
+                if (effEl) effEl.textContent = '+' + state.delivery_effectiveness_pct.toFixed(1).replace('.', ',') + '%';
+                if (cenEl) cenEl.textContent = String(state.fulfillment_centers);
+                if (m3El && state.stored_m3) m3El.textContent = `${Number(state.stored_m3).toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} m³`;
+                if (m2El && state.equivalent_m2) m2El.textContent = `${Math.round(state.equivalent_m2).toLocaleString('es-CL')} m²`;
+                if (skuEl) skuEl.textContent = `${state.skus_managed.toLocaleString('es-CL')} SKUs`;
+              }
+              break;
+            }
+          } catch (e) {}
+        }
+      }
+
+      pollLiveKpis(true);
+      setInterval(() => pollLiveKpis(false), 30000);
+    })();
+})();
+</script>
+
+{% schema %}
+{
+  "name": "Stocka Home Landing V2",
+  "tag": "section",
+  "class": "stocka-home-v2-section",
+  "settings": [
+    {
+      "type": "text",
+      "id": "kpi_endpoint",
+      "label": "Endpoint de KPIs en vivo (Supabase Edge Function)",
+      "default": "https://ejtjfaucnxbikrwjwwdu.supabase.co/functions/v1/public-wms-kpis"
+    },
+    {
+      "type": "blog",
+      "id": "blog_handle",
+      "label": "Blog para sección de artículos",
+      "info": "Por defecto muestra los 3 últimos artículos de 'news'."
+    },
+    {
+      "type": "header",
+      "content": "Aviso temporal en Agenda Google Meet"
+    },
+    {
+      "type": "checkbox",
+      "id": "show_agenda_notice",
+      "label": "Mostrar aviso de agenda pausada (Cyber / Black Friday)",
+      "default": false
+    },
+    {
+      "type": "text",
+      "id": "agenda_notice_badge",
+      "label": "Etiqueta del aviso",
+      "default": "ALTA DEMANDA · AGENDA PAUSADA"
+    },
+    {
+      "type": "text",
+      "id": "agenda_notice_title",
+      "label": "Título del aviso",
+      "default": "Agenda para información de servicio temporalmente pausada"
+    },
+    {
+      "type": "textarea",
+      "id": "agenda_notice_text",
+      "label": "Texto del aviso",
+      "default": "Estamos enfocados en nuestra operación de alta demanda. Mientras tanto, puedes simular tus costos en el Cotizador Online o escribirnos por WhatsApp."
+    }
+  ],
+  "presets": [
+    {
+      "name": "Stocka Home Landing V2"
+    }
+  ]
+}
+{% endschema %}

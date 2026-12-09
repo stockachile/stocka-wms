@@ -1,12 +1,16 @@
 {
   "layout": "theme",
   "sections": {
-    "ecom-home-home": {
-      "type": "ecom-home-home",
-      "settings": {}
+    "stocka-home-landing": {
+      "type": "stocka-home-landing",
+      "settings": {
+        "kpi_endpoint": "https://ejtjfaucnxbikrwjwwdu.supabase.co/functions/v1/public-wms-kpis",
+        "blog_handle": "news",
+        "show_agenda_notice": false
+      }
     }
   },
   "order": [
-    "ecom-home-home"
+    "stocka-home-landing"
   ]
 }
