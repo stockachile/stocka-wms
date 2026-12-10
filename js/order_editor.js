@@ -196,7 +196,7 @@ window.openEditOrderItemsModal = async function(orderId) {
         ? Promise.resolve({ data: cachedOrderInMemory, error: null })
         : supabase
             .from('orders')
-            .select('id, external_order_number, comercio, sucursal_pickeo, estado_wms, status, stock_descontado, raw_shopify_data, raw_woocommerce_data, raw_falabella_data, raw_paris_data, raw_ripley_data, raw_jumpseller_data, raw_tiendanube_data, raw_meli_data, raw_walmart_data')
+            .select('id, external_order_number, comercio, sucursal_pickeo, estado_wms, status, stock_descontado, picker_alert_active, picker_alert_status, picker_alert_type, picker_alert_summary, picker_alert_skus, picker_alert_notes, picker_alert_by, picker_alert_at, picker_alert_id, raw_shopify_data, raw_woocommerce_data, raw_falabella_data, raw_paris_data, raw_ripley_data, raw_jumpseller_data, raw_tiendanube_data, raw_meli_data, raw_walmart_data')
             .eq('id', orderId)
             .single(),
       supabase
@@ -258,6 +258,8 @@ window.openEditOrderItemsModal = async function(orderId) {
 
     const estadoWmsLower = String(order.estado_wms || order.status || '').toLowerCase().trim();
     const isEnProcesamiento = estadoWmsLower === 'en procesamiento';
+    const isEditableByFieldAlert = typeof window.isOrderEditableByClientForFieldAlert === 'function'
+      && window.isOrderEditableByClientForFieldAlert(order);
 
     if (estadoWmsLower === 'entregado') {
       if (window.Swal) {
@@ -288,14 +290,14 @@ window.openEditOrderItemsModal = async function(orderId) {
       return;
     }
 
-    if (!isAdmin && !isEnProcesamiento) {
+    if (!isAdmin && !isEnProcesamiento && !isEditableByFieldAlert) {
       if (window.Swal) {
         Swal.fire({
           icon: 'warning',
           title: 'Edición no permitida',
           html: `
             <div style="font-size: 0.88rem; line-height: 1.45; text-align: left;">
-              <p>Los pedidos solo pueden editarse desde el WMS mientras se encuentren en estado <strong>"En procesamiento"</strong>.</p>
+              <p>Los pedidos solo pueden editarse desde el WMS mientras se encuentren en estado <strong>"En procesamiento"</strong> o cuando tienen una <strong>Alerta en Terreno activa</strong> desde bodega.</p>
               <p style="margin: 0; color: var(--color-text-muted);">
                 El pedido <strong>#${order.external_order_number || order.id}</strong> se encuentra en estado <strong>"${order.estado_wms || order.status}"</strong> (ya entró a bodega o despacho).
               </p>
@@ -304,7 +306,7 @@ window.openEditOrderItemsModal = async function(orderId) {
           confirmButtonColor: '#6366f1'
         });
       } else {
-        alert(`No se puede editar: los pedidos solo pueden modificarse en estado "En procesamiento". Estado actual: ${order.estado_wms || order.status}`);
+        alert(`No se puede editar: los pedidos solo pueden modificarse en estado "En procesamiento" o con Alerta en Terreno activa. Estado actual: ${order.estado_wms || order.status}`);
       }
       return;
     }
@@ -1109,8 +1111,24 @@ window.renderEditOrderItemsModal = function(orderId, commerce, existingComment =
     </div>
   ` : '';
 
+  const fieldAlertInfo = (window.tempEditOrderData && typeof window.getOrderFieldAlertInfo === 'function')
+    ? window.getOrderFieldAlertInfo(window.tempEditOrderData)
+    : null;
+  const fieldAlertEditorBannerHtml = (fieldAlertInfo && fieldAlertInfo.active)
+    ? `
+      <div style="margin-bottom: 0.9rem; padding: 0.65rem 0.8rem; border-radius: 8px; background: #fef2f2; border: 1.5px solid #f87171; border-left: 4px solid #dc2626; font-size: 0.8rem; color: #7f1d1d;">
+        <div style="font-weight: 800; color: #991b1b; margin-bottom: 0.2rem; display: flex; align-items: center; gap: 0.35rem;">
+          <i class="ri-alarm-warning-fill" style="color: #dc2626;"></i> Alerta en Terreno Activa · ${escapeFn(fieldAlertInfo.summary)}
+        </div>
+        ${fieldAlertInfo.notes ? `<div style="margin-bottom: 0.25rem;"><strong>Nota bodega:</strong> ${escapeFn(fieldAlertInfo.notes)}</div>` : ''}
+        <div style="font-size: 0.74rem; color: #991b1b;">Al guardar tus cambios, el pedido se actualizará automáticamente en el Sistema Picker y se notificará al equipo para reanudar su preparación.</div>
+      </div>
+    `
+    : '';
+
   const htmlContent = `
     <div id="swal-edit-order-modal-wrapper" style="text-align: left; max-height: 75vh; overflow-y: auto; padding-right: 4px;">
+      ${fieldAlertEditorBannerHtml}
       ${dispatchedTopBannerHtml}
       <p style="font-size: 0.85rem; color: var(--color-text-muted); margin-bottom: 0.85rem;">
         Modifica las cantidades o elimina ítems. Utiliza el buscador de abajo para agregar nuevos productos de la tienda <strong>${escapeFn(commerce)}</strong> <span id="swal-edit-catalog-count" style="font-size: 0.75rem; opacity: 0.85;">${catalogCountLabel}</span>.
@@ -1457,8 +1475,10 @@ window.saveEditOrderItems = async function(orderId, comment, adjustDispatchedSto
       }
     }
     const estadoWmsLower = String(orderData.estado_wms || orderData.status || '').toLowerCase().trim();
-    if (!isAdmin && estadoWmsLower !== 'en procesamiento') {
-      Swal.fire('Error', 'Los pedidos solo pueden editarse mientras se encuentran en estado "En procesamiento".', 'error');
+    const isEditableByFieldAlert = typeof window.isOrderEditableByClientForFieldAlert === 'function'
+      && window.isOrderEditableByClientForFieldAlert(orderData);
+    if (!isAdmin && estadoWmsLower !== 'en procesamiento' && !isEditableByFieldAlert) {
+      Swal.fire('Error', 'Los pedidos solo pueden editarse mientras se encuentran en estado "En procesamiento" o con Alerta en Terreno activa.', 'error');
       return;
     }
 
@@ -1881,8 +1901,13 @@ window.saveEditOrderItems = async function(orderId, comment, adjustDispatchedSto
         }
       }
 
-      if (order.estado_wms === 'En preparación' && typeof window.propagateOrderUpdateToPicker === 'function') {
-        await window.propagateOrderUpdateToPicker(order);
+      const hasActiveFieldAlert = typeof window.hasOrderFieldAlert === 'function' && window.hasOrderFieldAlert(order);
+      if (hasActiveFieldAlert && typeof window.syncEditedAlertOrderToPicker === 'function') {
+        await window.syncEditedAlertOrderToPicker(order, changesList, comment, isAdmin);
+      } else if (order.estado_wms === 'En preparación' && typeof window.propagateOrderUpdateToPicker === 'function') {
+        await window.propagateOrderUpdateToPicker(order, { itemsChanged: true });
+      } else if (order.estado_wms === 'En preparación' && typeof window.syncEditedAlertOrderToPicker === 'function') {
+        await window.syncEditedAlertOrderToPicker(order, changesList, comment, isAdmin);
       }
     }
 
@@ -1900,6 +1925,12 @@ window.saveEditOrderItems = async function(orderId, comment, adjustDispatchedSto
         `,
         confirmButtonColor: '#059669'
       });
+    } else if (order && typeof window.hasOrderFieldAlert === 'function' && window.hasOrderFieldAlert(order)) {
+      Swal.fire(
+        '¡Pedido Actualizado y Notificado!',
+        'Los ítems fueron modificados, sincronizados con el Sistema Picker y se notificó al equipo para reanudar el procesamiento.',
+        'success'
+      );
     } else {
       Swal.fire('¡Guardado!', 'Los ítems del pedido han sido actualizados con éxito.', 'success');
     }

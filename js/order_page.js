@@ -2518,6 +2518,19 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
       preparation_priority_reason,
       preparation_priority_at,
       preparation_priority_by,
+      picker_alert_active,
+      picker_alert_status,
+      picker_alert_type,
+      picker_alert_summary,
+      picker_alert_skus,
+      picker_alert_notes,
+      picker_alert_by,
+      picker_alert_at,
+      picker_alert_response,
+      picker_alert_response_by,
+      picker_alert_response_role,
+      picker_alert_response_at,
+      picker_alert_id,
       address_validation_status,
       address_validation_issues,
       address_validation_suggestion,
@@ -2538,7 +2551,7 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
       )
     `.replace(/\s+/g, ' ').trim();
 
-    const stripNewSnapshotCols = (cols) => cols.replace(/,\s*(picker_status|picker_operator|picker_scanned_label|picker_last_synced_at|picker_history_snapshot|closed_snapshot|tracking_history|transport_status_normalized|dispatched_at|delivered_at|closed_at|closed_by_automation|is_consolidated|consolidated_into_order_id|wms_on_hold_reason|wms_on_hold_at|wms_on_hold_by|wms_on_hold|preparation_priority_reason|preparation_priority_at|preparation_priority_by|preparation_priority|address_validation_status|address_validation_issues|address_validation_suggestion|address_validation_source|address_validated_at|address_lat|address_lng)/g, '');
+    const stripNewSnapshotCols = (cols) => cols.replace(/,\s*(picker_status|picker_operator|picker_scanned_label|picker_last_synced_at|picker_history_snapshot|closed_snapshot|tracking_history|transport_status_normalized|dispatched_at|delivered_at|closed_at|closed_by_automation|is_consolidated|consolidated_into_order_id|wms_on_hold_reason|wms_on_hold_at|wms_on_hold_by|wms_on_hold|preparation_priority_reason|preparation_priority_at|preparation_priority_by|preparation_priority|picker_alert_active|picker_alert_status|picker_alert_type|picker_alert_summary|picker_alert_skus|picker_alert_notes|picker_alert_by|picker_alert_at|picker_alert_response|picker_alert_response_by|picker_alert_response_role|picker_alert_response_at|picker_alert_id|address_validation_status|address_validation_issues|address_validation_suggestion|address_validation_source|address_validated_at|address_lat|address_lng)/g, '');
 
     let orderData = null;
     if (isUuid(cleanRef)) {
@@ -3260,8 +3273,12 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
           `;
         }
 
+        const skuFieldIssue = (typeof window.getOrderFieldAlertSkuIssue === 'function')
+          ? window.getOrderFieldAlertSkuIssue(orderData, sku)
+          : null;
+
         return `
-          <tr style="border-bottom: 1px solid var(--color-border);">
+          <tr style="border-bottom: 1px solid var(--color-border); ${skuFieldIssue ? 'background: rgba(239, 68, 68, 0.06);' : ''}">
             <td style="padding: 0.7rem 0.6rem;">
               <div style="display: flex; align-items: center; gap: 0.7rem;">
                 ${prod.image_url
@@ -3269,6 +3286,13 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
                   : `<div style="width: 44px; height: 44px; border-radius: 8px; background: var(--color-bg); border: 1px solid var(--color-border); display: flex; align-items: center; justify-content: center; color: var(--color-text-muted); flex-shrink: 0;"><i class="ri-box-3-line" style="font-size: 1.2rem;"></i></div>`}
                 <div style="min-width: 160px;">
                   <div style="font-weight: 700; color: var(--color-text-main); font-size: 0.87rem; line-height: 1.35;">${escapeHtmlSafe(name)}</div>
+                  ${skuFieldIssue ? `
+                    <div style="margin-top: 0.22rem;">
+                      <span onclick="event.stopPropagation(); if(window.openOrderFieldAlertModal) window.openOrderFieldAlertModal('${orderData.id}');" style="cursor: pointer; display: inline-flex; align-items: center; gap: 0.24rem; font-size: 0.71rem; font-weight: 800; padding: 0.12rem 0.45rem; border-radius: 5px; background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5;">
+                        <i class="ri-alarm-warning-fill"></i> ${escapeHtmlSafe(skuFieldIssue.issue_label || 'Sin stock en terreno')} (${Number(skuFieldIssue.found_qty ?? 0)}/${Number(skuFieldIssue.ordered_qty ?? qty)} disp.)
+                      </span>
+                    </div>
+                  ` : ''}
                   <div style="font-size: 0.73rem; color: var(--color-text-muted); margin-top: 0.15rem; display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
                     <span><i class="ri-map-pin-2-line" style="color: var(--color-primary);"></i> Bodega: <strong>${escapeHtmlSafe(whName)}</strong></span>
                     ${oi.is_gift ? '<span style="color: #db2777; font-weight: 700;">🎁 Regalo</span>' : ''}
@@ -3530,6 +3554,7 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
             </div>
           </div>
 
+          ${(window.renderOrderFieldAlertBannerHtml ? window.renderOrderFieldAlertBannerHtml(orderData, { isAdmin }) : '')}
           ${isOrderPriorityPage ? `
             <div style="margin-bottom: 1rem; background: linear-gradient(90deg, #fef2f2 0%, #fff7ed 100%); border: 1.5px solid #ef4444; border-left: 5px solid #dc2626; border-radius: 10px; padding: 0.85rem 1.1rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
               <div style="display: flex; align-items: flex-start; gap: 0.65rem; flex: 1; min-width: 240px;">
@@ -3645,9 +3670,9 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
                 <span class="sop-section-icon"><i class="ri-shopping-basket-2-line"></i></span>
                 <span>Detalle de Productos, Escaneo Picker y Stock (${items.length} SKU · ${totalUnits} unid.)</span>
               </h4>
-              ${(!isOrderDeliveredClosed && (isAdmin || ((orderData.estado_wms || orderData.status || '').trim().toLowerCase() === 'en procesamiento'))) ? `
+              ${(!isOrderDeliveredClosed && (isAdmin || ((orderData.estado_wms || orderData.status || '').trim().toLowerCase() === 'en procesamiento') || (typeof window.isOrderEditableByClientForFieldAlert === 'function' && window.isOrderEditableByClientForFieldAlert(orderData)))) ? `
                 <div style="display: flex; align-items: center; gap: 0.4rem;">
-                  <button type="button" onclick="window.openEditOrderItemsModal('${orderData.id}')" class="sop-btn" style="cursor: pointer;" title="Editar productos y cantidades de este pedido">
+                  <button type="button" onclick="window.openEditOrderItemsModal('${orderData.id}')" class="sop-btn" style="cursor: pointer; ${(typeof window.hasOrderFieldAlert === 'function' && window.hasOrderFieldAlert(orderData)) ? 'background: #eef2ff; color: #4338ca; border-color: #818cf8; font-weight: 800;' : ''}" title="Editar productos y cantidades de este pedido">
                     <i class="ri-edit-line"></i> Editar Ítems
                   </button>
                 </div>

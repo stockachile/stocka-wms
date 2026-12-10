@@ -1810,6 +1810,20 @@ window.renderPickerStatusBadge = function(order) {
     icon = '<i class="ri-qr-scan-2-line"></i>';
     labelText = `Picker: Parcial (Escaneando)`;
     filterTag = 'Picker: Parcial';
+  } else if (rawStatusUpper.includes('ALERTA STOCK') || rawStatusUpper.includes('SIN STOCK TERRENO')) {
+    bg = 'rgba(220, 38, 38, 0.16)';
+    color = '#b91c1c';
+    border = 'rgba(220, 38, 38, 0.45)';
+    icon = '<i class="ri-alarm-warning-fill"></i>';
+    labelText = `Picker: Sin Stock Terreno`;
+    filterTag = 'ALERTA TERRENO (ABIERTA)';
+  } else if (rawStatusUpper.includes('ALERTA RESPONDIDA')) {
+    bg = 'rgba(37, 99, 235, 0.14)';
+    color = '#1d4ed8';
+    border = 'rgba(37, 99, 235, 0.38)';
+    icon = '<i class="ri-chat-check-fill"></i>';
+    labelText = `Picker: Alerta Respondida`;
+    filterTag = 'ALERTA TERRENO (RESPONDIDA)';
   } else if (rawStatusUpper.includes('PENDIENTE (OBS)') || rawStatusUpper.includes('OBSERVACION') || rawStatusUpper.includes('INCIDENCIA')) {
     bg = 'rgba(239, 68, 68, 0.14)';
     color = '#dc2626';
@@ -13512,6 +13526,19 @@ window.fetchWmsOrdersData = async function(dateFrom, dateTo, options = {}) {
         preparation_priority_reason,
         preparation_priority_at,
         preparation_priority_by,
+        picker_alert_active,
+        picker_alert_status,
+        picker_alert_type,
+        picker_alert_summary,
+        picker_alert_skus,
+        picker_alert_notes,
+        picker_alert_by,
+        picker_alert_at,
+        picker_alert_response,
+        picker_alert_response_by,
+        picker_alert_response_role,
+        picker_alert_response_at,
+        picker_alert_id,
         address_validation_status,
         address_validation_issues,
         address_validation_suggestion,
@@ -13609,6 +13636,10 @@ window.fetchWmsOrdersData = async function(dateFrom, dateTo, options = {}) {
                 .replace(/,?\s*delivered_at/g, '')
                 .replace(/,?\s*closed_at/g, '')
                 .replace(/,?\s*closed_by_automation/g, '');
+              continue;
+            }
+            if (errMsg.includes('picker_alert_')) {
+              selectStr = selectStr.replace(/,?\s*picker_alert_[a-z_]+/g, '');
               continue;
             }
             if (errMsg.includes('picker_scanned_label')) {
@@ -14142,11 +14173,15 @@ window.initWmsOrdersRealtimeSync = function() {
                 'tracking_number', 'tracking_url', 'label_url', 'courier', 'operador',
                 'enviame_delivery_id', 'enviame_status', 'starken_status', 'bluex_status',
                 'lightdata_status', 'estado_wms', 'status', 'shopify_fulfillment_status',
-                'preparation_priority', 'preparation_priority_reason'
+                'preparation_priority', 'preparation_priority_reason',
+                'picker_alert_active', 'picker_alert_status', 'picker_alert_summary', 'picker_alert_response'
               ];
               const cacheFields = [
                 'agenda', 'sucursal_pickeo', 'periodo_facturacion', 'wms_on_hold',
                 'preparation_priority', 'preparation_priority_reason',
+                'picker_alert_active', 'picker_alert_status', 'picker_alert_type', 'picker_alert_summary',
+                'picker_alert_skus', 'picker_alert_notes', 'picker_alert_by', 'picker_alert_at',
+                'picker_alert_response', 'picker_alert_response_by', 'picker_alert_response_role', 'picker_alert_response_at',
                 'admin_notes', 'picker_status', 'picker_operator', 'categoria_entrega'
               ];
               shouldRefreshRowUi = watchedFields.some(k => updated[k] !== undefined && current[k] !== updated[k]);
@@ -17171,6 +17206,10 @@ async function renderAdminOrders() {
           tags.add('Picker: En preparación');
         } else if (rawStatusUpper === 'PARCIAL') {
           tags.add('Picker: Parcial');
+        } else if (rawStatusUpper.includes('ALERTA STOCK') || rawStatusUpper.includes('SIN STOCK TERRENO')) {
+          tags.add('ALERTA TERRENO (ABIERTA)');
+        } else if (rawStatusUpper.includes('ALERTA RESPONDIDA')) {
+          tags.add('ALERTA TERRENO (RESPONDIDA)');
         } else if (rawStatusUpper.includes('PENDIENTE (OBS)') || rawStatusUpper.includes('OBSERVACION') || rawStatusUpper.includes('INCIDENCIA')) {
           tags.add('Picker: Con Obs');
         } else if (rawStatusUpper.includes('DERIVADO')) {
@@ -17224,6 +17263,12 @@ async function renderAdminOrders() {
       // 8d. Prioridad de Preparación en Torre de Control (Urgente en Picker)
       if (typeof window.isOrderPrepPriority === 'function' && window.isOrderPrepPriority(order)) {
         tags.add('PRIORIDAD PREPARACIÓN');
+      }
+
+      // 8e. Alerta en Terreno verificada por Picker (Sin Stock / Problema SKU)
+      if (typeof window.getOrderFieldAlertTag === 'function') {
+        const fieldAlertTag = window.getOrderFieldAlertTag(order);
+        if (fieldAlertTag) tags.add(fieldAlertTag);
       }
 
       // 9. Sin Stock y Sobredemanda de Stock (Físico < Comprometido + En Mesa)
@@ -17403,6 +17448,8 @@ async function renderAdminOrders() {
       });
 
       const orderPillTags = [
+        { key: 'ALERTA TERRENO (ABIERTA)', label: 'ALERTA TERRENO (Sin Stock / SKU verificado en bodega)', icon: '🚨' },
+        { key: 'ALERTA TERRENO (RESPONDIDA)', label: 'ALERTA TERRENO RESPONDIDA (Pendiente reanudar en Picker)', icon: '💬' },
         { key: 'PRIORIDAD PREPARACIÓN', label: 'PRIORIDAD PREPARACIÓN (Urgente en Picker)', icon: '🔥' },
         { key: 'EN ESPERA (BLOQUEADO)', label: 'EN ESPERA (No avanzar a preparación)', icon: '⏸️' },
         { key: 'DIR. INVÁLIDA', label: 'DIR. INVÁLIDA (Sin número / Error crítico)', icon: '📍' },
@@ -20012,12 +20059,21 @@ window.applyWmsFiltersAndRender = function() {
   let procOnHoldCount = 0;
   let prepPriorityCount = 0;
   let procPriorityCount = 0;
+  let fieldAlertOpenCount = 0;
+  let fieldAlertRespondedCount = 0;
 
   for (let i = 0; i < baseOrders.length; i++) {
     const o = baseOrders[i];
     const ew = o.estado_wms;
     if (ew && tabCounts.hasOwnProperty(ew)) {
       tabCounts[ew]++;
+    }
+    if (typeof window.hasOrderFieldAlert === 'function' && window.hasOrderFieldAlert(o)) {
+      if (String(o.picker_alert_status || '').toLowerCase() === 'respondida') {
+        fieldAlertRespondedCount++;
+      } else {
+        fieldAlertOpenCount++;
+      }
     }
     if (ew === 'En procesamiento' && typeof window.isOrderWmsOnHold === 'function' && window.isOrderWmsOnHold(o)) {
       procOnHoldCount++;
@@ -20047,6 +20103,10 @@ window.applyWmsFiltersAndRender = function() {
   const isSinRegFilterActive = selectedTag === 'Picker: Sin registro';
   const isHoldFilterActive = selectedTag === 'EN ESPERA (BLOQUEADO)';
   const isPriorityFilterActive = selectedTag === 'PRIORIDAD PREPARACIÓN';
+  const isFieldAlertOpenFilterActive = selectedTag === 'ALERTA TERRENO (ABIERTA)';
+  const isFieldAlertRespFilterActive = selectedTag === 'ALERTA TERRENO (RESPONDIDA)';
+  const isAnyFieldAlertFilterActive = isFieldAlertOpenFilterActive || isFieldAlertRespFilterActive;
+  const totalFieldAlertActiveCount = fieldAlertOpenCount + fieldAlertRespondedCount;
   const totalPriorityActiveCount = prepPriorityCount + procPriorityCount;
 
   const primaryTabs = ['Todos', 'En procesamiento', 'En preparación', 'Pickeado', 'Listo para retiro', 'Despachado', 'Entregado'];
@@ -20082,6 +20142,10 @@ window.applyWmsFiltersAndRender = function() {
       ? `<span onclick="event.stopPropagation(); window.togglePrepPriorityFilter(event, '${tab}');" style="background: ${isPriorityFilterActive ? '#dc2626' : '#fef2f2'}; color: ${isPriorityFilterActive ? '#ffffff' : '#b91c1c'}; border: 1px solid ${isPriorityFilterActive ? '#991b1b' : '#fca5a5'}; padding: 0.06rem 0.35rem; border-radius: 9999px; font-size: 0.65rem; font-weight: 800; display: inline-flex; align-items: center; gap: 0.16rem; cursor: pointer;" title="🔥 ${prepPriorityPillCount} pedido(s) en '${tab}' con PRIORIDAD DE PREPARACIÓN. Clic para filtrarlos."><i class="ri-fire-fill" style="font-size: 0.72rem; color: ${isPriorityFilterActive ? '#ffffff' : '#ef4444'};"></i>${prepPriorityPillCount}</span>`
       : '';
 
+    const prepFieldAlertPillHtml = (tab === 'En preparación' && totalFieldAlertActiveCount > 0)
+      ? `<span onclick="event.stopPropagation(); if(window.toggleWmsFieldAlertFilter) window.toggleWmsFieldAlertFilter(event);" class="${fieldAlertOpenCount > 0 ? 'wms-field-alert-badge-pulse' : ''}" style="background: ${isAnyFieldAlertFilterActive ? '#b91c1c' : '#fef2f2'}; color: ${isAnyFieldAlertFilterActive ? '#ffffff' : '#b91c1c'}; border: 1.5px solid ${isAnyFieldAlertFilterActive ? '#991b1b' : '#f87171'}; padding: 0.06rem 0.38rem; border-radius: 9999px; font-size: 0.65rem; font-weight: 900; display: inline-flex; align-items: center; gap: 0.16rem; cursor: pointer;" title="🚨 ${totalFieldAlertActiveCount} pedido(s) con Alerta en Terreno (${fieldAlertOpenCount} abiertas · ${fieldAlertRespondedCount} respondidas). Clic para filtrarlos."><i class="ri-alarm-warning-fill" style="font-size: 0.72rem; color: ${isAnyFieldAlertFilterActive ? '#ffffff' : '#dc2626'};"></i>${totalFieldAlertActiveCount}</span>`
+      : '';
+
     const prepMissingAlertPillHtml = (tab === 'En preparación' && prepMissingPickerCount > 0)
       ? `<span onclick="event.stopPropagation(); window.togglePrepMissingPickerFilter(event);" style="background: ${isSinRegFilterActive ? '#dc2626' : '#fef2f2'}; color: ${isSinRegFilterActive ? '#ffffff' : '#dc2626'}; border: 1px solid ${isSinRegFilterActive ? '#b91c1c' : '#fca5a5'}; padding: 0.06rem 0.35rem; border-radius: 9999px; font-size: 0.65rem; font-weight: 800; display: inline-flex; align-items: center; gap: 0.16rem; cursor: pointer;" title="⚠️ ${prepMissingPickerCount} pedido(s) en 'En preparación' sin registro en Picker. Clic para filtrarlos."><i class="ri-error-warning-fill" style="font-size: 0.72rem; color: ${isSinRegFilterActive ? '#ffffff' : '#dc2626'};"></i>${prepMissingPickerCount}</span>`
       : '';
@@ -20097,7 +20161,7 @@ window.applyWmsFiltersAndRender = function() {
           : `<span>${tab}</span>`);
 
     const activeBgColor = tab === 'Entregado' ? '#059669' : (tab === 'Listo para retiro' ? '#7c3aed' : 'var(--color-primary)');
-    const inactiveBorder = tab === 'En preparación' && prepMissingPickerCount > 0
+    const inactiveBorder = tab === 'En preparación' && (prepMissingPickerCount > 0 || totalFieldAlertActiveCount > 0)
       ? '1.5px solid #fca5a5'
       : (tab === 'Entregado' ? '1px solid #6ee7b7' : (tab === 'Listo para retiro' ? '1px solid #c4b5fd' : '1px solid var(--color-border)'));
 
@@ -20105,7 +20169,7 @@ window.applyWmsFiltersAndRender = function() {
       <button type="button" class="wms-status-tab-btn" onclick="window.setWmsTab('${tab}')" style="background: ${isActive ? activeBgColor : 'var(--color-surface)'}; color: ${isActive ? '#ffffff' : 'var(--color-text-main)'}; border: ${isActive ? '1px solid transparent' : inactiveBorder};" title="${tab} (${count})">
         ${tabLabelHtml}
         <span class="${isActive || tab === 'Entregado' || tab === 'Listo para retiro' ? '' : badgeClass}" style="${isActive ? activeSpanStyle : inactiveSpanStyle}">${count}</span>
-        ${procOnHoldPillHtml}${prepPriorityPillHtml}${prepMissingAlertPillHtml}${olderReadyPickupsPillHtml}
+        ${procOnHoldPillHtml}${prepFieldAlertPillHtml}${prepPriorityPillHtml}${prepMissingAlertPillHtml}${olderReadyPickupsPillHtml}
       </button>
     `;
   };
@@ -20179,8 +20243,24 @@ window.applyWmsFiltersAndRender = function() {
     });
   }
 
-  // Franja única ultra-compacta de alertas activas (Prioridad / En Espera / Sin registro Picker)
+  // Franja única ultra-compacta de alertas activas (Alerta Terreno / Prioridad / En Espera / Sin registro Picker)
   const slimAlertChips = [];
+  if (fieldAlertOpenCount > 0 || isFieldAlertOpenFilterActive) {
+    slimAlertChips.push(`
+      <button type="button" onclick="window.filterByOrderTag('ALERTA TERRENO (ABIERTA)', event)" class="wms-slim-alert-chip wms-slim-alert-chip--danger ${isFieldAlertOpenFilterActive ? 'is-active' : 'wms-field-alert-badge-pulse'}" title="Pedidos reportados por operarios Picker como Sin Stock o con problema verificado en terreno. Clic para filtrarlos.">
+        <i class="${isFieldAlertOpenFilterActive ? 'ri-close-circle-line' : 'ri-alarm-warning-fill'}"></i>
+        <span><strong>${fieldAlertOpenCount}</strong> sin stock / alerta terreno${isFieldAlertOpenFilterActive ? ' (filtrado)' : ''}</span>
+      </button>
+    `);
+  }
+  if (fieldAlertRespondedCount > 0 || isFieldAlertRespFilterActive) {
+    slimAlertChips.push(`
+      <button type="button" onclick="window.filterByOrderTag('ALERTA TERRENO (RESPONDIDA)', event)" class="wms-slim-alert-chip ${isFieldAlertRespFilterActive ? 'is-active' : ''}" style="background: ${isFieldAlertRespFilterActive ? '#1d4ed8' : '#eff6ff'}; color: ${isFieldAlertRespFilterActive ? '#ffffff' : '#1d4ed8'}; border-color: #93c5fd;" title="Alertas en terreno ya respondidas/modificadas por Seller o Admin, pendientes de resolver/reanudar en Picker. Clic para filtrarlos.">
+        <i class="${isFieldAlertRespFilterActive ? 'ri-close-circle-line' : 'ri-chat-check-fill'}"></i>
+        <span><strong>${fieldAlertRespondedCount}</strong> alerta${fieldAlertRespondedCount === 1 ? '' : 's'} respondida${fieldAlertRespondedCount === 1 ? '' : 's'}${isFieldAlertRespFilterActive ? ' (filtrado)' : ''}</span>
+      </button>
+    `);
+  }
   if (totalPriorityActiveCount > 0 && (window.wmsActiveTab === 'En preparación' || window.wmsActiveTab === 'En procesamiento' || window.wmsActiveTab === 'Todos' || isPriorityFilterActive)) {
     slimAlertChips.push(`
       <button type="button" onclick="window.togglePrepPriorityFilter(event)" class="wms-slim-alert-chip wms-slim-alert-chip--danger ${isPriorityFilterActive ? 'is-active' : ''}" title="Prioridad de Preparación: ${totalPriorityActiveCount} pedido(s) urgentes${prepPriorityCount > 0 ? ` (${prepPriorityCount} en Picker)` : ''}${procPriorityCount > 0 ? ` · ${procPriorityCount} en procesamiento` : ''}. Clic para filtrar.">
@@ -22364,6 +22444,7 @@ window.applyWmsFiltersAndRender = function() {
       const { itemsRowsHtml, rawJsonBtnHtml, rawJsonHeaderBtnHtml, origStatus, originalPlatformStatusHtml, rawStoreTags, customPlatformTagsHtml } = buildOrderDetailExtraVars();
       return `
           <div class="order-detail-container" style="display: flex; flex-direction: column; gap: 1.25rem;">
+            ${(window.renderOrderFieldAlertBannerHtml ? window.renderOrderFieldAlertBannerHtml(order, { isAdmin: true }) : '')}
             ${isOrderPriorityNow ? `
               <div style="background: linear-gradient(90deg, #fef2f2 0%, #fff7ed 100%); border: 1.5px solid #ef4444; border-left: 5px solid #dc2626; border-radius: var(--radius-md); padding: 0.75rem 1rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
                 <div style="display: flex; align-items: flex-start; gap: 0.6rem; flex: 1; min-width: 240px;">
@@ -22902,6 +22983,7 @@ window.applyWmsFiltersAndRender = function() {
                 </select>
               `}
             </div>
+            ${(window.renderOrderFieldAlertInlineBannerHtml ? window.renderOrderFieldAlertInlineBannerHtml(order) : '')}
             ${isOrderPriorityNow ? `
               <div class="wms-priority-inline-banner" onclick="event.stopPropagation(); window.openOrderPrepPriorityModal('${order.id}')" style="display: flex; align-items: center; justify-content: space-between; gap: 0.2rem; background: #fef2f2; color: #b91c1c; border: 1.5px solid #fca5a5; border-left: 3px solid #dc2626; border-radius: 4px; padding: 0.14rem 0.36rem; font-size: 0.64rem; font-weight: 800; cursor: pointer; line-height: 1.15;" title="🔥 PRIORIDAD DE PREPARACIÓN · URGENTE EN PICKER${priorityInfoForCol?.reason ? ' · Motivo: ' + priorityInfoForCol.reason.replace(/"/g, '&quot;') : ''} — Clic para gestionar o quitar prioridad">
                 <span style="display: inline-flex; align-items: center; gap: 0.18rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"><i class="ri-fire-fill" style="color: #dc2626; font-size: 0.74rem; flex-shrink: 0;"></i> PRIORIDAD PICKER · URGENTE</span>
@@ -22928,7 +23010,7 @@ window.applyWmsFiltersAndRender = function() {
       <tr id="badges-row-${order.id}" class="order-badges-row ${isOverdueItem ? 'wms-overdue-badges-row' : ''} ${isOrderHeldNow ? 'wms-hold-badges-row' : ''} ${(!isOrderHeldNow && isOrderPriorityNow) ? 'wms-priority-badges-row' : ''}" style="transition: background-color 0.2s; ${isOrderHeldNow ? 'box-shadow: inset 4px 0 0 #d97706;' : (isOrderPriorityNow ? 'box-shadow: inset 4px 0 0 #dc2626;' : '')}">
         <td colspan="13" style="padding: 0.4rem 1.25rem 0.46rem 3.4rem; text-align: left;">
           <div style="display:flex; flex-wrap:wrap; gap:0.35rem; align-items:center;">
-            ${wmsPriorityBadgeHtml}${wmsHoldBadgeHtml}${isOrderFinalDelivered ? `<span class="badge" style="background-color: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; letter-spacing: 0.25px;" title="Seguimiento cerrado · Snapshot 360° guardado en BD sin nuevas consultas externas"><i class="ri-shield-check-fill" style="color: #059669; font-size: 0.76rem;"></i> FINALIZADO · SNAPSHOT SELLADO</span>` : ''}${overdueRowBadgeHtml}${categoryBadgeHtml}${(window.renderOrderAddressBadgeHtml ? window.renderOrderAddressBadgeHtml(order, { selectedTag }) : '')}${(window.getConsolidationBadgeHtml ? window.getConsolidationBadgeHtml(order) : '')}${optirouteBadgesHtml}${exportBadgeHtml}${slaBadgeHtml}${packBadgeHtml}${(window.renderOrderCartpaperBoxBadgeHtml ? window.renderOrderCartpaperBoxBadgeHtml(order) : '')}${qtyMismatchBadgeHtml}${editedBadgeHtml}${shipmentBadgeHtml}${pickerBadgeHtml}${stockWarehouseBadgeHtml}${overdemandBadgeHtml}${stockAlertBadgeHtml}${paymentBadgeHtml}${fulfillmentBadgeHtml}${cancelBadgeHtml}${noteBadgeHtml}${adminNoteBadgeHtml}${(window.renderOrderStoxContactBadgeHtml ? window.renderOrderStoxContactBadgeHtml(order) : '')}${(window.getSplitBadgeHtml ? window.getSplitBadgeHtml(order) : '')}${(window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(order) : '')}
+            ${(window.renderOrderFieldAlertBadgeHtml ? window.renderOrderFieldAlertBadgeHtml(order, { selectedTag, filterFnName: 'filterByOrderTag' }) : '')}${wmsPriorityBadgeHtml}${wmsHoldBadgeHtml}${isOrderFinalDelivered ? `<span class="badge" style="background-color: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; letter-spacing: 0.25px;" title="Seguimiento cerrado · Snapshot 360° guardado en BD sin nuevas consultas externas"><i class="ri-shield-check-fill" style="color: #059669; font-size: 0.76rem;"></i> FINALIZADO · SNAPSHOT SELLADO</span>` : ''}${overdueRowBadgeHtml}${categoryBadgeHtml}${(window.renderOrderAddressBadgeHtml ? window.renderOrderAddressBadgeHtml(order, { selectedTag }) : '')}${(window.getConsolidationBadgeHtml ? window.getConsolidationBadgeHtml(order) : '')}${optirouteBadgesHtml}${exportBadgeHtml}${slaBadgeHtml}${packBadgeHtml}${(window.renderOrderCartpaperBoxBadgeHtml ? window.renderOrderCartpaperBoxBadgeHtml(order) : '')}${qtyMismatchBadgeHtml}${editedBadgeHtml}${shipmentBadgeHtml}${pickerBadgeHtml}${stockWarehouseBadgeHtml}${overdemandBadgeHtml}${stockAlertBadgeHtml}${paymentBadgeHtml}${fulfillmentBadgeHtml}${cancelBadgeHtml}${noteBadgeHtml}${adminNoteBadgeHtml}${(window.renderOrderStoxContactBadgeHtml ? window.renderOrderStoxContactBadgeHtml(order) : '')}${(window.getSplitBadgeHtml ? window.getSplitBadgeHtml(order) : '')}${(window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(order) : '')}
           </div>
         </td>
       </tr>
@@ -112449,7 +112531,23 @@ window.propagateOrderUpdateToPicker = async function(order, options = {}) {
       is_priority: Boolean(propPickerMeta.is_priority),
       priority_reason: propPickerMeta.priority_reason || null,
       priority_at: propPickerMeta.priority_at || null,
-      priority_by: propPickerMeta.priority_by || null
+      priority_by: propPickerMeta.priority_by || null,
+      has_field_alert: Boolean(order.picker_alert_active),
+      field_alert_status: order.picker_alert_status || null,
+      field_alert_type: order.picker_alert_type || null,
+      field_alert_data: order.picker_alert_active ? {
+        alert_id: order.picker_alert_id || null,
+        status: order.picker_alert_status || 'abierta',
+        reason_label: order.picker_alert_summary || 'Alerta en terreno',
+        affected_skus: Array.isArray(order.picker_alert_skus) ? order.picker_alert_skus : [],
+        picker_operator: order.picker_alert_by || null,
+        picker_notes: order.picker_alert_notes || null,
+        reported_at: order.picker_alert_at || null,
+        response_text: order.picker_alert_response || null,
+        response_by: order.picker_alert_response_by || null,
+        response_role: order.picker_alert_response_role || null,
+        response_at: order.picker_alert_response_at || null
+      } : null
     });
   }
 
@@ -113045,7 +113143,23 @@ window.sendSingleOrderToPicker = async function(order, options = {}) {
       is_priority: Boolean(sendPickerMeta.is_priority),
       priority_reason: sendPickerMeta.priority_reason || null,
       priority_at: sendPickerMeta.priority_at || null,
-      priority_by: sendPickerMeta.priority_by || null
+      priority_by: sendPickerMeta.priority_by || null,
+      has_field_alert: Boolean(order.picker_alert_active),
+      field_alert_status: order.picker_alert_status || null,
+      field_alert_type: order.picker_alert_type || null,
+      field_alert_data: order.picker_alert_active ? {
+        alert_id: order.picker_alert_id || null,
+        status: order.picker_alert_status || 'abierta',
+        reason_label: order.picker_alert_summary || 'Alerta en terreno',
+        affected_skus: Array.isArray(order.picker_alert_skus) ? order.picker_alert_skus : [],
+        picker_operator: order.picker_alert_by || null,
+        picker_notes: order.picker_alert_notes || null,
+        reported_at: order.picker_alert_at || null,
+        response_text: order.picker_alert_response || null,
+        response_by: order.picker_alert_response_by || null,
+        response_role: order.picker_alert_response_role || null,
+        response_at: order.picker_alert_response_at || null
+      } : null
     });
   }
 

@@ -478,6 +478,19 @@ async function run() {
         preparation_priority_reason,
         preparation_priority_at,
         preparation_priority_by,
+        picker_alert_active,
+        picker_alert_status,
+        picker_alert_type,
+        picker_alert_summary,
+        picker_alert_skus,
+        picker_alert_notes,
+        picker_alert_by,
+        picker_alert_at,
+        picker_alert_response,
+        picker_alert_response_by,
+        picker_alert_response_role,
+        picker_alert_response_at,
+        picker_alert_id,
         raw_shopify_data,
         raw_woocommerce_data,
         raw_meli_data,
@@ -542,6 +555,9 @@ async function run() {
               shipping_method, courier, tracking_number, categoria_entrega, estado_wms, agenda, sucursal_pickeo, operador,
               has_picking_request, picking_request_status, is_consolidated, consolidated_into_order_id,
               preparation_priority, preparation_priority_reason, preparation_priority_at, preparation_priority_by,
+              picker_alert_active, picker_alert_status, picker_alert_type, picker_alert_summary, picker_alert_skus,
+              picker_alert_notes, picker_alert_by, picker_alert_at, picker_alert_response, picker_alert_response_by,
+              picker_alert_response_role, picker_alert_response_at, picker_alert_id,
               raw_shopify_data, raw_woocommerce_data, raw_meli_data, raw_jumpseller_data, raw_tiendanube_data,
               raw_falabella_data, raw_paris_data, raw_ripley_data, raw_walmart_data, raw_lightdata_data,
               order_items (quantity, product_id, tag, is_gift, campaign_id, is_picking_request, products(id, comercio, sku, name, price, image_url, options, is_virtual, barcode, barcode_wms, send_barcode_to_picker, send_barcode_wms_to_picker, picking_match_strict, alias, send_alias_to_picker, color, talla, variable_1, variable_2, woocommerce_product_id, woocommerce_variation_id, tiendanube_product_id, tiendanube_variant_id, jumpseller_product_id, jumpseller_variant_id, raw_paris_data, raw_falabella_data, raw_jumpseller_data, raw_tiendanube_data, raw_woocommerce_data, raw_meli_data, raw_ripley_data))
@@ -1060,7 +1076,8 @@ async function run() {
               picker_operator: finalOp,
               picker_last_synced_at: nowIso,
               picker_history_snapshot: pickerHistorySnapshot,
-              picking_request_status: 'completada'
+              picking_request_status: 'completada',
+              ...(wmsOrder.picker_alert_active ? { picker_alert_active: false, picker_alert_status: 'resuelta' } : {})
             };
             if (isRetirado) {
               completedPayload.stock_descontado = true;
@@ -1155,6 +1172,39 @@ async function run() {
             await wmsClient.from('orders').update(syncPayload).in('id', targetGroupOrderIds);
           }
         } catch (_) {}
+
+        // 2.2 Reconciliación Picker -> WMS de Alerta en Terreno (respaldo si falló el RPC directo desde Picker)
+        const pickerRowAlert = pickerItemsForOrder.find(it => it.has_field_alert === true) || null;
+        if (pickerRowAlert && String(pickerRowAlert.field_alert_status || 'abierta').toLowerCase() === 'abierta' && !wmsOrder.picker_alert_active && String(wmsOrder.picker_alert_status || '').toLowerCase() !== 'resuelta') {
+          try {
+            const pAlertData = (pickerRowAlert.field_alert_data && typeof pickerRowAlert.field_alert_data === 'object') ? pickerRowAlert.field_alert_data : {};
+            const alertNums = Array.from(new Set([orderNo, cleanOrderNo, '#' + cleanOrderNo].filter(Boolean)));
+            const { data: repRes } = await wmsClient.rpc('report_picker_field_alert', {
+              p_external_order_numbers: alertNums,
+              p_comercio: wmsOrder.comercio || pickerRowAlert.comercio || null,
+              p_sucursal: pickerRowAlert.sucursal || wmsOrder.sucursal_pickeo || null,
+              p_alert_type: pickerRowAlert.field_alert_type || pAlertData.alert_type || 'sin_stock_terreno',
+              p_reason_label: pAlertData.reason_label || 'Sin stock verificado en terreno',
+              p_affected_skus: Array.isArray(pAlertData.affected_skus) ? pAlertData.affected_skus : [],
+              p_picker_operator: pAlertData.picker_operator || pickerRowAlert.operator || 'Operario Picker',
+              p_picker_notes: pAlertData.picker_notes || pickerRowAlert.observation || null,
+              p_mark_zero_stock_skus: null
+            });
+            if (repRes && repRes.ok) {
+              wmsOrder.picker_alert_active = true;
+              wmsOrder.picker_alert_status = 'abierta';
+              wmsOrder.picker_alert_type = pickerRowAlert.field_alert_type || pAlertData.alert_type || 'sin_stock_terreno';
+              wmsOrder.picker_alert_summary = repRes.summary || pAlertData.reason_label || 'Sin stock verificado en terreno';
+              wmsOrder.picker_alert_skus = Array.isArray(pAlertData.affected_skus) ? pAlertData.affected_skus : [];
+              wmsOrder.picker_alert_notes = pAlertData.picker_notes || null;
+              wmsOrder.picker_alert_by = pAlertData.picker_operator || null;
+              wmsOrder.picker_alert_id = repRes.alert_id || null;
+              console.log(`🚨 [SYNC PICKER] Alerta en terreno reconciliada Picker -> WMS para pedido ${orderNo}`);
+            }
+          } catch (faErr) {
+            console.warn(`⚠️ Aviso reconciliando alerta en terreno para ${orderNo}:`, faErr.message);
+          }
+        }
 
         // === CASO A: El pedido ya existe en el Picker, verificar si fue modificado en el WMS ===
         console.log(`🔍 Pedido ${orderNo} activo en Picker. Comparando ítems...`);
@@ -1293,7 +1343,9 @@ async function run() {
               tracking: cleanTracking,
               operator: wmsOrder.operador || (isRetiro ? 'SUCURSAL ÑUÑOA' : (isPorPagar ? 'POR PAGAR' : '')),
               totu: totu,
-              sheet_status: (hasPr && !prConfirmed) || !isConsolidationUnificationUpgrade ? 'Pendiente (Obs)' : 'EN PREPARACIÓN',
+              sheet_status: wmsOrder.picker_alert_active
+                ? (wmsOrder.picker_alert_status === 'respondida' ? 'Alerta Respondida (WMS)' : 'Alerta Stock (Terreno)')
+                : ((hasPr && !prConfirmed) || !isConsolidationUnificationUpgrade ? 'Pendiente (Obs)' : 'EN PREPARACIÓN'),
               observation: buildPickerObservation(wmsOrder, modWarningText, wmsPr || existingPickingReq),
               contact_data_q: wmsOrder.customer_email || '',
               contact_data_r: wmsOrder.customer_phone || '',
@@ -1321,7 +1373,23 @@ async function run() {
               is_priority: Boolean(orderMeta.is_priority),
               priority_reason: orderMeta.priority_reason || null,
               priority_at: orderMeta.priority_at || null,
-              priority_by: orderMeta.priority_by || null
+              priority_by: orderMeta.priority_by || null,
+              has_field_alert: Boolean(wmsOrder.picker_alert_active),
+              field_alert_status: wmsOrder.picker_alert_status || null,
+              field_alert_type: wmsOrder.picker_alert_type || null,
+              field_alert_data: wmsOrder.picker_alert_active ? {
+                alert_id: wmsOrder.picker_alert_id || null,
+                status: wmsOrder.picker_alert_status || 'abierta',
+                reason_label: wmsOrder.picker_alert_summary || 'Alerta en terreno',
+                affected_skus: Array.isArray(wmsOrder.picker_alert_skus) ? wmsOrder.picker_alert_skus : [],
+                picker_operator: wmsOrder.picker_alert_by || null,
+                picker_notes: wmsOrder.picker_alert_notes || null,
+                reported_at: wmsOrder.picker_alert_at || null,
+                response_text: wmsOrder.picker_alert_response || null,
+                response_by: wmsOrder.picker_alert_response_by || null,
+                response_role: wmsOrder.picker_alert_response_role || null,
+                response_at: wmsOrder.picker_alert_response_at || null
+              } : null
             });
           });
 
@@ -1426,6 +1494,34 @@ async function run() {
             }
             if ((pi.priority_by || null) !== (orderMeta.priority_by || null)) {
               rowPatch.priority_by = orderMeta.priority_by || null;
+            }
+            const wmsAlertActive = Boolean(wmsOrder.picker_alert_active);
+            const wmsAlertStatus = wmsOrder.picker_alert_status || null;
+            if (Boolean(pi.has_field_alert) !== wmsAlertActive || (pi.field_alert_status || null) !== wmsAlertStatus) {
+              rowPatch.has_field_alert = wmsAlertActive;
+              rowPatch.field_alert_status = wmsAlertStatus;
+              rowPatch.field_alert_type = wmsOrder.picker_alert_type || null;
+              if (wmsAlertActive) {
+                rowPatch.field_alert_data = {
+                  ...(pi.field_alert_data && typeof pi.field_alert_data === 'object' ? pi.field_alert_data : {}),
+                  alert_id: wmsOrder.picker_alert_id || null,
+                  status: wmsAlertStatus || 'abierta',
+                  reason_label: wmsOrder.picker_alert_summary || 'Alerta en terreno',
+                  affected_skus: Array.isArray(wmsOrder.picker_alert_skus) ? wmsOrder.picker_alert_skus : [],
+                  picker_operator: wmsOrder.picker_alert_by || null,
+                  picker_notes: wmsOrder.picker_alert_notes || null,
+                  reported_at: wmsOrder.picker_alert_at || null,
+                  response_text: wmsOrder.picker_alert_response || null,
+                  response_by: wmsOrder.picker_alert_response_by || null,
+                  response_role: wmsOrder.picker_alert_response_role || null,
+                  response_at: wmsOrder.picker_alert_response_at || null
+                };
+                if (wmsAlertStatus === 'respondida' && String(pi.sheet_status || '').toUpperCase().includes('ALERTA STOCK')) {
+                  rowPatch.sheet_status = 'Alerta Respondida (WMS)';
+                }
+              } else if (wmsAlertStatus === 'resuelta' && Boolean(pi.has_field_alert)) {
+                rowPatch.sheet_status = 'EN PREPARACIÓN';
+              }
             }
 
             if (Object.keys(rowPatch).length > 0) {
@@ -1556,7 +1652,8 @@ async function run() {
               picker_operator: logs[0].picker || null,
               picker_last_synced_at: nowIso,
               picker_history_snapshot: pickerHistorySnapshot,
-              picking_request_status: 'completada'
+              picking_request_status: 'completada',
+              ...(wmsOrder.picker_alert_active ? { picker_alert_active: false, picker_alert_status: 'resuelta' } : {})
             };
             if (isRetirado) {
               completedPayload.stock_descontado = true;
@@ -1679,7 +1776,9 @@ async function run() {
               tracking: cleanTracking,
               operator: wmsOrder.operador || (isRetiro ? 'SUCURSAL ÑUÑOA' : (isPorPagar ? 'POR PAGAR' : '')),
               totu: totu,
-              sheet_status: (hasPr && !prConfirmed) ? 'Pendiente (Obs)' : 'EN PREPARACIÓN',
+              sheet_status: wmsOrder.picker_alert_active
+                ? (wmsOrder.picker_alert_status === 'respondida' ? 'Alerta Respondida (WMS)' : 'Alerta Stock (Terreno)')
+                : ((hasPr && !prConfirmed) ? 'Pendiente (Obs)' : 'EN PREPARACIÓN'),
               observation: buildPickerObservation(wmsOrder, '', wmsPr),
               fecha: new Date().toISOString().split('T')[0],
               contact_data_q: wmsOrder.customer_email || '',
@@ -1708,7 +1807,23 @@ async function run() {
               is_priority: Boolean(orderMeta.is_priority),
               priority_reason: orderMeta.priority_reason || null,
               priority_at: orderMeta.priority_at || null,
-              priority_by: orderMeta.priority_by || null
+              priority_by: orderMeta.priority_by || null,
+              has_field_alert: Boolean(wmsOrder.picker_alert_active),
+              field_alert_status: wmsOrder.picker_alert_status || null,
+              field_alert_type: wmsOrder.picker_alert_type || null,
+              field_alert_data: wmsOrder.picker_alert_active ? {
+                alert_id: wmsOrder.picker_alert_id || null,
+                status: wmsOrder.picker_alert_status || 'abierta',
+                reason_label: wmsOrder.picker_alert_summary || 'Alerta en terreno',
+                affected_skus: Array.isArray(wmsOrder.picker_alert_skus) ? wmsOrder.picker_alert_skus : [],
+                picker_operator: wmsOrder.picker_alert_by || null,
+                picker_notes: wmsOrder.picker_alert_notes || null,
+                reported_at: wmsOrder.picker_alert_at || null,
+                response_text: wmsOrder.picker_alert_response || null,
+                response_by: wmsOrder.picker_alert_response_by || null,
+                response_role: wmsOrder.picker_alert_response_role || null,
+                response_at: wmsOrder.picker_alert_response_at || null
+              } : null
             });
           });
 

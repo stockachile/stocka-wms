@@ -13513,6 +13513,10 @@ window.getClientOrderTags = function(order) {
       tags.add('Picker: En preparación');
     } else if (rawStatusUpper === 'PARCIAL') {
       tags.add('Picker: Parcial');
+    } else if (rawStatusUpper.includes('ALERTA STOCK') || rawStatusUpper.includes('SIN STOCK TERRENO')) {
+      tags.add('ALERTA TERRENO (ABIERTA)');
+    } else if (rawStatusUpper.includes('ALERTA RESPONDIDA')) {
+      tags.add('ALERTA TERRENO (RESPONDIDA)');
     } else if (rawStatusUpper.includes('PENDIENTE (OBS)') || rawStatusUpper.includes('OBSERVACION') || rawStatusUpper.includes('INCIDENCIA')) {
       tags.add('Picker: Con Obs');
     } else if (rawStatusUpper.includes('DERIVADO')) {
@@ -13614,6 +13618,12 @@ window.getClientOrderTags = function(order) {
     if (addrTag) tags.add(addrTag);
   }
 
+  // Alerta en Terreno verificada por Picker (Sin Stock / Problema SKU)
+  if (typeof window.getOrderFieldAlertTag === 'function') {
+    const fieldAlertTag = window.getOrderFieldAlertTag(order);
+    if (fieldAlertTag) tags.add(fieldAlertTag);
+  }
+
   const result = Array.from(tags);
   order._clientTags = result;
   order._clientTagsVersion = window._clientTagsVersion;
@@ -13646,6 +13656,8 @@ window.updateClientOrderTagFilterOptions = function(arg1, arg2, arg3) {
 
   // 1. Etiquetas del Pedido (atributos del pedido, sin duplicar categorías de entrega)
   const orderPillTags = [
+    { key: 'ALERTA TERRENO (ABIERTA)', label: '🚨 Alerta en Terreno (Sin Stock / Problema SKU en Bodega)' },
+    { key: 'ALERTA TERRENO (RESPONDIDA)', label: '💬 Alerta en Terreno Respondida (Pendiente reanudar en Bodega)' },
     { key: 'DIR. INVÁLIDA', label: '📍 Dirección Inválida / Incompleta' },
     { key: 'REVISAR DIR.', label: '⚠️ Revisar Dirección / Comuna' },
     { key: 'DIR. VERIFICADA', label: '✅ Dirección Verificada (IA/Mapa)' },
@@ -13904,7 +13916,11 @@ async function fetchClientOrdersCursorRange({ fromISO, toISO, companyList, merch
       res = await q;
       if (!res.error) break;
 
-      if (res.error.code === '42703' && (effectiveSelectStr.includes('closed_snapshot') || effectiveSelectStr.includes('address_validation_status'))) {
+      if (res.error.code === '42703' && (effectiveSelectStr.includes('closed_snapshot') || effectiveSelectStr.includes('address_validation_status') || effectiveSelectStr.includes('picker_alert_active'))) {
+        if (String(res.error.message || '').includes('picker_alert_')) {
+          effectiveSelectStr = effectiveSelectStr.replace(/,\s*picker_alert_[a-z_]+/g, '');
+          continue;
+        }
         if (String(res.error.message || '').includes('address_validation') || String(res.error.message || '').includes('address_lat')) {
           effectiveSelectStr = effectiveSelectStr
             .replace(/,\s*(address_validation_status|address_validation_issues|address_validation_suggestion|address_validation_source|address_validated_at|address_lat|address_lng)/g, '');
@@ -14125,6 +14141,19 @@ async function renderOrders() {
       consolidated_into_order_id,
       has_picking_request,
       picking_request_status,
+      picker_alert_active,
+      picker_alert_status,
+      picker_alert_type,
+      picker_alert_summary,
+      picker_alert_skus,
+      picker_alert_notes,
+      picker_alert_by,
+      picker_alert_at,
+      picker_alert_response,
+      picker_alert_response_by,
+      picker_alert_response_role,
+      picker_alert_response_at,
+      picker_alert_id,
       address_validation_status,
       address_validation_issues,
       address_validation_suggestion,
@@ -14649,6 +14678,8 @@ window.applyClientWmsFiltersAndRender = function() {
 
   const candidateOrders = [];
   const tagCounts = new Map();
+  let clientFieldAlertOpenCount = 0;
+  let clientFieldAlertRespCount = 0;
 
   for (let i = 0; i < orders.length; i++) {
     const order = orders[i];
@@ -14714,6 +14745,13 @@ window.applyClientWmsFiltersAndRender = function() {
     const wmsState = order.estado_wms || 'En procesamiento';
     if (tabCounts.hasOwnProperty(wmsState)) {
       tabCounts[wmsState]++;
+    }
+    if (typeof window.hasOrderFieldAlert === 'function' && window.hasOrderFieldAlert(order)) {
+      if (String(order.picker_alert_status || '').toLowerCase() === 'respondida') {
+        clientFieldAlertRespCount++;
+      } else {
+        clientFieldAlertOpenCount++;
+      }
     }
 
     // Coincidencia con la pestaña activa: computar etiquetas presentes en esta vista
@@ -14792,13 +14830,48 @@ window.applyClientWmsFiltersAndRender = function() {
       ? '<i class="ri-verified-badge-fill"></i> Entregado'
       : (tab === 'Listo para retiro' ? '<i class="ri-store-2-fill"></i> Listo para retiro' : tab);
 
+    const prepAlertPill = (tab === 'En preparación' && (clientFieldAlertOpenCount + clientFieldAlertRespCount) > 0)
+      ? `<span onclick="event.stopPropagation(); if(window.toggleClientFieldAlertFilter) window.toggleClientFieldAlertFilter(event);" class="${clientFieldAlertOpenCount > 0 ? 'wms-field-alert-badge-pulse' : ''}" style="background: #fee2e2; color: #b91c1c; border: 1px solid #f87171; padding: 0.08rem 0.4rem; border-radius: 9999px; font-size: 0.7rem; font-weight: 800; display: inline-flex; align-items: center; gap: 0.18rem;" title="Tienes pedidos con Alerta en Bodega (Sin stock / Problema SKU). Clic para filtrarlos."><i class="ri-alarm-warning-fill" style="color: #dc2626;"></i>${clientFieldAlertOpenCount + clientFieldAlertRespCount}</span>`
+      : '';
+
     return `
       <button onclick="window.setClientWmsTab('${tab}')" style="background: ${isActive ? 'var(--color-primary)' : 'transparent'}; color: ${isActive ? '#ffffff' : 'var(--color-text-main)'}; border: ${isActive ? 'none' : '1px solid var(--color-border)'}; padding: 0.5rem 1rem; border-radius: var(--radius-md); font-weight: 600; font-size: 0.825rem; cursor: pointer; display: flex; align-items: center; gap: 0.5rem; transition: all 0.2s;">
         ${tabLabelHtml}
         <span style="background: ${isActive ? 'rgba(255,255,255,0.2)' : badgeBg}; color: ${isActive ? '#ffffff' : badgeColor}; padding: 0.15rem 0.45rem; border-radius: 9999px; font-size: 0.75rem; font-weight: 700;">${count}</span>
+        ${prepAlertPill}
       </button>
     `;
   }).join('');
+
+  const isClientFieldOpenActive = selectedTag === 'ALERTA TERRENO (ABIERTA)';
+  const isClientFieldRespActive = selectedTag === 'ALERTA TERRENO (RESPONDIDA)';
+  const clientFieldAlertBannerStrip = (clientFieldAlertOpenCount > 0 || clientFieldAlertRespCount > 0 || isClientFieldOpenActive || isClientFieldRespActive)
+    ? `
+      <div style="margin-top: 0.65rem; padding: 0.65rem 0.9rem; border-radius: var(--radius-md); background: linear-gradient(90deg, #fef2f2 0%, #fff7ed 100%); border: 1.5px solid #f87171; border-left: 5px solid #dc2626; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
+        <div style="display: flex; align-items: center; gap: 0.55rem; color: #991b1b; font-size: 0.84rem; font-weight: 700;">
+          <i class="ri-alarm-warning-fill" style="font-size: 1.25rem; color: #dc2626;"></i>
+          <span>
+            Alertas verificadas en bodega:
+            ${clientFieldAlertOpenCount > 0 ? `<strong style="color: #b91c1c;">${clientFieldAlertOpenCount} pendiente(s) de tu acción</strong>` : ''}
+            ${clientFieldAlertOpenCount > 0 && clientFieldAlertRespCount > 0 ? ' · ' : ''}
+            ${clientFieldAlertRespCount > 0 ? `<strong style="color: #1d4ed8;">${clientFieldAlertRespCount} respondida(s)</strong>` : ''}
+          </span>
+        </div>
+        <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
+          ${(clientFieldAlertOpenCount > 0 || isClientFieldOpenActive) ? `
+            <button type="button" onclick="window.filterByClientOrderTag('ALERTA TERRENO (ABIERTA)', event)" style="background: ${isClientFieldOpenActive ? '#991b1b' : '#dc2626'}; color: #ffffff; border: none; border-radius: 6px; padding: 0.34rem 0.75rem; font-size: 0.76rem; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem;">
+              <i class="${isClientFieldOpenActive ? 'ri-close-circle-line' : 'ri-filter-3-line'}"></i> ${isClientFieldOpenActive ? 'Quitar filtro' : `Ver alertas pendientes (${clientFieldAlertOpenCount})`}
+            </button>
+          ` : ''}
+          ${(clientFieldAlertRespCount > 0 || isClientFieldRespActive) ? `
+            <button type="button" onclick="window.filterByClientOrderTag('ALERTA TERRENO (RESPONDIDA)', event)" style="background: ${isClientFieldRespActive ? '#1e40af' : '#2563eb'}; color: #ffffff; border: none; border-radius: 6px; padding: 0.34rem 0.75rem; font-size: 0.76rem; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem;">
+              <i class="${isClientFieldRespActive ? 'ri-close-circle-line' : 'ri-chat-check-line'}"></i> ${isClientFieldRespActive ? 'Quitar filtro' : `Ver respondidas (${clientFieldAlertRespCount})`}
+            </button>
+          ` : ''}
+        </div>
+      </div>
+    `
+    : '';
   
   const tabsContainer = document.getElementById('client-wms-tabs-container');
   if (tabsContainer) {
@@ -14806,6 +14879,7 @@ window.applyClientWmsFiltersAndRender = function() {
       <div style="display: flex; gap: 0.5rem; border-bottom: 1px solid var(--color-border); padding-bottom: 0.75rem; flex-wrap: wrap;">
         ${tabsHtml}
       </div>
+      ${clientFieldAlertBannerStrip}
     `;
   }
 
@@ -15759,6 +15833,18 @@ window.applyClientWmsFiltersAndRender = function() {
         border = 'rgba(14, 165, 233, 0.3)';
         icon = '<i class="ri-qr-scan-2-line" style="color: #0284c7;"></i>';
         labelText = 'Parcial';
+      } else if (rawStatusUpper.includes('ALERTA STOCK') || rawStatusUpper.includes('SIN STOCK TERRENO')) {
+        bg = 'rgba(220, 38, 38, 0.16)';
+        color = '#b91c1c';
+        border = 'rgba(220, 38, 38, 0.45)';
+        icon = '<i class="ri-alarm-warning-fill" style="color: #dc2626;"></i>';
+        labelText = 'Sin Stock Terreno';
+      } else if (rawStatusUpper.includes('ALERTA RESPONDIDA')) {
+        bg = 'rgba(37, 99, 235, 0.14)';
+        color = '#1d4ed8';
+        border = 'rgba(37, 99, 235, 0.38)';
+        icon = '<i class="ri-chat-check-fill" style="color: #2563eb;"></i>';
+        labelText = 'Alerta Respondida';
       } else if (rawStatusUpper.includes('PENDIENTE (OBS)') || rawStatusUpper.includes('OBSERVACION') || rawStatusUpper.includes('INCIDENCIA')) {
         bg = 'rgba(239, 68, 68, 0.14)';
         color = '#dc2626';
@@ -15852,7 +15938,7 @@ window.applyClientWmsFiltersAndRender = function() {
       <tr id="badges-row-${order.id}" class="order-badges-row" style="transition: background-color 0.15s;">
         <td colspan="11" style="padding: 0rem 0.75rem 0.5rem 5.6rem; text-align: left;">
           <div style="display:flex; flex-wrap:wrap; gap:0.35rem; align-items:center;">
-            ${categoryBadgeHtml}${(window.renderOrderAddressBadgeHtml ? window.renderOrderAddressBadgeHtml(order, { selectedTag, filterFnName: 'filterByClientOrderTag', isClient: true }) : '')}${(window.getConsolidationBadgeHtml ? window.getConsolidationBadgeHtml(order) : '')}${exportBadgeHtml}${packBadgeHtml}${shipmentBadgeHtml}${pickerBadgeHtml}${overdemandBadgeHtml}${stockAlertBadgeHtml}${paymentBadgeHtml}${fulfillmentBadgeHtml}${cancelBadgeHtml}${noteBadgeHtml}${customPlatformTagsHtml}${(window.getSplitBadgeHtml ? window.getSplitBadgeHtml(order) : '')}${(window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(order) : '')}
+            ${(window.renderOrderFieldAlertBadgeHtml ? window.renderOrderFieldAlertBadgeHtml(order, { selectedTag, filterFnName: 'filterByClientOrderTag', isClient: true }) : '')}${categoryBadgeHtml}${(window.renderOrderAddressBadgeHtml ? window.renderOrderAddressBadgeHtml(order, { selectedTag, filterFnName: 'filterByClientOrderTag', isClient: true }) : '')}${(window.getConsolidationBadgeHtml ? window.getConsolidationBadgeHtml(order) : '')}${exportBadgeHtml}${packBadgeHtml}${shipmentBadgeHtml}${pickerBadgeHtml}${overdemandBadgeHtml}${stockAlertBadgeHtml}${paymentBadgeHtml}${fulfillmentBadgeHtml}${cancelBadgeHtml}${noteBadgeHtml}${customPlatformTagsHtml}${(window.getSplitBadgeHtml ? window.getSplitBadgeHtml(order) : '')}${(window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(order) : '')}
           </div>
         </td>
       </tr>
@@ -15860,6 +15946,7 @@ window.applyClientWmsFiltersAndRender = function() {
       <!-- Fila Desplegable de Detalles -->
       <tr id="details-${order.id}" class="order-details-row" style="display: none; background-color: var(--color-bg);">
         <td colspan="11" style="padding: 1.25rem 1rem; border-top: none; border-bottom: 2px solid var(--color-border);">
+          ${(window.renderOrderFieldAlertBannerHtml ? window.renderOrderFieldAlertBannerHtml(order, { isAdmin: false }) : '')}
           ${(window.renderOrderDetailConsolidationCardHtml ? window.renderOrderDetailConsolidationCardHtml(order) : '')}
           <div class="order-detail-grid order-detail-container" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem;">
             
@@ -15951,10 +16038,11 @@ window.applyClientWmsFiltersAndRender = function() {
                     const deactNamesLow = (window.deactivatedComercios || []).map(c => c.trim().toLowerCase());
                     const isOrderCommerceBlocked = Boolean(ordCommLow && (pausedNamesLow.includes(ordCommLow) || deactNamesLow.includes(ordCommLow)));
                     const isEnProc = (order.estado_wms || order.status || '').trim().toLowerCase() === 'en procesamiento';
-                    const editBtn = isEnProc
+                    const isEditableByFieldAlert = typeof window.isOrderEditableByClientForFieldAlert === 'function' && window.isOrderEditableByClientForFieldAlert(order);
+                    const editBtn = (isEnProc || isEditableByFieldAlert)
                       ? (isOrderCommerceBlocked
                           ? `<button type="button" disabled class="btn btn-sm" style="padding: 0.15rem 0.45rem; font-size: 0.725rem; font-weight: 700; color: #ffffff; border: 1px solid #94a3b8; background: #94a3b8; opacity: 0.78; cursor: not-allowed; display: inline-flex; align-items: center; gap: 0.25rem; border-radius: var(--radius-sm);" title="Edición bloqueada: El servicio del comercio se encuentra pausado por facturación"><i class="ri-lock-line"></i> Editar Ítems (Bloqueado)</button>`
-                          : `<button type="button" onclick="event.stopPropagation(); window.openEditOrderItemsModal('${order.id}')" class="btn btn-outline btn-sm" style="padding: 0.15rem 0.45rem; font-size: 0.725rem; font-weight: 700; color: var(--color-primary); border-color: rgba(99, 102, 241, 0.45); background: rgba(99, 102, 241, 0.08); cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem; border-radius: var(--radius-sm); transition: all 0.2s;" title="Editar los productos de este pedido en WMS"><i class="ri-edit-line"></i> Editar Ítems</button>`)
+                          : `<button type="button" onclick="event.stopPropagation(); window.openEditOrderItemsModal('${order.id}')" class="btn btn-outline btn-sm" style="padding: 0.15rem 0.45rem; font-size: 0.725rem; font-weight: 700; color: ${isEditableByFieldAlert ? '#b91c1c' : 'var(--color-primary)'}; border-color: ${isEditableByFieldAlert ? '#f87171' : 'rgba(99, 102, 241, 0.45)'}; background: ${isEditableByFieldAlert ? '#fef2f2' : 'rgba(99, 102, 241, 0.08)'}; cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem; border-radius: var(--radius-sm); transition: all 0.2s;" title="${isEditableByFieldAlert ? 'Edición habilitada por Alerta en Terreno: modifica ítems para destrabar el pedido en bodega' : 'Editar los productos de este pedido en WMS'}"><i class="ri-edit-line"></i> Editar Ítems</button>`)
                       : '';
                     const splitBtn = (window.canSplitOrder && window.canSplitOrder(order) && !isOrderCommerceBlocked)
                       ? `<button type="button" onclick="event.stopPropagation(); window.openSplitOrderModal('${order.id}')" class="btn btn-outline btn-sm" style="padding: 0.15rem 0.45rem; font-size: 0.725rem; font-weight: 700; color: #7c3aed; border-color: #c4b5fd; background: rgba(124, 58, 237, 0.08); cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem; border-radius: var(--radius-sm); transition: all 0.2s;" title="Dividir este pedido para realizar un envío parcial de los productos disponibles"><i class="ri-scissors-2-line"></i> Dividir Pedido</button>`
