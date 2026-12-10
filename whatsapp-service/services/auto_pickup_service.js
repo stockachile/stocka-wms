@@ -385,9 +385,21 @@ async function autoProcessSinglePickupOrder(orderId, options = {}) {
     commerceDefaultWarehouse = comConfig?.default_warehouse_id;
   }
 
-  const isNunoa = (order.sucursal_pickeo && /ñuñoa/i.test(order.sucursal_pickeo)) ||
-                  (commerceDefaultWarehouse === NUNOA_WAREHOUSE_ID) ||
-                  (!order.sucursal_pickeo && !commerceDefaultWarehouse); // Default WMS a Ñuñoa si no está seteado
+  const sucLow = String(order.sucursal_pickeo || '').trim().toLowerCase();
+  const hasExplicitNonNunoaSucursal = Boolean(sucLow && !/ñuñoa|nunoa/i.test(sucLow));
+  const opLow = String(order.operador || '').trim().toLowerCase();
+  const shipLow = String(order.shipping_method || '').trim().toLowerCase();
+  const hasExplicitNonNunoaShip = /la\s*reina|recoleta/i.test(shipLow);
+
+  const isNunoa = !hasExplicitNonNunoaSucursal && (
+    /ñuñoa|nunoa/i.test(sucLow) ||
+    (!sucLow && !hasExplicitNonNunoaShip && (
+      /ñuñoa|nunoa/i.test(opLow) ||
+      /ñuñoa|nunoa|campo\s*de\s*deportes|campos\s*de\s*deportes/i.test(shipLow) ||
+      commerceDefaultWarehouse === NUNOA_WAREHOUSE_ID ||
+      !commerceDefaultWarehouse
+    ))
+  );
 
   if (!isRetiro) {
     return { skipped: true, reason: `No es categoría RETIRO (categoria_entrega: ${order.categoria_entrega}, shipping_method: ${order.shipping_method})` };
@@ -398,7 +410,7 @@ async function autoProcessSinglePickupOrder(orderId, options = {}) {
   }
 
   if (!isNunoa) {
-    return { skipped: true, reason: `Bodega no corresponde a Sucursal Ñuñoa (sucursal_pickeo: ${order.sucursal_pickeo}, defaultWarehouse: ${commerceDefaultWarehouse})` };
+    return { skipped: true, reason: `Bodega no corresponde a Sucursal Ñuñoa (sucursal_pickeo: ${order.sucursal_pickeo}, operador: ${order.operador}, defaultWarehouse: ${commerceDefaultWarehouse})` };
   }
 
   // 2.4 Validar que el pedido tenga ítems registrados en WMS
@@ -426,7 +438,7 @@ async function autoProcessSinglePickupOrder(orderId, options = {}) {
     const productIds = Array.from(new Set(physicalItems.map(oi => oi.products.id)));
     const { data: allInvData, error: invErr } = await wmsClient
       .from('inventory')
-      .select('product_id, warehouse_id, quantity, warehouses (id, name)')
+      .select('product_id, warehouse_id, quantity, reserved_quantity, warehouses (id, name)')
       .in('product_id', productIds);
 
     if (invErr) {
@@ -439,14 +451,16 @@ async function autoProcessSinglePickupOrder(orderId, options = {}) {
     (allInvData || []).forEach(inv => {
       const pId = inv.product_id;
       const qty = inv.quantity || 0;
+      const reserved = inv.reserved_quantity || 0;
+      const available = Math.max(0, qty - reserved);
       const wId = inv.warehouse_id;
       const wName = inv.warehouses?.name || 'Otra Bodega';
 
       if (wId === NUNOA_WAREHOUSE_ID) {
-        nunoaInvMap[pId] = (nunoaInvMap[pId] || 0) + qty;
+        nunoaInvMap[pId] = (nunoaInvMap[pId] || 0) + available;
       } else {
         if (!otherBranchesMap[pId]) otherBranchesMap[pId] = [];
-        otherBranchesMap[pId].push({ name: wName, quantity: qty });
+        otherBranchesMap[pId].push({ name: wName, quantity: available });
       }
     });
 
@@ -732,7 +746,17 @@ async function autoProcessSinglePickupOrder(orderId, options = {}) {
     console.error('[AutoPickup] Error en sucursal_pickups Picker:', e.message);
   }
 
-  // 5. Acción WMS: SOLO una vez confirmado el Picker, actualizar orden a 'En preparación'
+  // 5. Acción WMS: SOLO una vez confirmado el Picker, alinear bodega de ítems a Matriz Ñuñoa
+  //    y actualizar orden a 'En preparación' (evita falsos quiebres en validación de stock por bodega previa)
+  const { error: itemsWhErr } = await wmsClient
+    .from('order_items')
+    .update({ warehouse_id: NUNOA_WAREHOUSE_ID })
+    .eq('order_id', order.id);
+
+  if (itemsWhErr) {
+    console.warn(`[AutoPickup] ⚠️ No se pudo pre-alinear warehouse_id en order_items para ${orderNo}:`, itemsWhErr.message);
+  }
+
   const updatePayload = {
     estado_wms: 'En preparación',
     agenda: 'RETIRO',
@@ -746,12 +770,6 @@ async function autoProcessSinglePickupOrder(orderId, options = {}) {
     .eq('id', order.id);
 
   if (updateErr) throw new Error(`Error actualizando orden en WMS: ${updateErr.message}`);
-
-  // Actualizar warehouse_id de los ítems a Matriz Ñuñoa
-  await wmsClient
-    .from('order_items')
-    .update({ warehouse_id: NUNOA_WAREHOUSE_ID })
-    .eq('order_id', order.id);
 
   // 6. Acción WhatsApp: Stox notifica confirmación de auto-procesado
   const notificationText = [
