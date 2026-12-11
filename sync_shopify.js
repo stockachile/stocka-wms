@@ -952,8 +952,9 @@ async function syncOrders(integration) {
           // Si existe una o más filas, mantener solo la primera con la cantidad total esperada y eliminar duplicados
           // Si el pedido aún no tiene ítems de campaña evaluados, tocar la primera fila para disparar evaluate_campaign_rules()
           const primaryRow = rows[0];
+          const targetWarehouseId = primaryRow.warehouse_id || warehouseId;
           const shouldTouchForCampaigns = existingGiftItems.length === 0 && !hasTriggeredCampaignEval;
-          if (primaryRow.quantity !== expQty || (warehouseId && primaryRow.warehouse_id !== warehouseId) || shouldTouchForCampaigns) {
+          if (primaryRow.quantity !== expQty || (!primaryRow.warehouse_id && warehouseId) || shouldTouchForCampaigns) {
             if (shouldLogExistingDiffs && primaryRow.quantity !== expQty) {
               const pSku = primaryRow.products?.sku || prodId;
               const pName = primaryRow.products?.name || '';
@@ -961,7 +962,7 @@ async function syncOrders(integration) {
             }
             await supabase.from('order_items').update({
               quantity: expQty,
-              warehouse_id: warehouseId || primaryRow.warehouse_id
+              warehouse_id: targetWarehouseId
             }).eq('id', primaryRow.id);
             hasTriggeredCampaignEval = true;
           }

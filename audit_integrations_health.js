@@ -397,9 +397,19 @@ async function runIntegrationsGuardian() {
       // ========================================================
       // C. AUDITORÍA DE ÍTEMS Y BODEGA EN PEDIDOS ACTIVOS (72H)
       // ========================================================
+      const CENTRAL_WH_ID = 'ae3ee613-0c36-4ee7-8d7d-2a3ec49dfe09';
+      const resolvePhysicalWhFromText = (txt) => {
+        const s = String(txt || '').toLowerCase();
+        if (!s) return null;
+        if (s.includes('la reina')) return '414605cb-f926-43d2-8bd2-d9509f7b458a';
+        if (s.includes('recoleta')) return '1e3395fc-bc24-48e5-8c3c-04e8a0f7c32a';
+        if (s.includes('ñuñoa') || s.includes('nunoa') || s.includes('matriz')) return '973da888-8a63-4790-a08f-919e1af41a93';
+        return null;
+      };
+
       const { data: recentActiveWmsOrders } = await supabase
         .from('orders')
-        .select('id, external_order_number, status, estado_wms, stock_descontado')
+        .select('id, external_order_number, status, estado_wms, stock_descontado, sucursal_pickeo, categoria_entrega, operador')
         .eq('comercio', comercio)
         .eq('external_platform', platform)
         .in('estado_wms', ['En procesamiento', 'En preparación'])
@@ -412,7 +422,7 @@ async function runIntegrationsGuardian() {
           const chunkIds = orderIds.slice(i, i + 100);
           const { data: chunkItems } = await supabase
             .from('order_items')
-            .select('id, order_id, warehouse_id')
+            .select('id, order_id, warehouse_id, warehouse_override')
             .in('order_id', chunkIds);
           if (Array.isArray(chunkItems)) {
             orderItems = orderItems.concat(chunkItems);
@@ -433,11 +443,27 @@ async function runIntegrationsGuardian() {
           if (items.length === 0) {
             ordersWithoutItems++;
           } else if (expectedWarehouseId && !ord.stock_descontado) {
+            const catUpper = String(ord.categoria_entrega || '').trim().toUpperCase();
+            const isRetiroOrPos = catUpper === 'RETIRO' || catUpper.includes('POS') || catUpper.includes('SHOP POINT');
+            const sucWh = resolvePhysicalWhFromText(ord.sucursal_pickeo)
+              || (isRetiroOrPos ? resolvePhysicalWhFromText(ord.operador) : null);
+
             for (const item of items) {
-              if (!item.warehouse_id || (adicionalCfg?.default_warehouse_id && item.warehouse_id !== adicionalCfg.default_warehouse_id)) {
+              if (item.warehouse_override === true) continue;
+              const isMissingOrVirtual = !item.warehouse_id || item.warehouse_id === CENTRAL_WH_ID;
+              if (isMissingOrVirtual) {
+                const targetWh = sucWh || expectedWarehouseId;
                 const { error: whUpdErr } = await supabase
                   .from('order_items')
-                  .update({ warehouse_id: expectedWarehouseId })
+                  .update({ warehouse_id: targetWh })
+                  .eq('id', item.id);
+                if (!whUpdErr) fixedWarehouseItemsCount++;
+              } else if (isRetiroOrPos && sucWh && item.warehouse_id !== sucWh) {
+                // Solo realinear automáticamente hacia sucursal física si es RETIRO / POS;
+                // nunca pisar una bodega física ya asignada con default_warehouse_id.
+                const { error: whUpdErr } = await supabase
+                  .from('order_items')
+                  .update({ warehouse_id: sucWh })
                   .eq('id', item.id);
                 if (!whUpdErr) fixedWarehouseItemsCount++;
               }

@@ -774,13 +774,14 @@ serve(async (req) => {
         hasTriggeredCampaignEval = true;
       } else {
         const primaryRow = rows[0];
+        const targetWarehouseId = primaryRow.warehouse_id || warehouseId;
         const shouldTouchForCampaigns = existingGiftItems.length === 0 && !hasTriggeredCampaignEval;
-        if (primaryRow.quantity !== expQty || (warehouseId && primaryRow.warehouse_id !== warehouseId) || shouldTouchForCampaigns) {
+        if (primaryRow.quantity !== expQty || (!primaryRow.warehouse_id && warehouseId) || shouldTouchForCampaigns) {
           await supabase
             .from("order_items")
             .update({
               quantity: expQty,
-              warehouse_id: warehouseId || primaryRow.warehouse_id,
+              warehouse_id: targetWarehouseId,
             })
             .eq("id", primaryRow.id);
           hasTriggeredCampaignEval = true;

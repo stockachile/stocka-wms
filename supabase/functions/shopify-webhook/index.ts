@@ -1560,10 +1560,11 @@ async function handleOrderUpdate(merchantId, comercio, order, topic, webhookId =
         }]);
       } else {
         const primaryRow = rows[0];
-        if (primaryRow.quantity !== expQty || (warehouseId && primaryRow.warehouse_id !== warehouseId)) {
+        const targetWarehouseId = primaryRow.warehouse_id || warehouseId;
+        if (primaryRow.quantity !== expQty || (!primaryRow.warehouse_id && warehouseId)) {
           await supabase.from("order_items").update({
             quantity: expQty,
-            warehouse_id: warehouseId || primaryRow.warehouse_id
+            warehouse_id: targetWarehouseId
           }).eq("id", primaryRow.id);
         }
         if (rows.length > 1) {

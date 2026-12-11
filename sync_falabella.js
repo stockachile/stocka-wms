@@ -526,7 +526,7 @@ async function syncMerchantOrders(integration) {
             shouldInsertItems = true;
           } else if (!itemsCheckErr && existingItems && existingItems.length > 0 && defaultWarehouseFromConfig && !existingOrder.stock_descontado) {
             for (const exItem of existingItems) {
-              if (exItem.warehouse_id !== defaultWarehouseFromConfig) {
+              if (!exItem.warehouse_id || exItem.warehouse_id === 'ae3ee613-0c36-4ee7-8d7d-2a3ec49dfe09') {
                 await supabase
                   .from('order_items')
                   .update({ warehouse_id: defaultWarehouseFromConfig })
