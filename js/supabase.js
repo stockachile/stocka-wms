@@ -1077,9 +1077,12 @@ window.refreshSupabaseInventoryForProducts = async function(productsArray, targe
     chunks.push(idsToRefresh.slice(i, i + chunkSize));
   }
 
-  let invSelectCols = 'product_id, warehouse_id, quantity, committed_quantity, reserved_quantity';
+  let invSelectCols = 'product_id, warehouse_id, quantity, deficit_quantity, committed_quantity, reserved_quantity';
   await Promise.all(chunks.map(async (chunkIds) => {
     let res = await supabase.from('inventory').select(invSelectCols).in('product_id', chunkIds);
+    if (res.error && invSelectCols.includes('deficit_quantity')) {
+      res = await supabase.from('inventory').select('product_id, warehouse_id, quantity, committed_quantity, reserved_quantity').in('product_id', chunkIds);
+    }
     if (res.error && invSelectCols.includes('reserved_quantity')) {
       res = await supabase.from('inventory').select('product_id, warehouse_id, quantity, committed_quantity').in('product_id', chunkIds);
     }
@@ -1090,6 +1093,7 @@ window.refreshSupabaseInventoryForProducts = async function(productsArray, targe
       invByProduct.get(pid).push({
         warehouse_id: inv.warehouse_id,
         quantity: inv.quantity ?? 0,
+        deficit_quantity: Math.max(0, inv.deficit_quantity ?? 0),
         committed_quantity: inv.committed_quantity ?? 0,
         reserved_quantity: inv.reserved_quantity ?? 0,
         warehouses: wName ? { name: wName } : null

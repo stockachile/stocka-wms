@@ -534,6 +534,65 @@ async function handleOrderNotification(orderId: string, integration: any, access
       console.log(`⚠️ Pedido mixto detectado. Contiene productos de: ${uniqueComercios.join(', ')}. Asignando a tienda por defecto: ${resolvedCommerce}`);
     }
 
+    // Resolver bodega por defecto y sucursal de pickeo ANTES de insertar el pedido
+    let warehouseId: string | null = null;
+    const targetCommerceForWh = resolvedCommerce || integration.comercio;
+    if (targetCommerceForWh) {
+      const { data: cacWh } = await supabase
+        .from('comercios_adicional_config')
+        .select('default_warehouse_id, comercio_id')
+        .eq('comercio', targetCommerceForWh)
+        .maybeSingle();
+      if (cacWh?.default_warehouse_id) {
+        warehouseId = cacWh.default_warehouse_id;
+      } else if (cacWh?.comercio_id) {
+        const { data: whByComercioId } = await supabase
+          .from('merchants_warehouses')
+          .select('warehouse_id')
+          .eq('merchant_id', cacWh.comercio_id)
+          .limit(1)
+          .maybeSingle();
+        if (whByComercioId?.warehouse_id) {
+          warehouseId = whByComercioId.warehouse_id;
+        }
+      }
+    }
+
+    if (!warehouseId) {
+      const { data: whRel } = await supabase
+        .from('merchants_warehouses')
+        .select('warehouse_id')
+        .eq('merchant_id', integration.merchant_id)
+        .limit(1)
+        .maybeSingle();
+
+      if (whRel) {
+        warehouseId = whRel.warehouse_id;
+      } else {
+        const { data: defaultWh } = await supabase.from('warehouses').select('id').limit(1).maybeSingle();
+        if (defaultWh) {
+          warehouseId = defaultWh.id;
+        }
+      }
+    }
+
+    let sucursalPickeo = 'Sucursal Ñuñoa';
+    if (warehouseId) {
+      try {
+        const { data: whRow } = await supabase.from('warehouses').select('name').eq('id', warehouseId).maybeSingle();
+        if (whRow?.name) {
+          const whNameLower = whRow.name.toLowerCase();
+          if (whNameLower.includes('la reina')) {
+            sucursalPickeo = 'Sucursal La Reina';
+          } else if (whNameLower.includes('recoleta')) {
+            sucursalPickeo = 'Sucursal Recoleta';
+          } else {
+            sucursalPickeo = 'Sucursal Ñuñoa';
+          }
+        }
+      } catch (_whErr) {}
+    }
+
     const orderDataToSave = {
       merchant_id: integration.merchant_id,
       comercio: resolvedCommerce,
@@ -558,7 +617,7 @@ async function handleOrderNotification(orderId: string, integration: any, access
       cantidad: flatQuantity,
       sku: flatSku,
       shipping_method: shippingMethod,
-      sucursal_pickeo: 'Sucursal Ñuñoa',
+      sucursal_pickeo: sucursalPickeo,
       status: 'para procesar',
       estado_wms: 'En procesamiento',
       created_at: group.date_created
@@ -578,46 +637,6 @@ async function handleOrderNotification(orderId: string, integration: any, access
     shouldInsertItems = true;
 
     if (localOrderId && shouldInsertItems) {
-      let warehouseId = null;
-      if (integration.comercio) {
-        const { data: cacWh } = await supabase
-          .from('comercios_adicional_config')
-          .select('default_warehouse_id, comercio_id')
-          .eq('comercio', integration.comercio)
-          .maybeSingle();
-        if (cacWh?.default_warehouse_id) {
-          warehouseId = cacWh.default_warehouse_id;
-        } else if (cacWh?.comercio_id) {
-          const { data: whByComercioId } = await supabase
-            .from('merchants_warehouses')
-            .select('warehouse_id')
-            .eq('merchant_id', cacWh.comercio_id)
-            .limit(1)
-            .maybeSingle();
-          if (whByComercioId?.warehouse_id) {
-            warehouseId = whByComercioId.warehouse_id;
-          }
-        }
-      }
-
-      if (!warehouseId) {
-        const { data: whRel } = await supabase
-          .from('merchants_warehouses')
-          .select('warehouse_id')
-          .eq('merchant_id', integration.merchant_id)
-          .limit(1)
-          .maybeSingle();
-
-        if (whRel) {
-          warehouseId = whRel.warehouse_id;
-        } else {
-          const { data: defaultWh } = await supabase.from('warehouses').select('id').limit(1).maybeSingle();
-          if (defaultWh) {
-            warehouseId = defaultWh.id;
-          }
-        }
-      }
-
       if (!warehouseId) {
         throw new Error("No hay bodega configurada.");
       }

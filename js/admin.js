@@ -13,10 +13,14 @@ import { renderReturnsWidgetCustomizer } from './returns_widget_customizer.js';
 import './reverse_rma_manager.js';
 import './manual_order_number_validator.js?v=1.0.1';
 import { renderAdminDashboardV2 } from './admin_dashboard_v2.js?v=1.0.1';
+import { openAdminInventoryHealthModal, refreshAdminInventoryHealthBadge, formatAdminStockWithDeficit } from './inventory_health.js?v=1.0.0';
 
 window.renderSurveysAdmin = renderSurveysAdmin;
 window.renderInventoryCountAdmin = renderInventoryCountAdmin;
 window.renderReturnsWidgetCustomizer = renderReturnsWidgetCustomizer;
+window.openAdminInventoryHealthModal = openAdminInventoryHealthModal;
+window.refreshAdminInventoryHealthBadge = refreshAdminInventoryHealthBadge;
+window.formatAdminStockWithDeficit = formatAdminStockWithDeficit;
 
 window.ALPHA_COBERTURA_36 = [
   'cerrillos', 'cerro navia', 'conchali', 'el bosque', 'estacion central',
@@ -8962,14 +8966,23 @@ window.generarEtiquetaLightData = async function(orderId, btn) {
         const productIds = itemsToCheck.map(item => item.product_id);
         const { data: invData, error: invErr } = await supabase
           .from('inventory')
-          .select('product_id, warehouse_id, quantity')
+          .select('product_id, warehouse_id, quantity, reserved_quantity')
           .in('product_id', productIds);
 
         if (!invErr && invData) {
           const invMap = {};
+          const alreadyInPrep = ['En preparación', 'Pickeado'].includes(order.estado_wms);
           invData.forEach(inv => {
-            invMap[`${inv.product_id}_${inv.warehouse_id}`] = inv.quantity || 0;
+            invMap[`${inv.product_id}_${inv.warehouse_id}`] = Math.max(0, (inv.quantity || 0) - (inv.reserved_quantity || 0));
           });
+          if (alreadyInPrep) {
+            itemsToCheck.forEach(item => {
+              if (item.warehouse_id === effWarehouseId) {
+                const key = `${item.product_id}_${effWarehouseId}`;
+                invMap[key] = (invMap[key] || 0) + (item.quantity || 0);
+              }
+            });
+          }
 
           let insufficientItem = null;
           for (const item of itemsToCheck) {
@@ -9030,7 +9043,17 @@ window.generarEtiquetaLightData = async function(orderId, btn) {
       alpha_batch_id: dispatchMeta.batchId
     };
 
-    // 1. Actualizar orden en WMS con la sucursal y datos de Alpha
+    // 1. Actualizar bodega de los items ANTES de pasar a 'En preparación' (evita descalce en triggers BEFORE UPDATE y RLS)
+    const isExplicitStockOverride = !!(formValues.bodegaStock && formValues.bodegaStock !== 'same_as_prep' && effWarehouseId !== getWarehouseIdFromSucursal(formValues.sucursal));
+    const { error: itemWhErr } = await supabase
+      .from('order_items')
+      .update({ warehouse_id: effWarehouseId, warehouse_override: isExplicitStockOverride })
+      .eq('order_id', orderId);
+    if (itemWhErr) {
+      console.warn('No se pudo pre-actualizar warehouse_id en order_items:', itemWhErr.message);
+    }
+
+    // 2. Actualizar orden en WMS con la sucursal y datos de Alpha
     const { error: updError } = await supabase
       .from('orders')
       .update({
@@ -9046,12 +9069,6 @@ window.generarEtiquetaLightData = async function(orderId, btn) {
       .eq('id', orderId);
 
     if (updError) throw updError;
-
-    // 2. Actualizar bodega de los items en base de datos
-    await supabase
-      .from('order_items')
-      .update({ warehouse_id: effWarehouseId })
-      .eq('order_id', orderId);
 
     // 3. Reflejar en memoria local y actualizar vista del WMS
     if (order) {
@@ -9405,13 +9422,25 @@ window.bulkCreateLightDataLabels = async function(btn, options = {}) {
     const productIds = Array.from(new Set(allItemsToCheck.map(item => item.product_id)));
     const { data: invData, error: invErr } = await supabase
       .from('inventory')
-      .select('product_id, warehouse_id, quantity')
+      .select('product_id, warehouse_id, quantity, reserved_quantity')
       .in('product_id', productIds);
 
     if (!invErr && invData) {
       const invMap = {};
       invData.forEach(inv => {
-        invMap[`${inv.product_id}_${inv.warehouse_id}`] = inv.quantity || 0;
+        invMap[`${inv.product_id}_${inv.warehouse_id}`] = Math.max(0, (inv.quantity || 0) - (inv.reserved_quantity || 0));
+      });
+      // Re-sumar reservas propias de pedidos que ya estaban en preparación/pickeado sobre la misma bodega
+      currentOrders.forEach(o => {
+        if (!['En preparación', 'Pickeado'].includes(o.estado_wms)) return;
+        const effSuc = (formValues.sucursal === 'keep_existing') ? (o.sucursal_pickeo || 'Sucursal La Reina') : formValues.sucursal;
+        const effWh = (formValues.bodegaStock && formValues.bodegaStock !== 'same_as_prep') ? formValues.bodegaStock : getWarehouseIdFromSucursal(effSuc);
+        (o.order_items || []).forEach(it => {
+          if (!it.products?.is_virtual && !window.isOrderItemEliminated(o, it) && it.warehouse_id === effWh) {
+            const k = `${it.product_id}_${effWh}`;
+            invMap[k] = (invMap[k] || 0) + (it.quantity || 0);
+          }
+        });
       });
       const tempInv = { ...invMap };
       const failedOrders = new Set();
@@ -9536,6 +9565,18 @@ window.bulkCreateLightDataLabels = async function(btn, options = {}) {
         alpha_batch_id: dispatchMeta.batchId
       };
 
+      const isExplicitStockOverride = !!(formValues.bodegaStock && formValues.bodegaStock !== 'same_as_prep' && effWarehouseId !== getWarehouseIdFromSucursal(effSucursal));
+
+      // 1. Actualizar bodega de los ítems ANTES de cambiar estado_wms (evita descalce en triggers y RLS)
+      const { error: itemWhErr } = await supabase
+        .from('order_items')
+        .update({ warehouse_id: effWarehouseId, warehouse_override: isExplicitStockOverride })
+        .eq('order_id', order.id);
+      if (itemWhErr) {
+        console.warn('No se pudo pre-actualizar warehouse_id en order_items (Alpha bulk):', order.id, itemWhErr.message);
+      }
+
+      // 2. Actualizar orden en WMS
       const { error: updError } = await supabase
         .from('orders')
         .update({
@@ -9551,12 +9592,6 @@ window.bulkCreateLightDataLabels = async function(btn, options = {}) {
         .eq('id', order.id);
 
       if (updError) throw updError;
-
-      // Actualizar bodega de los ítems en base de datos
-      await supabase
-        .from('order_items')
-        .update({ warehouse_id: effWarehouseId })
-        .eq('order_id', order.id);
 
       // Reflejar en memoria local
       order.estado_wms = 'En preparación';
@@ -27167,7 +27202,7 @@ window.applyBulkWmsStatus = async function() {
       const productIds = Array.from(new Set(allItemsToCheck.map(item => item.product_id)));
       const { data: invData, error: invErr } = await supabase
         .from('inventory')
-        .select('product_id, warehouse_id, quantity')
+        .select('product_id, warehouse_id, quantity, reserved_quantity')
         .in('product_id', productIds);
 
       if (invErr) {
@@ -27178,7 +27213,20 @@ window.applyBulkWmsStatus = async function() {
 
       const invMap = {};
       (invData || []).forEach(inv => {
-        invMap[`${inv.product_id}_${inv.warehouse_id}`] = inv.quantity || 0;
+        invMap[`${inv.product_id}_${inv.warehouse_id}`] = Math.max(0, (inv.quantity || 0) - (inv.reserved_quantity || 0));
+      });
+      currentSelectedOrders.forEach(order => {
+        if (!['En preparación', 'Pickeado'].includes(order.estado_wms)) return;
+        const effectiveSucursal = (formValues.keepPicking && order.sucursal_pickeo) ? order.sucursal_pickeo : (formValues.sucursal || order.sucursal_pickeo);
+        const orderWhId = (formValues.bodegaStock && formValues.bodegaStock !== 'same_as_prep')
+          ? formValues.bodegaStock
+          : getWarehouseIdFromSucursal(effectiveSucursal);
+        (order.order_items || []).forEach(it => {
+          if (!it.products?.is_virtual && !window.isOrderItemEliminated(order, it) && it.warehouse_id === orderWhId) {
+            const k = `${it.product_id}_${orderWhId}`;
+            invMap[k] = (invMap[k] || 0) + (it.quantity || 0);
+          }
+        });
       });
 
       const tempInv = { ...invMap };
@@ -27395,8 +27443,21 @@ window.applyBulkWmsStatus = async function() {
           const effWarehouseId = (formValues.bodegaStock && formValues.bodegaStock !== 'same_as_prep')
             ? formValues.bodegaStock
             : getWarehouseIdFromSucursal(nextSucursal);
+          const isExplicitStockOverride = !!(formValues.bodegaStock && formValues.bodegaStock !== 'same_as_prep' && effWarehouseId !== getWarehouseIdFromSucursal(nextSucursal));
 
-          // 1. Actualizar orden en WMS primero (con reintento automático ante microcortes de red)
+          // 1. Actualizar bodega de items ANTES de pasar la orden a 'En preparación' (evita descalce en triggers y RLS)
+          const { error: itemErr } = await execSupabaseWriteWithRetry(() =>
+            supabase
+              .from('order_items')
+              .update({ warehouse_id: effWarehouseId, warehouse_override: isExplicitStockOverride })
+              .eq('order_id', order.id),
+            2
+          );
+          if (itemErr) {
+            console.error('Error al pre-actualizar bodega de items para orden:', order.id, itemErr);
+          }
+
+          // 2. Actualizar orden en WMS (con reintento automático ante microcortes de red)
           const { error: wmsErr } = await execSupabaseWriteWithRetry(() =>
             supabase
               .from('orders')
@@ -27428,18 +27489,6 @@ window.applyBulkWmsStatus = async function() {
           (order.order_items || []).forEach(item => {
             item.warehouse_id = effWarehouseId;
           });
-
-          // 2. Actualizar bodega de items en base de datos después (garantiza que effWarehouseId persista y no sea sobreescrito)
-          const { error: itemErr } = await execSupabaseWriteWithRetry(() =>
-            supabase
-              .from('order_items')
-              .update({ warehouse_id: effWarehouseId })
-              .eq('order_id', order.id),
-            2
-          );
-          if (itemErr) {
-            console.error('Error al actualizar bodega de items para orden:', order.id, itemErr);
-          }
 
           // Enviar a Picker con sus datos (con verificación de tracking o forzando etiqueta temporal / ignorando falta de tracking)
           const isMissing = window.isOrderMissingTracking ? window.isOrderMissingTracking(order) : false;
@@ -27480,12 +27529,26 @@ window.applyBulkWmsStatus = async function() {
         const effWarehouseId = (formValues.bodegaStock && formValues.bodegaStock !== 'same_as_prep')
           ? formValues.bodegaStock
           : getWarehouseIdFromSucursal(formValues.sucursal);
+        const isExplicitStockOverride = !!(formValues.bodegaStock && formValues.bodegaStock !== 'same_as_prep' && effWarehouseId !== getWarehouseIdFromSucursal(formValues.sucursal));
 
         const BATCH_SIZE = 100;
         for (let i = 0; i < ids.length; i += BATCH_SIZE) {
           const chunk = ids.slice(i, i + BATCH_SIZE);
 
-          // 1. Actualizar orden en WMS primero (con reintento automático ante microcortes de red)
+          // 1. Actualizar bodega de los ítems ANTES de cambiar estado_wms (evita descalce en triggers BEFORE UPDATE y RLS)
+          const { error: itemsErr } = await execSupabaseWriteWithRetry(() =>
+            supabase
+              .from('order_items')
+              .update({ warehouse_id: effWarehouseId, warehouse_override: isExplicitStockOverride })
+              .in('order_id', chunk),
+            2
+          );
+
+          if (itemsErr) {
+            console.error('Error al pre-actualizar bodega de los ítems en applyBulkWmsStatus:', itemsErr);
+          }
+
+          // 2. Actualizar orden en WMS (con reintento automático ante microcortes de red)
           const { error: wmsErr } = await execSupabaseWriteWithRetry(() =>
             supabase
               .from('orders')
@@ -27494,19 +27557,6 @@ window.applyBulkWmsStatus = async function() {
           );
 
           if (wmsErr) throw wmsErr;
-
-          // 2. Actualizar bodega de los ítems después para asegurar que effWarehouseId persista
-          const { error: itemsErr } = await execSupabaseWriteWithRetry(() =>
-            supabase
-              .from('order_items')
-              .update({ warehouse_id: effWarehouseId })
-              .in('order_id', chunk),
-            2
-          );
-
-          if (itemsErr) {
-            console.error('Error al actualizar bodega de los ítems en applyBulkWmsStatus:', itemsErr);
-          }
         }
 
         if (successOrders.length > 0) {
@@ -38812,6 +38862,9 @@ window.refreshAdminInventoryAfterChange = async function(commerce, affectedProdu
       }
       if (document.getElementById('admin-inventory-tbody')) {
         renderAdminInventoryTableBody({ preserveLimit: true });
+        if (typeof refreshAdminInventoryHealthBadge === 'function') {
+          refreshAdminInventoryHealthBadge(activeCom);
+        }
         return;
       }
     } catch (e) {
@@ -38879,6 +38932,7 @@ async function renderAdminInventoryWorkspace(commerce, forceNetwork = false) {
       inventory (
         warehouse_id,
         quantity,
+        deficit_quantity,
         committed_quantity,
         reserved_quantity,
         warehouses (name)
@@ -39019,6 +39073,10 @@ async function renderAdminInventoryWorkspace(commerce, forceNetwork = false) {
             <button id="btn-admin-create-req-from-workspace" class="btn btn-outline" style="height: 38px; display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.85rem; border-color: #6366f1; color: #6366f1; background: transparent; cursor: pointer; border-radius: var(--radius-md);" title="Generar Solicitud y Hoja de Conteo de Bodega">
               <i class="ri-survey-line"></i> Solicitar Conteo
             </button>
+            <button id="btn-admin-inventory-health-check" class="btn btn-outline" style="height: 38px; display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; border-color: #dc2626; color: #dc2626; background: rgba(239, 68, 68, 0.05); cursor: pointer; border-radius: var(--radius-md); font-weight: 700;" title="Revisar déficits 0 (-N), doble check global Kardex vs Inventario y pedidos descalzados">
+              <i class="ri-heart-pulse-line"></i> Salud / Cuadratura
+              <span id="badge-admin-inv-health-count" style="display: none; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 999px; background: #dc2626; color: #fff; font-size: 0.72rem; font-weight: 800; align-items: center; justify-content: center;">0</span>
+            </button>
           </div>
         </div>
         <div class="card-body" style="padding: 0;">
@@ -39155,6 +39213,18 @@ async function renderAdminInventoryWorkspace(commerce, forceNetwork = false) {
           refreshBtn.disabled = false;
         }
       });
+    }
+
+    const healthCheckBtn = document.getElementById('btn-admin-inventory-health-check');
+    if (healthCheckBtn) {
+      healthCheckBtn.addEventListener('click', () => {
+        if (typeof openAdminInventoryHealthModal === 'function') {
+          openAdminInventoryHealthModal(commerce);
+        }
+      });
+      if (typeof refreshAdminInventoryHealthBadge === 'function') {
+        refreshAdminInventoryHealthBadge(commerce);
+      }
     }
 
     // Inicializar dropdown de exportación avanzada (Excel, PDF, CSV)
@@ -39351,12 +39421,14 @@ function renderAdminWarehouseLevelsPanel() {
   let globalCommitted = 0;
   const globalSkusWithStock = new Set();
 
+  let globalDeficit = 0;
   const whStatsMap = {};
   warehouses.forEach(wh => {
     whStatsMap[String(wh.id)] = {
       id: wh.id,
       name: wh.name,
       physical: 0,
+      deficit: 0,
       available: 0,
       shelf: 0,
       reserved: 0,
@@ -39373,15 +39445,18 @@ function renderAdminWarehouseLevelsPanel() {
     invList.forEach(inv => {
       const wId = String(inv.warehouse_id || '');
       const phys = inv.quantity || 0;
+      const deficit = Math.max(0, inv.deficit_quantity || 0);
+      const netPhys = phys - deficit;
       const comm = inv.committed_quantity || 0;
       const trfRes = typeof window.getProductTransferReservedQty === 'function'
         ? window.getProductTransferReservedQty(wId, prod.id, inv)
         : (inv.transfer_reserved_quantity || 0);
       const res = (inv.reserved_quantity || 0) + trfRes;
-      const avail = phys - comm - res;
+      const avail = netPhys - comm - res;
       const shelf = Math.max(0, phys - res);
 
-      globalPhysical += phys;
+      globalPhysical += netPhys;
+      globalDeficit += deficit;
       globalAvailable += avail;
       globalShelf += shelf;
       globalReserved += res;
@@ -39390,6 +39465,7 @@ function renderAdminWarehouseLevelsPanel() {
 
       if (whStatsMap[wId]) {
         whStatsMap[wId].physical += phys;
+        whStatsMap[wId].deficit += deficit;
         whStatsMap[wId].available += avail;
         whStatsMap[wId].shelf += shelf;
         whStatsMap[wId].reserved += res;
@@ -39448,7 +39524,7 @@ function renderAdminWarehouseLevelsPanel() {
         </div>
         <div>
           <div style="font-size: 0.65rem; color: var(--color-text-muted); text-transform: uppercase; font-weight: 600;">Físico Total</div>
-          <div style="font-size: 1.05rem; font-weight: 800; color: var(--color-text-main);">${globalPhysical.toLocaleString('es-CL')}</div>
+          <div style="font-size: 1.05rem; font-weight: 800; color: var(--color-text-main);">${globalPhysical.toLocaleString('es-CL')}${globalDeficit > 0 ? `<span style="margin-left:4px;font-size:0.7rem;padding:1px 5px;border-radius:999px;background:rgba(239,68,68,0.14);color:#dc2626;font-weight:800;" title="Existen ${globalDeficit} un. en déficit interno por bodega (revisar en Salud / Cuadratura)">(-${globalDeficit})</span>` : ''}</div>
         </div>
         <div>
           <div style="font-size: 0.65rem; color: var(--color-text-muted); text-transform: uppercase; font-weight: 600;">SKUs c/Stock</div>
@@ -39507,7 +39583,7 @@ function renderAdminWarehouseLevelsPanel() {
           </div>
           <div>
             <div style="font-size: 0.65rem; color: var(--color-text-muted); text-transform: uppercase; font-weight: 600;">Físico Bodega</div>
-            <div style="font-size: 1.05rem; font-weight: 800; color: var(--color-text-main);">${wh.physical.toLocaleString('es-CL')}</div>
+            <div style="font-size: 1.05rem; font-weight: 800; color: var(--color-text-main);">${wh.physical.toLocaleString('es-CL')}${wh.deficit > 0 ? `<span style="margin-left:4px;font-size:0.7rem;padding:1px 5px;border-radius:999px;background:rgba(239,68,68,0.14);color:#dc2626;font-weight:800;" title="Déficit interno en ${wh.name}: -${wh.deficit} un. (revisar traslados o bodega de descuento)">(-${wh.deficit})</span>` : ''}</div>
           </div>
           <div>
             <div style="font-size: 0.65rem; color: var(--color-text-muted); text-transform: uppercase; font-weight: 600;">SKUs c/Stock</div>
@@ -39707,6 +39783,7 @@ function renderAdminInventoryTableBody(opts = {}) {
             warehouse_id: wh.id,
             warehouse_name: wh.name,
             quantity: existing ? (existing.quantity || 0) : 0,
+            deficit_quantity: existing ? Math.max(0, existing.deficit_quantity || 0) : 0,
             committed_quantity: existing ? (existing.committed_quantity || 0) : 0,
             reserved_quantity: existing ? (existing.reserved_quantity || 0) : 0
           };
@@ -39771,9 +39848,17 @@ function renderAdminInventoryTableBody(opts = {}) {
       }
     }
 
+    const mainPhysCellHtml = isSingleWarehouseView
+      ? (typeof formatAdminStockWithDeficit === 'function'
+          ? formatAdminStockWithDeficit(r.physical, r.deficit || 0)
+          : String(r.physical))
+      : `${r.physical}${(r.totalDeficit || 0) > 0
+          ? ` <span title="Déficit interno en bodega (-${r.totalDeficit}) — expande las bodegas o abre Salud / Cuadratura para regularizar" style="display:inline-flex;align-items:center;padding:0.06rem 0.36rem;border-radius:999px;background:rgba(220,38,38,0.14);color:#dc2626;border:1px solid rgba(220,38,38,0.35);font-weight:800;font-size:0.74rem;margin-left:0.2rem;vertical-align:middle;">(-${r.totalDeficit})</span>`
+          : ''}`;
+
     // Fila principal (consolidada o filtrada por bodega seleccionada)
     html += `
-      <tr style="border-bottom: 1px solid var(--color-border); transition: background-color 0.15s; background-color: var(--color-surface);" onmouseover="this.style.backgroundColor='var(--color-bg)'" onmouseout="this.style.backgroundColor='var(--color-surface)'">
+      <tr style="border-bottom: 1px solid var(--color-border); transition: background-color 0.15s; background-color: ${(r.totalDeficit || r.deficit || 0) > 0 ? 'rgba(220, 38, 38, 0.035)' : 'var(--color-surface)'};" onmouseover="this.style.backgroundColor='var(--color-bg)'" onmouseout="this.style.backgroundColor='${(r.totalDeficit || r.deficit || 0) > 0 ? 'rgba(220, 38, 38, 0.035)' : 'var(--color-surface)'}'">
         <td style="padding: 0.55rem 0.5rem; text-align: center;">
           <input type="checkbox" class="inventory-row-checkbox" data-prod-id="${r.id}" data-prod-sku="${r.sku}" data-prod-name="${r.name.replace(/"/g, '&quot;')}" style="cursor: pointer; width: 16px; height: 16px; vertical-align: middle;">
         </td>
@@ -39786,8 +39871,8 @@ function renderAdminInventoryTableBody(opts = {}) {
         <td style="padding: 0.55rem 0.4rem; text-align: center; color: var(--color-accent); font-weight: 600; font-size: 0.9rem;">${committedHtml}</td>
         <td style="padding: 0.55rem 0.4rem; text-align: center; color: var(--color-primary); font-weight: 600; font-size: 0.9rem;">${pendingHtml}</td>
         ${dispBodCell}
-        <td style="padding: 0.55rem 0.4rem; text-align: center; color: var(--color-success); font-weight: 700; font-size: 0.9rem;">${r.totalAvailable}${alertIconHtml}</td>
-        <td style="padding: 0.55rem 0.4rem; text-align: center; font-weight: 600; color: var(--color-text-main); font-size: 0.9rem;">${r.physical}</td>
+        <td style="padding: 0.55rem 0.4rem; text-align: center; color: ${r.totalAvailable < 0 ? '#dc2626' : 'var(--color-success)'}; font-weight: 700; font-size: 0.9rem;">${r.totalAvailable}${alertIconHtml}</td>
+        <td style="padding: 0.55rem 0.4rem; text-align: center; font-weight: 600; color: var(--color-text-main); font-size: 0.9rem;">${mainPhysCellHtml}</td>
         ${otherWarehousesCell}
         <td style="padding: 0.55rem 0.4rem; text-align: center;">
           <input type="number" class="stock-critico-inline" data-prod-id="${r.id}" value="${r.stock_critico}" min="0" style="width: 55px; text-align: center; padding: 0.15rem 0.3rem; border-radius: 4px; border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); font-weight: 500; font-size: 0.8rem;" />
@@ -39801,11 +39886,14 @@ function renderAdminInventoryTableBody(opts = {}) {
     if (isExpanded && mappedWarehouses.length > 0) {
       mappedWarehouses.forEach(inv => {
         const subPhys = inv.quantity || 0;
+        const subDeficit = Math.max(0, inv.deficit_quantity || 0);
         const subRes = inv.reserved_quantity || 0;
         const subComm = inv.committed_quantity || 0;
         const subShelf = Math.max(0, subPhys - subRes);
-        const subAvailable = subPhys - subComm - subRes;
-        const subAlertIconHtml = '';
+        const subAvailable = (subPhys - subDeficit) - subComm - subRes;
+        const subAlertIconHtml = subDeficit > 0
+          ? ` <i class="ri-error-warning-fill" style="color: #dc2626; cursor: help; font-size: 0.92rem; vertical-align: middle;" title="Esta bodega registra déficit interno (-${subDeficit}). Revisa Salud / Cuadratura o un traslado faltante."></i>`
+          : '';
         const subCommittedHtml = subComm > 0 
           ? `<span class="badge-committed-link" data-prod-id="${r.id}" data-warehouse-id="${inv.warehouse_id}" data-prod-sku="${r.sku}" data-prod-name="${r.name.replace(/"/g, '&quot;')}" data-warehouse-name="${inv.warehouse_name}" data-filter-type="committed" style="cursor: pointer; text-decoration: underline; color: var(--color-accent); font-weight: 700;" title="Ver pedidos comprometidos en estante">${subComm}</span>`
           : `<span style="color: var(--color-text-muted); opacity: 0.5;">0</span>`;
@@ -39824,10 +39912,15 @@ function renderAdminInventoryTableBody(opts = {}) {
           whIcon = '<i class="ri-cloud-line" style="color: #3b82f6; margin-right: 0.35rem; font-size: 1rem; vertical-align: middle;"></i>';
         }
 
-        const isZero = inv.quantity === 0;
-        const rowStyle = isZero
-          ? `border-bottom: 1px solid var(--color-border); background-color: var(--color-bg-alt); opacity: 0.65;`
-          : `border-bottom: 1px solid var(--color-border); background-color: var(--color-bg-alt); opacity: 0.95;`;
+        const isZero = inv.quantity === 0 && subDeficit === 0;
+        const rowStyle = subDeficit > 0
+          ? `border-bottom: 1px solid rgba(220, 38, 38, 0.25); background-color: rgba(220, 38, 38, 0.06); opacity: 1;`
+          : (isZero
+              ? `border-bottom: 1px solid var(--color-border); background-color: var(--color-bg-alt); opacity: 0.65;`
+              : `border-bottom: 1px solid var(--color-border); background-color: var(--color-bg-alt); opacity: 0.95;`);
+        const subPhysCellHtml = typeof formatAdminStockWithDeficit === 'function'
+          ? formatAdminStockWithDeficit(subPhys, subDeficit, { compact: true })
+          : (subDeficit > 0 ? `${subPhys} (-${subDeficit})` : String(subPhys));
 
         html += `
           <tr style="${rowStyle}">
@@ -39847,9 +39940,9 @@ function renderAdminInventoryTableBody(opts = {}) {
             <td style="padding: 0.4rem 0.4rem; text-align: center; font-size: 0.85rem;">${subReservedHtml}</td>
             <td style="padding: 0.4rem 0.4rem; text-align: center; font-size: 0.85rem;">${subCommittedHtml}</td>
             <td style="padding: 0.4rem 0.4rem; text-align: center; color: var(--color-text-muted); opacity: 0.5;">-</td>
-            <td style="padding: 0.4rem 0.4rem; text-align: center; color: var(--color-primary); font-weight: 600; font-size: 0.85rem; ${subAvailable === 0 ? 'color: var(--color-text-muted); opacity: 0.5;' : ''}">${subAvailable}${subAlertIconHtml}</td>
+            <td style="padding: 0.4rem 0.4rem; text-align: center; color: ${subAvailable < 0 ? '#dc2626' : 'var(--color-primary)'}; font-weight: 600; font-size: 0.85rem; ${subAvailable === 0 ? 'color: var(--color-text-muted); opacity: 0.5;' : ''}">${subAvailable}${subAlertIconHtml}</td>
             <td style="padding: 0.4rem 0.4rem; text-align: center; color: var(--color-text-muted); opacity: 0.5;">-</td>
-            <td style="padding: 0.4rem 0.4rem; text-align: center; font-size: 0.85rem; ${inv.quantity === 0 ? 'color: var(--color-text-muted); opacity: 0.5;' : 'font-weight: 600;' }">${inv.quantity}</td>
+            <td style="padding: 0.4rem 0.4rem; text-align: center; font-size: 0.85rem; ${isZero ? 'color: var(--color-text-muted); opacity: 0.5;' : 'font-weight: 600;' }">${subPhysCellHtml}</td>
             <td style="padding: 0.4rem 0.4rem; text-align: center; color: var(--color-text-muted); opacity: 0.5;">-</td>
             <td style="padding: 0.4rem 0.5rem; text-align: center; color: var(--color-text-muted); opacity: 0.5;">-</td>
             <td style="padding: 0.4rem 0.5rem; text-align: center; color: var(--color-text-muted); opacity: 0.5;">-</td>
@@ -40045,20 +40138,24 @@ function applyAdminInventoryFiltersAndSort(flat = false, ignoreFilters = false, 
     const invList = prod.inventory || [];
     
     let totalPhysical = 0;
+    let totalDeficit = 0;
     let totalCommitted = 0;
     let totalReserved = 0;
     let totalAvailable = 0;
     invList.forEach(inv => {
       const phys = inv.quantity || 0;
+      const deficit = Math.max(0, inv.deficit_quantity || 0);
+      const netPhys = phys - deficit;
       const comm = inv.committed_quantity || 0;
       const trfRes = typeof window.getProductTransferReservedQty === 'function'
         ? window.getProductTransferReservedQty(inv.warehouse_id, prod.id, inv)
         : (inv.transfer_reserved_quantity || 0);
       const res = (inv.reserved_quantity || 0) + trfRes;
-      totalPhysical += phys;
+      totalPhysical += netPhys;
+      totalDeficit += deficit;
       totalCommitted += comm;
       totalReserved += res;
-      totalAvailable += (phys - comm - res);
+      totalAvailable += (netPhys - comm - res);
     });
 
     const shelfPhysical = Math.max(0, totalPhysical - totalReserved);
@@ -40076,6 +40173,8 @@ function applyAdminInventoryFiltersAndSort(flat = false, ignoreFilters = false, 
     if (activeWhId) {
       const whInv = invList.find(inv => String(inv.warehouse_id) === activeWhId);
       const phys = whInv ? (whInv.quantity || 0) : 0;
+      const deficit = whInv ? Math.max(0, whInv.deficit_quantity || 0) : 0;
+      const netPhys = phys - deficit;
       const comm = whInv ? (whInv.committed_quantity || 0) : 0;
       const trfResWh = typeof window.getProductTransferReservedQty === 'function'
         ? window.getProductTransferReservedQty(activeWhId, prod.id, whInv)
@@ -40084,25 +40183,28 @@ function applyAdminInventoryFiltersAndSort(flat = false, ignoreFilters = false, 
       const whInTransit = typeof window.getProductInTransitQty === 'function'
         ? window.getProductInTransitQty(activeWhId, prod.id, whInv)
         : 0;
-      const available = phys - comm - res;
+      const available = netPhys - comm - res;
       const subShelf = Math.max(0, phys - res);
       const whName = whInv?.warehouses?.name || activeWhObj?.name || 'Bodega';
       const whStatusStr = available <= 0
         ? 'Agotado'
         : (available <= (prod.stock_critico || 0) ? 'Bajo Stock' : 'En Stock');
 
-      const otherWarehousesPhysical = Math.max(0, totalPhysical - phys);
-      const otherWarehousesAvailable = Math.max(0, totalAvailable - available);
+      let otherWarehousesPhysical = 0;
+      let otherWarehousesAvailable = 0;
       const otherWarehousesBreakdown = [];
       invList.forEach(inv => {
         if (String(inv.warehouse_id) !== activeWhId) {
           const oPhys = inv.quantity || 0;
+          const oDef = Math.max(0, inv.deficit_quantity || 0);
           const oComm = inv.committed_quantity || 0;
           const oTrfRes = typeof window.getProductTransferReservedQty === 'function'
             ? window.getProductTransferReservedQty(inv.warehouse_id, prod.id, inv)
             : (inv.transfer_reserved_quantity || 0);
           const oRes = (inv.reserved_quantity || 0) + oTrfRes;
-          const oAvail = oPhys - oComm - oRes;
+          const oAvail = (oPhys - oDef) - oComm - oRes;
+          if (oPhys > 0) otherWarehousesPhysical += oPhys;
+          if (oAvail > 0) otherWarehousesAvailable += oAvail;
           if (oPhys > 0 || oAvail > 0) {
             const oWhObj = (window.allWarehousesList || []).find(w => String(w.id) === String(inv.warehouse_id));
             otherWarehousesBreakdown.push({
@@ -40126,6 +40228,8 @@ function applyAdminInventoryFiltersAndSort(flat = false, ignoreFilters = false, 
         warehouse: whName,
         warehouse_id: activeWhId,
         physical: phys,
+        deficit: deficit,
+        totalDeficit: totalDeficit,
         shelfPhysical: subShelf,
         reserved: res,
         committed: comm,
@@ -40153,6 +40257,8 @@ function applyAdminInventoryFiltersAndSort(flat = false, ignoreFilters = false, 
           warehouse: 'Sin asignar',
           warehouse_id: null,
           physical: 0,
+          deficit: 0,
+          totalDeficit: 0,
           shelfPhysical: 0,
           reserved: 0,
           committed: 0,
@@ -40170,9 +40276,10 @@ function applyAdminInventoryFiltersAndSort(flat = false, ignoreFilters = false, 
       } else {
         invList.forEach(inv => {
           const phys = inv.quantity || 0;
+          const deficit = Math.max(0, inv.deficit_quantity || 0);
           const comm = inv.committed_quantity || 0;
           const res = inv.reserved_quantity || 0;
-          const available = phys - comm - res;
+          const available = (phys - deficit) - comm - res;
           const subShelf = Math.max(0, phys - res);
           rows.push({
             id: prod.id,
@@ -40182,13 +40289,15 @@ function applyAdminInventoryFiltersAndSort(flat = false, ignoreFilters = false, 
             warehouse: inv.warehouses?.name || 'N/A',
             warehouse_id: inv.warehouse_id,
             physical: phys,
+            deficit: deficit,
+            totalDeficit: totalDeficit,
             shelfPhysical: subShelf,
             reserved: res,
             committed: comm,
             pending: pendingVal,
             available: available,
             totalAvailable: totalAvailable,
-            otherWarehousesPhysical: Math.max(0, totalPhysical - phys),
+            otherWarehousesPhysical: Math.max(0, totalPhysical - (phys - deficit)),
             otherWarehousesAvailable: Math.max(0, totalAvailable - available),
             stock_critico: prod.stock_critico || 0,
             status: statusStr,
@@ -40207,6 +40316,8 @@ function applyAdminInventoryFiltersAndSort(flat = false, ignoreFilters = false, 
         warehouse: invList.length === 0 ? 'Sin asignar' : 'Consolidado (Todas)',
         warehouse_id: null,
         physical: totalPhysical,
+        deficit: totalDeficit,
+        totalDeficit: totalDeficit,
         shelfPhysical: shelfPhysical,
         reserved: totalReserved,
         committed: totalCommitted,
@@ -40236,7 +40347,7 @@ function applyAdminInventoryFiltersAndSort(flat = false, ignoreFilters = false, 
     }
 
     if (activeWhId && window.adminInventoryWarehouseOnlyWithUnits) {
-      rows = rows.filter(r => (Number(r.physical) || 0) > 0 || (Number(r.available) || 0) > 0 || (Number(r.committed) || 0) > 0 || (Number(r.reserved) || 0) > 0);
+      rows = rows.filter(r => (Number(r.physical) || 0) > 0 || (Number(r.deficit) || 0) > 0 || (Number(r.available) || 0) > 0 || (Number(r.committed) || 0) > 0 || (Number(r.reserved) || 0) > 0);
     }
 
     // Filtrar por checkboxes de status
@@ -115977,7 +116088,10 @@ window.executeOrdersStockWarehouseChange = async function(orderIds, targetWhId, 
           // Actualizar order_items en BD
           const { error: itErr } = await supabase
             .from('order_items')
-            .update({ warehouse_id: effectiveWhId })
+            .update({
+              warehouse_id: effectiveWhId,
+              warehouse_override: targetWhId !== 'same_as_prep'
+            })
             .eq('id', item.id);
 
           if (itErr) {
@@ -115994,35 +116108,43 @@ window.executeOrdersStockWarehouseChange = async function(orderIds, targetWhId, 
           if (isDispatched) {
             const qty = Number(item.quantity) || 1;
 
-            // 1. Reponer en bodega anterior
+            // 1. Reponer en bodega anterior (neto, absorbiendo déficit si existía)
             if (oldWhId) {
               const { data: oldInv } = await supabase
                 .from('inventory')
-                .select('id, quantity')
+                .select('id, quantity, deficit_quantity')
                 .eq('product_id', item.product_id)
                 .eq('warehouse_id', oldWhId)
                 .maybeSingle();
 
               if (oldInv) {
+                const oldNet = ((Number(oldInv.quantity) || 0) - (Number(oldInv.deficit_quantity) || 0)) + qty;
                 await supabase
                   .from('inventory')
-                  .update({ quantity: (Number(oldInv.quantity) || 0) + qty })
+                  .update({
+                    quantity: Math.max(0, oldNet),
+                    deficit_quantity: Math.max(0, -oldNet)
+                  })
                   .eq('id', oldInv.id);
               }
             }
 
-            // 2. Descontar en bodega nueva
+            // 2. Descontar en bodega nueva (registrando déficit 0 (-N) si queda negativo)
             const { data: newInv } = await supabase
               .from('inventory')
-              .select('id, quantity')
+              .select('id, quantity, deficit_quantity')
               .eq('product_id', item.product_id)
               .eq('warehouse_id', effectiveWhId)
               .maybeSingle();
 
             if (newInv) {
+              const newNet = ((Number(newInv.quantity) || 0) - (Number(newInv.deficit_quantity) || 0)) - qty;
               await supabase
                 .from('inventory')
-                .update({ quantity: Math.max(0, (Number(newInv.quantity) || 0) - qty) })
+                .update({
+                  quantity: Math.max(0, newNet),
+                  deficit_quantity: Math.max(0, -newNet)
+                })
                 .eq('id', newInv.id);
             } else {
               await supabase
@@ -116031,6 +116153,7 @@ window.executeOrdersStockWarehouseChange = async function(orderIds, targetWhId, 
                   product_id: item.product_id,
                   warehouse_id: effectiveWhId,
                   quantity: 0,
+                  deficit_quantity: qty,
                   committed_quantity: 0,
                   reserved_quantity: 0
                 }]);
