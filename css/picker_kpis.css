@@ -346,12 +346,20 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
+  justify-content: space-between;
+  gap: 0.5rem;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   padding: 0.42rem;
   box-shadow: var(--shadow-sm);
+}
+
+.pk-tabs-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
 }
 
 .pk-tab-btn {
@@ -1667,4 +1675,187 @@
 
 [data-theme="dark"] .pk-mx-l1 { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
 [data-theme="dark"] .pk-mx-l2 { background: rgba(16, 185, 129, 0.38); color: #d1fae5; }
+
+/* ==========================================================================
+   Botones PDF & Modal Constructor Modular de Exportación PDF
+   ========================================================================== */
+
+.pk-btn-danger {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #dc2626;
+}
+
+[data-theme="dark"] .pk-btn-danger {
+  color: #f87171;
+}
+
+.pk-btn-danger:hover:not(:disabled) {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+
+.pk-btn-pdf-ghost {
+  background: transparent;
+  border-color: rgba(239, 68, 68, 0.3);
+  color: #dc2626;
+}
+
+[data-theme="dark"] .pk-btn-pdf-ghost {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.32);
+}
+
+.pk-btn-pdf-ghost:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: #dc2626;
+  color: #dc2626;
+}
+
+[data-theme="dark"] .pk-btn-pdf-ghost:hover:not(:disabled) {
+  color: #fecaca;
+}
+
+.pk-pdf-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.pk-pdf-presets-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.65rem 0.8rem;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.pk-pdf-groups-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@media (max-width: 780px) {
+  .pk-pdf-groups-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pk-pdf-group-box {
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 0.75rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.pk-pdf-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 0.8rem;
+  color: var(--color-text-main);
+}
+
+.pk-pdf-group-head i {
+  color: var(--color-primary);
+  margin-right: 0.25rem;
+}
+
+.pk-pdf-link-btn {
+  border: none;
+  background: transparent;
+  color: var(--color-primary);
+  font-size: 0.71rem;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+}
+
+.pk-pdf-link-btn:hover {
+  text-decoration: underline;
+}
+
+.pk-pdf-check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.pk-pdf-check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  cursor: pointer;
+  padding: 0.35rem 0.45rem;
+  border-radius: 6px;
+  transition: background-color 0.14s ease;
+}
+
+.pk-pdf-check-item:hover {
+  background: var(--color-surface);
+}
+
+.pk-pdf-check-item input {
+  margin-top: 0.16rem;
+  accent-color: #dc2626;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.pk-pdf-check-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--color-text-main);
+  line-height: 1.25;
+}
+
+.pk-pdf-check-desc {
+  font-size: 0.7rem;
+  color: var(--color-text-muted);
+  line-height: 1.3;
+  margin-top: 0.1rem;
+}
+
+.pk-pdf-suboptions,
+.pk-pdf-user-config {
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 0.85rem 0.95rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+}
+
+.pk-pdf-user-config {
+  display: flex;
+  flex-direction: column;
+}
+
+.pk-pdf-modal-footer {
+  padding: 0.85rem 1.35rem;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-bg);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
 

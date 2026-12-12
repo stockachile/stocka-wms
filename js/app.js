@@ -120,11 +120,49 @@ window.escapeHtml = function(str) {
     .replace(/'/g, '&#39;');
 };
 
+window.isCommScheduled = function(row) {
+  if (!row) return false;
+  if (row.status === 'scheduled' || row.status === 'publishing') return true;
+  if (typeof row.target_role === 'string' && row.target_role.startsWith('scheduled:')) return true;
+  if (row.scheduled_at && row.status !== 'published' && new Date(row.scheduled_at).getTime() > Date.now()) return true;
+  return false;
+};
+
 window.isCommDraft = function(row) {
   if (!row) return false;
   if (row.status === 'draft') return true;
   if (typeof row.target_role === 'string' && row.target_role.startsWith('draft:')) return true;
+  if (window.isCommScheduled(row)) return true;
   return false;
+};
+
+window.isCommUnpublished = function(row) {
+  return window.isCommDraft(row) || window.isCommScheduled(row);
+};
+
+window.matchesClientCommAudience = function(row, uidOverride = null, roleOverride = null) {
+  if (!row) return false;
+  const uid = uidOverride || (typeof currentMerchantId !== 'undefined' ? currentMerchantId : null) || window.currentUserProfile?.id || null;
+  const role = roleOverride || (typeof userRole !== 'undefined' ? userRole : null) || window.currentUserProfile?.role || 'observer';
+  const targetComercios = Array.isArray(row.target_comercios)
+    ? row.target_comercios.map(c => String(c || '').trim().toLowerCase()).filter(Boolean)
+    : [];
+  const targetUserIds = Array.isArray(row.target_user_ids)
+    ? row.target_user_ids.map(u => String(u || '').trim()).filter(Boolean)
+    : [];
+
+  if (targetComercios.length > 0 || targetUserIds.length > 0) {
+    if (uid && targetUserIds.includes(String(uid))) return true;
+    if (targetComercios.length > 0) {
+      const rawCom = window.currentCompany || window.currentUserProfile?.comercio || '';
+      const myTokens = String(rawCom).split(',').map(c => c.trim().toLowerCase()).filter(Boolean);
+      if (myTokens.some(t => targetComercios.includes(t))) return true;
+    }
+    return false;
+  }
+
+  const target = row.target_role || 'all';
+  return target === 'all' || target === role;
 };
 
 window.escapeHtmlAttr = function(str) {
@@ -3172,7 +3210,7 @@ async function renderDashboard() {
         periodsData: periodsRes?.data || [],
         mappingsData: mappingsRes?.data || [],
         billingRecords: allBillingRecords,
-        newsData: (newsRes?.data || []).filter(n => !(window.isCommDraft && window.isCommDraft(n))),
+        newsData: (newsRes?.data || []).filter(n => !(window.isCommDraft && window.isCommDraft(n)) && (!window.matchesClientCommAudience || window.matchesClientCommAudience(n))),
         eventsData: (eventsRes?.data || []).filter(ev => !(window.isCommDraft && window.isCommDraft(ev))),
         warehousesData: warehousesRes?.data || [],
         volHistoryData: volHistoryRes?.data || []
@@ -32652,12 +32690,16 @@ window.checkSystemCommunications = async function(userId) {
   try {
     const roleToUse = typeof userRole !== 'undefined' ? userRole : 'observer';
     
-    // 1. Fetch active Banner
+    // 1. Fetch active Banner (respecting scheduled_at / expires_at window)
+    const nowMs = Date.now();
     const { data: banners } = await supabase.from('system_banners').select('*').eq('is_active', true).order('created_at', { ascending: false });
     const banner = (banners && banners.length > 0)
       ? banners.find(b => {
-          const target = b.target_role || 'all';
-          return target === 'all' || target === roleToUse;
+          if (b.schedule_status === 'scheduled' || b.schedule_status === 'expired') return false;
+          if (b.expires_at && new Date(b.expires_at).getTime() <= nowMs) return false;
+          return window.matchesClientCommAudience
+            ? window.matchesClientCommAudience(b, userId, roleToUse)
+            : ((b.target_role || 'all') === 'all' || (b.target_role || 'all') === roleToUse);
         })
       : null;
 
@@ -32684,6 +32726,7 @@ window.checkSystemCommunications = async function(userId) {
         let borderStyle = 'border: 1px solid rgba(0,0,0,0.05);';
         let shadowStyle = 'box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);';
         let isBlackFridayTheme = preset === 'blackfriday';
+        let isNavidadTheme = preset === 'navidad';
         
         // Presets overrides if preset is not custom
         if (preset === 'info') {
@@ -32698,6 +32741,11 @@ window.checkSystemCommunications = async function(userId) {
         } else if (preset === 'danger') {
           bgStyle = 'background-color: #ef4444;';
           textColor = '#ffffff';
+        } else if (preset === 'navidad') {
+          bgStyle = 'background: linear-gradient(105deg, #881337 0%, #7f1d1d 42%, #450a18 80%, #1c050a 100%);';
+          textColor = '#ffffff';
+          borderStyle = 'border: 1px solid rgba(251, 191, 36, 0.45);';
+          shadowStyle = 'box-shadow: 0 8px 24px -6px rgba(136, 19, 55, 0.55);';
         } else if (preset === 'blackfriday') {
           bgStyle = 'background: linear-gradient(105deg, #5D11A9 0%, #48108B 44%, #241254 82%, #151236 100%);';
           textColor = '#ffffff';
@@ -32718,7 +32766,14 @@ window.checkSystemCommunications = async function(userId) {
         const linkNewsId = (banner.link_news_id || (linkMatch && linkMatch[1]) || '').trim();
         const linkLabel = (banner.link_label || (linkMatch && linkMatch[2]) || 'Ver detalle completo').trim();
 
-        if (!isBlackFridayTheme && logoUrl.includes('blackfriday')) {
+        if (!isNavidadTheme && logoUrl.includes('navidad')) {
+          isNavidadTheme = true;
+          isBlackFridayTheme = false;
+          bgStyle = 'background: linear-gradient(105deg, #881337 0%, #7f1d1d 42%, #450a18 80%, #1c050a 100%);';
+          textColor = '#ffffff';
+          borderStyle = 'border: 1px solid rgba(251, 191, 36, 0.45);';
+          shadowStyle = 'box-shadow: 0 8px 24px -6px rgba(136, 19, 55, 0.55);';
+        } else if (!isBlackFridayTheme && logoUrl.includes('blackfriday')) {
           isBlackFridayTheme = true;
           bgStyle = 'background: linear-gradient(105deg, #5D11A9 0%, #48108B 44%, #241254 82%, #151236 100%);';
           textColor = '#ffffff';
@@ -32729,19 +32784,27 @@ window.checkSystemCommunications = async function(userId) {
         const escAttr = typeof window.escapeHtmlAttr === 'function' ? window.escapeHtmlAttr : (s => String(s || '').replace(/'/g, '&#39;').replace(/"/g, '&quot;'));
         const escText = typeof window.escapeHtml === 'function' ? window.escapeHtml : (s => String(s || ''));
 
+        const logoContainerStyle = isNavidadTheme
+          ? 'background: linear-gradient(125deg, #9f1239 0%, #6b0f26 100%); border: 1px solid rgba(251, 191, 36, 0.48); box-shadow: inset 0 1px 0 rgba(254, 240, 138, 0.2), 0 3px 10px rgba(0,0,0,0.28);'
+          : 'background: #5D11A9; border: 1px solid rgba(255,255,255,0.24); box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), 0 3px 10px rgba(0,0,0,0.22);';
+        const logoAltText = isNavidadTheme ? 'Navidad 2026' : 'Black Friday Chile';
+        const dividerColor = isNavidadTheme ? 'rgba(251, 191, 36, 0.32)' : 'rgba(255,255,255,0.22)';
+
         const leadingVisualHtml = logoUrl
           ? `<div style="display: flex; align-items: center; gap: 0.9rem; flex-shrink: 0;">
-               <div style="background: #5D11A9; padding: 0.36rem 0.72rem; border-radius: 9px; border: 1px solid rgba(255,255,255,0.24); box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), 0 3px 10px rgba(0,0,0,0.22); display: inline-flex; align-items: center; justify-content: center;">
-                 <img src="${escAttr(logoUrl)}" alt="Black Friday Chile" style="height: 28px; width: auto; display: block; object-fit: contain;" onerror="this.parentElement.style.display='none'">
+               <div style="${logoContainerStyle} padding: 0.36rem 0.72rem; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;">
+                 <img src="${escAttr(logoUrl)}" alt="${logoAltText}" style="height: 28px; width: auto; display: block; object-fit: contain;" onerror="this.parentElement.style.display='none'">
                </div>
-               <div style="width: 1px; height: 30px; background: rgba(255,255,255,0.22);"></div>
+               <div style="width: 1px; height: 30px; background: ${dividerColor};"></div>
              </div>`
           : `<i class="${iconClass}" style="font-size: 1.2rem; display: flex; align-items: center; flex-shrink: 0;"></i>`;
 
         const newsCtaHtml = linkNewsId
-          ? (isBlackFridayTheme
-              ? `<button type="button" onclick="window.openNewsById('${escAttr(linkNewsId)}')" style="background: #ffffff; border: 1px solid rgba(255,255,255,0.9); color: #4c1d95; padding: 0.48rem 1.05rem; border-radius: 999px; font-size: 0.82rem; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; white-space: nowrap; box-shadow: 0 4px 12px rgba(0,0,0,0.22); transition: transform 0.15s, background 0.2s;" onmouseover="this.style.background='#f5f3ff'; this.style.transform='translateY(-1px)'" onmouseout="this.style.background='#ffffff'; this.style.transform='translateY(0)'"><i class="ri-article-line"></i> ${escText(linkLabel)} <i class="ri-arrow-right-line"></i></button>`
-              : `<button type="button" onclick="window.openNewsById('${escAttr(linkNewsId)}')" style="background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.45); color: inherit; padding: 0.36rem 0.85rem; border-radius: 999px; font-size: 0.82rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap; transition: background 0.2s;" onmouseover="this.style.background='rgba(255,255,255,0.3)'" onmouseout="this.style.background='rgba(255,255,255,0.18)'"><i class="ri-article-line"></i> ${escText(linkLabel)} <i class="ri-arrow-right-line"></i></button>`)
+          ? (isNavidadTheme
+              ? `<button type="button" onclick="window.openNewsById('${escAttr(linkNewsId)}')" style="background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%); border: 1px solid rgba(251, 191, 36, 0.9); color: #7f1d1d; padding: 0.48rem 1.05rem; border-radius: 999px; font-size: 0.82rem; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; white-space: nowrap; box-shadow: 0 4px 12px rgba(0,0,0,0.28); transition: transform 0.15s, filter 0.2s;" onmouseover="this.style.filter='brightness(1.06)'; this.style.transform='translateY(-1px)'" onmouseout="this.style.filter='none'; this.style.transform='translateY(0)'"><i class="ri-article-line"></i> ${escText(linkLabel)} <i class="ri-arrow-right-line"></i></button>`
+              : (isBlackFridayTheme
+                  ? `<button type="button" onclick="window.openNewsById('${escAttr(linkNewsId)}')" style="background: #ffffff; border: 1px solid rgba(255,255,255,0.9); color: #4c1d95; padding: 0.48rem 1.05rem; border-radius: 999px; font-size: 0.82rem; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; white-space: nowrap; box-shadow: 0 4px 12px rgba(0,0,0,0.22); transition: transform 0.15s, background 0.2s;" onmouseover="this.style.background='#f5f3ff'; this.style.transform='translateY(-1px)'" onmouseout="this.style.background='#ffffff'; this.style.transform='translateY(0)'"><i class="ri-article-line"></i> ${escText(linkLabel)} <i class="ri-arrow-right-line"></i></button>`
+                  : `<button type="button" onclick="window.openNewsById('${escAttr(linkNewsId)}')" style="background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.45); color: inherit; padding: 0.36rem 0.85rem; border-radius: 999px; font-size: 0.82rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap; transition: background 0.2s;" onmouseover="this.style.background='rgba(255,255,255,0.3)'" onmouseout="this.style.background='rgba(255,255,255,0.18)'"><i class="ri-article-line"></i> ${escText(linkLabel)} <i class="ri-arrow-right-line"></i></button>`))
           : '';
 
         const closeButtonHtml = isDismissible 
@@ -32806,8 +32869,9 @@ window.checkSystemCommunications = async function(userId) {
     if (newsList && newsList.length > 0) {
       const latestNews = newsList.find(n => {
         if (window.isCommDraft && window.isCommDraft(n)) return false;
-        const target = n.target_role || 'all';
-        return target === 'all' || target === roleToUse;
+        return window.matchesClientCommAudience
+          ? window.matchesClientCommAudience(n, userId, roleToUse)
+          : ((n.target_role || 'all') === 'all' || (n.target_role || 'all') === roleToUse);
       });
 
       if (latestNews) {
@@ -54457,15 +54521,16 @@ window.openNewsById = async function(newsIdOrKey) {
         .select('*')
         .eq('id', newsIdOrKey)
         .maybeSingle();
-      if (!error && data && !(window.isCommDraft && window.isCommDraft(data))) newsItem = data;
-    } else if (newsIdOrKey === 'latest_blackfriday') {
+      if (!error && data && !(window.isCommDraft && window.isCommDraft(data)) && (!window.matchesClientCommAudience || window.matchesClientCommAudience(data))) newsItem = data;
+    } else if (newsIdOrKey === 'latest_blackfriday' || newsIdOrKey === 'latest_navidad') {
+      const searchPattern = newsIdOrKey === 'latest_navidad' ? '%navidad%' : '%black%';
       const { data } = await supabase
         .from('dashboard_news')
         .select('*')
-        .ilike('title', '%black%')
+        .ilike('title', searchPattern)
         .order('created_at', { ascending: false })
         .limit(5);
-      const publishedBf = (data || []).find(n => !(window.isCommDraft && window.isCommDraft(n)));
+      const publishedBf = (data || []).find(n => !(window.isCommDraft && window.isCommDraft(n)) && (!window.matchesClientCommAudience || window.matchesClientCommAudience(n)));
       if (publishedBf) {
         newsItem = publishedBf;
       } else {
@@ -54474,7 +54539,7 @@ window.openNewsById = async function(newsIdOrKey) {
           .select('*')
           .order('created_at', { ascending: false })
           .limit(5);
-        const publishedFallback = (fallback || []).find(n => !(window.isCommDraft && window.isCommDraft(n)));
+        const publishedFallback = (fallback || []).find(n => !(window.isCommDraft && window.isCommDraft(n)) && (!window.matchesClientCommAudience || window.matchesClientCommAudience(n)));
         if (publishedFallback) newsItem = publishedFallback;
       }
     }

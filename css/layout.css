@@ -2545,13 +2545,40 @@ body.swal2-toast-shown .swal2-popup.swal2-toast,
 
 .wms-control-panel-bar__default,
 .wms-control-panel-bar__bulk {
-  width: 100%;
+  flex: 1 1 0%;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 0.45rem 0.65rem;
+  gap: 0.4rem 0.55rem;
   min-height: 34px;
+}
+
+.wms-control-panel-bar__persistent {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+#wms-orders-control-bar.is-bulk-active .wms-control-panel-bar__persistent .wms-ctrl-btn {
+  height: 30px;
+  padding: 0 0.52rem;
+  font-size: 0.77rem;
+}
+
+#wms-orders-control-bar.is-bulk-active .wms-control-panel-bar__persistent .wms-ctrl-split > .wms-ctrl-btn:last-of-type {
+  padding: 0 0.32rem;
+  min-width: 24px;
+}
+
+@media (max-width: 1320px) {
+  #wms-orders-control-bar.is-bulk-active #btn-wms-refresh-main > span {
+    display: none;
+  }
+  #wms-orders-control-bar.is-bulk-active #btn-wms-refresh-main {
+    padding: 0 0.45rem;
+  }
 }
 
 .wms-bulk-bar {
@@ -2564,7 +2591,7 @@ body.swal2-toast-shown .swal2-popup.swal2-toast,
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 0.35rem 0.45rem;
+  gap: 0.25rem 0.35rem;
   box-shadow: none;
   border: none;
   animation: wmsBulkInPlaceFade 0.16s ease;
@@ -2574,7 +2601,7 @@ body.swal2-toast-shown .swal2-popup.swal2-toast,
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.2rem;
+  gap: 0.14rem;
   min-width: 0;
 }
 
@@ -2864,8 +2891,8 @@ body.swal2-toast-shown .swal2-popup.swal2-toast,
   display: flex;
   justify-content: space-between;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem 0.75rem;
+  flex-wrap: nowrap;
+  gap: 0.45rem;
   background: var(--color-surface);
   border: none;
   border-bottom: 1px solid var(--color-border);
@@ -2873,11 +2900,17 @@ body.swal2-toast-shown .swal2-popup.swal2-toast,
   border-top-right-radius: var(--radius-lg);
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
-  padding: 0.6rem 1.15rem;
+  padding: 0.55rem 1rem;
   position: sticky;
   top: var(--wms-control-bar-top, 0px);
   z-index: 920;
   margin: 0;
+}
+
+@media (max-width: 900px) {
+  .wms-control-panel-bar {
+    flex-wrap: wrap;
+  }
 }
 
 .wms-control-panel-bar__title {

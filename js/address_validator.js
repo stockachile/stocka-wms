@@ -1267,17 +1267,42 @@ window.guardOrdersAddressBeforeLabeling = async function (orders, opts = {}) {
 
   const validCount = orders.length - problemEntries.length;
   const datalistId = 'wms-gate-communes-list';
+  const draftGateRows = new Map();
+
+  const suggestionsMap = new Map();
+  problemEntries.forEach(({ order, val }) => {
+    if (val.suggestion) suggestionsMap.set(String(order.id), val.suggestion);
+  });
 
   const renderRows = (entries) => entries.map(({ order, val }) => {
     const ref = order.external_order_number || String(order.id).slice(0, 8);
-    const sug = val.suggestion;
+    const draft = draftGateRows.get(String(order.id)) || null;
+    const effAddr = draft ? draft.shipping_address : (order.shipping_address || '');
+    const effComp = draft ? draft.shipping_complement : (order.shipping_complement || '');
+    const effCity = draft ? draft.shipping_city : (order.shipping_city || '');
+    const sug = suggestionsMap.get(String(order.id)) || val.suggestion;
+    const effVal = draft
+      ? window.evaluateOrderAddressLocal({ ...order, shipping_address: effAddr, shipping_complement: effComp, shipping_city: effCity })
+      : val;
+    const addrBorder = effVal.status === 'invalid' ? '1.5px solid #ef4444' : (effVal.status === 'warning' ? '1.5px solid #f59e0b' : '1.5px solid #10b981');
     const issuesChips = (val.issues || [])
       .map(i => `<span style="display:inline-block;background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;border-radius:4px;padding:1px 5px;font-size:0.68rem;font-weight:700;margin:1px 2px 1px 0;">${escHtml(i.message)}</span>`)
       .join('');
 
+    const stoxInfo = typeof window.getOrderStoxContactInfo === 'function' ? window.getOrderStoxContactInfo(order) : null;
+    const stoxContacted = Boolean(stoxInfo && stoxInfo.contacted);
+    const stoxReplied = Boolean(stoxInfo && stoxInfo.hasReply);
+    const stoxBtnBg = stoxReplied ? 'rgba(16, 185, 129, 0.22)' : (stoxContacted ? 'rgba(20, 184, 166, 0.14)' : 'rgba(16, 185, 129, 0.1)');
+    const stoxBtnColor = stoxReplied ? '#047857' : (stoxContacted ? '#0f766e' : '#059669');
+    const stoxBtnLabel = stoxReplied ? 'Stox · Respondió' : (stoxContacted ? 'Contactado Stox' : 'Contacto Stox');
+    const stoxBtnIcon = stoxReplied ? 'ri-chat-check-fill' : (stoxContacted ? 'ri-checkbox-circle-fill' : 'ri-message-3-fill');
+    const stoxBtnHtml = typeof window.openStoxControlTowerMessageModal === 'function'
+      ? `<button type="button" class="wms-gate-stox-row-btn" data-order-id="${order.id}" style="background: ${stoxBtnBg}; color: ${stoxBtnColor}; border: 1px solid #10b981; border-radius: 5px; padding: 2px 7px; font-size: 0.69rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;" title="Contactar al destinatario por WhatsApp o Correo vía Stox sin perder tus cambios"><i class="${stoxBtnIcon}" style="color: #10b981;"></i> ${stoxBtnLabel}</button>`
+      : '';
+
     return `
       <tr class="wms-addr-gate-row" data-order-id="${order.id}" style="border-bottom: 1px solid var(--color-border, #e2e8f0); transition: opacity 0.15s, background-color 0.15s;">
-        <td style="padding: 0.45rem; vertical-align: top; width: 165px;">
+        <td style="padding: 0.45rem; vertical-align: top; width: 175px;">
           <div class="wms-gate-ref-label" style="font-weight: 800; font-size: 0.82rem; color: var(--color-text-main);">#${escHtml(ref)}</div>
           <div style="font-size: 0.7rem; color: var(--color-text-muted); margin-bottom: 0.25rem;">${escHtml(order.comercio || '')}</div>
           <div class="wms-gate-discard-badge" style="display:none; margin-bottom: 4px;"><span style="display:inline-block;background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;border-radius:4px;padding:1px 5px;font-size:0.65rem;font-weight:800;">DESCARTADO</span></div>
@@ -1288,267 +1313,321 @@ window.guardOrdersAddressBeforeLabeling = async function (orders, opts = {}) {
                 <i class="ri-sparkling-2-fill"></i> Usar sugerencia
               </button>
             ` : ''}
+            ${stoxBtnHtml}
             <button type="button" class="wms-gate-discard-row-btn" data-order-id="${order.id}" style="background: #fff1f2; color: #be123c; border: 1px solid #fda4af; border-radius: 5px; padding: 2px 7px; font-size: 0.69rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;" title="Descartar este pedido y emitir etiquetas solo de los demás">
               <i class="ri-close-circle-line"></i> Descartar
             </button>
           </div>
         </td>
         <td style="padding: 0.45rem; vertical-align: top;">
-          <input type="text" class="wms-gate-address" value="${escHtml(order.shipping_address || '')}" placeholder="Calle y numeración" style="width: 100%; padding: 0.35rem 0.45rem; font-size: 0.8rem; border-radius: 6px; border: 1.5px solid #ef4444; background: var(--color-surface); color: var(--color-text-main); box-sizing: border-box;">
+          <input type="text" class="wms-gate-address" value="${escHtml(effAddr)}" placeholder="Calle y numeración" style="width: 100%; padding: 0.35rem 0.45rem; font-size: 0.8rem; border-radius: 6px; border: ${addrBorder}; background: var(--color-surface); color: var(--color-text-main); box-sizing: border-box;">
           <div style="margin-top: 4px; display: flex; gap: 4px; align-items: center;">
-            <input type="text" class="wms-gate-complement" value="${escHtml(order.shipping_complement || '')}" placeholder="Complemento (Depto, Casa, Torre)" style="flex: 1; padding: 0.3rem 0.45rem; font-size: 0.77rem; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text-main); box-sizing: border-box;">
+            <input type="text" class="wms-gate-complement" value="${escHtml(effComp)}" placeholder="Complemento (Depto, Casa, Torre)" style="flex: 1; padding: 0.3rem 0.45rem; font-size: 0.77rem; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text-main); box-sizing: border-box;">
             <button type="button" class="wms-gate-swap-btn" title="Intercambiar Dirección y Complemento" style="padding: 0.28rem 0.45rem; font-size: 0.75rem; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); cursor: pointer;">
               <i class="ri-arrow-up-down-line"></i>
             </button>
           </div>
-          <div class="wms-gate-row-feedback" style="font-size: 0.7rem; margin-top: 3px;"></div>
+          <div class="wms-gate-row-feedback" style="font-size: 0.7rem; margin-top: 3px;">${effVal.status === 'valid' ? '<span style="color:#059669; font-weight:700;">✓ Lista para emitir</span>' : ''}</div>
         </td>
         <td style="padding: 0.45rem; vertical-align: top; width: 155px;">
-          <input type="text" list="${datalistId}" class="wms-gate-city" value="${escHtml(order.shipping_city || '')}" placeholder="Comuna" style="width: 100%; padding: 0.35rem 0.45rem; font-size: 0.8rem; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text-main); box-sizing: border-box;">
+          <input type="text" list="${datalistId}" class="wms-gate-city" value="${escHtml(effCity)}" placeholder="Comuna" style="width: 100%; padding: 0.35rem 0.45rem; font-size: 0.8rem; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text-main); box-sizing: border-box;">
         </td>
       </tr>
     `;
   }).join('');
 
-  const suggestionsMap = new Map();
-  problemEntries.forEach(({ order, val }) => {
-    if (val.suggestion) suggestionsMap.set(String(order.id), val.suggestion);
-  });
-
   let forcedByAdmin = false;
   let skippedInvalidMode = false;
+  let pendingGateStoxOrderId = null;
   const discardedGateIds = new Set();
+  let swalRes = null;
 
-  const swalRes = await Swal.fire({
-    title: `<span style="color:#dc2626; display:inline-flex; align-items:center; gap:0.4rem; font-size:1.08rem;"><i class="ri-map-pin-off-line"></i> ${problemEntries.length} dirección(es) con errores antes de etiquetar</span>`,
-    width: '860px',
-    html: `
-      <div style="text-align: left; font-size: 0.83rem;">
-        <div style="background: #fef2f2; border: 1px solid #fecaca; border-left: 4px solid #dc2626; border-radius: 6px; padding: 0.6rem 0.8rem; margin-bottom: 0.75rem; color: #7f1d1d; line-height: 1.4;">
-          Para evitar problemas de entrega en ruta, corrige las direcciones detectadas antes de emitir las etiquetas${validCount > 0 ? ` (los otros <strong>${validCount}</strong> pedidos seleccionados están OK)` : ''}.
-        </div>
-        <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.6rem; flex-wrap: wrap;">
-          <button type="button" id="btn-wms-gate-run-ai" class="btn btn-sm" style="background: linear-gradient(135deg, #7c3aed, #2563eb); color: #fff; border: none; padding: 0.32rem 0.72rem; font-size: 0.76rem; font-weight: 700; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem;">
-            <i class="ri-sparkling-2-fill"></i> Auto-analizar con IA + Google Maps
-          </button>
-          <div style="display: flex; gap: 0.4rem; align-items: center;">
-            ${validCount > 0 ? `<button type="button" id="btn-wms-gate-skip-invalid" class="btn btn-outline btn-sm" style="padding: 0.28rem 0.6rem; font-size: 0.75rem; font-weight: 700; border-color: #d97706; color: #b45309; cursor: pointer;">Omitir ${problemEntries.length} con error y emitir ${validCount}</button>` : ''}
-            ${allowForce ? `<button type="button" id="btn-wms-gate-force-admin" class="btn btn-outline btn-sm" style="padding: 0.28rem 0.55rem; font-size: 0.72rem; font-weight: 600; border-color: #94a3b8; color: #64748b; cursor: pointer;" title="Solo para excepciones rurales o ya confirmadas con el destinatario">Forzar emisión</button>` : ''}
+  while (true) {
+    pendingGateStoxOrderId = null;
+    forcedByAdmin = false;
+    skippedInvalidMode = false;
+
+    swalRes = await Swal.fire({
+      title: `<span style="color:#dc2626; display:inline-flex; align-items:center; gap:0.4rem; font-size:1.08rem;"><i class="ri-map-pin-off-line"></i> ${problemEntries.length} dirección(es) con errores antes de etiquetar</span>`,
+      width: '880px',
+      html: `
+        <div style="text-align: left; font-size: 0.83rem;">
+          <div style="background: #fef2f2; border: 1px solid #fecaca; border-left: 4px solid #dc2626; border-radius: 6px; padding: 0.6rem 0.8rem; margin-bottom: 0.75rem; color: #7f1d1d; line-height: 1.4;">
+            Para evitar problemas de entrega en ruta, corrige las direcciones detectadas antes de emitir las etiquetas${validCount > 0 ? ` (los otros <strong>${validCount}</strong> pedidos seleccionados están OK)` : ''}.
           </div>
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.6rem; flex-wrap: wrap;">
+            <button type="button" id="btn-wms-gate-run-ai" class="btn btn-sm" style="background: linear-gradient(135deg, #7c3aed, #2563eb); color: #fff; border: none; padding: 0.32rem 0.72rem; font-size: 0.76rem; font-weight: 700; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem;">
+              <i class="ri-sparkling-2-fill"></i> Auto-analizar con IA + Google Maps
+            </button>
+            <div style="display: flex; gap: 0.4rem; align-items: center;">
+              ${validCount > 0 ? `<button type="button" id="btn-wms-gate-skip-invalid" class="btn btn-outline btn-sm" style="padding: 0.28rem 0.6rem; font-size: 0.75rem; font-weight: 700; border-color: #d97706; color: #b45309; cursor: pointer;">Omitir ${problemEntries.length} con error y emitir ${validCount}</button>` : ''}
+              ${allowForce ? `<button type="button" id="btn-wms-gate-force-admin" class="btn btn-outline btn-sm" style="padding: 0.28rem 0.55rem; font-size: 0.72rem; font-weight: 600; border-color: #94a3b8; color: #64748b; cursor: pointer;" title="Solo para excepciones rurales o ya confirmadas con el destinatario">Forzar emisión</button>` : ''}
+            </div>
+          </div>
+          <div style="max-height: 360px; overflow-y: auto; border: 1px solid var(--color-border, #e2e8f0); border-radius: 8px;">
+            <table style="width: 100%; border-collapse: collapse; text-align: left;">
+              <thead style="position: sticky; top: 0; background: var(--color-bg, #f8fafc); z-index: 2;">
+                <tr style="border-bottom: 2px solid var(--color-border, #cbd5e1); font-size: 0.72rem; text-transform: uppercase; color: var(--color-text-muted);">
+                  <th style="padding: 0.45rem;">Pedido / Error</th>
+                  <th style="padding: 0.45rem;">Dirección y Complemento</th>
+                  <th style="padding: 0.45rem;">Comuna</th>
+                </tr>
+              </thead>
+              <tbody id="wms-addr-gate-tbody">
+                ${renderRows(problemEntries)}
+              </tbody>
+            </table>
+          </div>
+          ${buildCommunesDatalistHtml(datalistId)}
         </div>
-        <div style="max-height: 360px; overflow-y: auto; border: 1px solid var(--color-border, #e2e8f0); border-radius: 8px;">
-          <table style="width: 100%; border-collapse: collapse; text-align: left;">
-            <thead style="position: sticky; top: 0; background: var(--color-bg, #f8fafc); z-index: 2;">
-              <tr style="border-bottom: 2px solid var(--color-border, #cbd5e1); font-size: 0.72rem; text-transform: uppercase; color: var(--color-text-muted);">
-                <th style="padding: 0.45rem;">Pedido / Error</th>
-                <th style="padding: 0.45rem;">Dirección y Complemento</th>
-                <th style="padding: 0.45rem;">Comuna</th>
-              </tr>
-            </thead>
-            <tbody id="wms-addr-gate-tbody">
-              ${renderRows(problemEntries)}
-            </tbody>
-          </table>
-        </div>
-        ${buildCommunesDatalistHtml(datalistId)}
-      </div>
-    `,
-    showCancelButton: true,
-    confirmButtonText: '<i class="ri-check-double-line"></i> Guardar Correcciones y Emitir',
-    cancelButtonText: 'Cancelar',
-    confirmButtonColor: '#059669',
-    didOpen: () => {
-      const bindRowControls = () => {
-        document.querySelectorAll('.wms-addr-gate-row').forEach(row => {
-          const oid = row.getAttribute('data-order-id');
+      `,
+      showCancelButton: true,
+      confirmButtonText: discardedGateIds.size > 0
+        ? `<i class="ri-check-double-line"></i> Continuar y Emitir (${orders.length - discardedGateIds.size})`
+        : '<i class="ri-check-double-line"></i> Guardar Correcciones y Emitir',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#059669',
+      didOpen: () => {
+        const snapshotGateDrafts = () => {
+          document.querySelectorAll('.wms-addr-gate-row').forEach(r => {
+            const id = r.getAttribute('data-order-id');
+            if (!id) return;
+            draftGateRows.set(String(id), {
+              shipping_address: r.querySelector('.wms-gate-address')?.value ?? '',
+              shipping_complement: r.querySelector('.wms-gate-complement')?.value ?? '',
+              shipping_city: r.querySelector('.wms-gate-city')?.value ?? ''
+            });
+          });
+        };
+
+        const applyRowDiscardVisual = (row, oid, isDiscarded) => {
           const addrEl = row.querySelector('.wms-gate-address');
           const compEl = row.querySelector('.wms-gate-complement');
           const cityEl = row.querySelector('.wms-gate-city');
           const swapBtn = row.querySelector('.wms-gate-swap-btn');
           const sugBtn = row.querySelector('.wms-gate-apply-sug-btn');
           const discardBtn = row.querySelector('.wms-gate-discard-row-btn');
-          const fbEl = row.querySelector('.wms-gate-row-feedback');
-          const targetOrder = orders.find(o => String(o.id) === String(oid));
+          const refEl = row.querySelector('.wms-gate-ref-label');
+          const badgeEl = row.querySelector('.wms-gate-discard-badge');
 
-          if (discardBtn) {
-            discardBtn.onclick = () => {
-              const nowDiscarded = !discardedGateIds.has(String(oid));
-              const refEl = row.querySelector('.wms-gate-ref-label');
-              const badgeEl = row.querySelector('.wms-gate-discard-badge');
-              if (nowDiscarded) {
-                discardedGateIds.add(String(oid));
-                row.style.opacity = '0.52';
-                row.style.backgroundColor = 'rgba(244, 63, 94, 0.05)';
-                if (refEl) refEl.style.textDecoration = 'line-through';
-                if (badgeEl) badgeEl.style.display = 'block';
-                [addrEl, compEl, cityEl, swapBtn, sugBtn].forEach(el => { if (el) el.disabled = true; });
-                discardBtn.style.background = '#eff6ff';
-                discardBtn.style.color = '#1d4ed8';
-                discardBtn.style.borderColor = '#93c5fd';
-                discardBtn.innerHTML = '<i class="ri-arrow-go-back-line"></i> Re-incluir';
+          if (isDiscarded) {
+            discardedGateIds.add(String(oid));
+            row.style.opacity = '0.62';
+            row.style.backgroundColor = 'rgba(244, 63, 94, 0.05)';
+            if (refEl) refEl.style.textDecoration = 'line-through';
+            if (badgeEl) badgeEl.style.display = 'block';
+            [addrEl, compEl, cityEl, swapBtn, sugBtn].forEach(el => { if (el) el.disabled = true; });
+            if (discardBtn) {
+              discardBtn.style.background = '#eff6ff';
+              discardBtn.style.color = '#1d4ed8';
+              discardBtn.style.borderColor = '#93c5fd';
+              discardBtn.innerHTML = '<i class="ri-arrow-go-back-line"></i> Re-incluir';
+            }
+          } else {
+            discardedGateIds.delete(String(oid));
+            row.style.opacity = '1';
+            row.style.backgroundColor = '';
+            if (refEl) refEl.style.textDecoration = 'none';
+            if (badgeEl) badgeEl.style.display = 'none';
+            [addrEl, compEl, cityEl, swapBtn, sugBtn].forEach(el => { if (el) el.disabled = false; });
+            if (discardBtn) {
+              discardBtn.style.background = '#fff1f2';
+              discardBtn.style.color = '#be123c';
+              discardBtn.style.borderColor = '#fda4af';
+              discardBtn.innerHTML = '<i class="ri-close-circle-line"></i> Descartar';
+            }
+          }
+          const remTotal = orders.length - discardedGateIds.size;
+          const cBtn = Swal.getConfirmButton();
+          if (cBtn) {
+            cBtn.innerHTML = remTotal <= 0
+              ? 'Sin pedidos para emitir (0)'
+              : `<i class="ri-check-double-line"></i> Continuar y Emitir (${remTotal})`;
+          }
+        };
+
+        const bindRowControls = () => {
+          document.querySelectorAll('.wms-addr-gate-row').forEach(row => {
+            const oid = row.getAttribute('data-order-id');
+            const addrEl = row.querySelector('.wms-gate-address');
+            const compEl = row.querySelector('.wms-gate-complement');
+            const cityEl = row.querySelector('.wms-gate-city');
+            const swapBtn = row.querySelector('.wms-gate-swap-btn');
+            const sugBtn = row.querySelector('.wms-gate-apply-sug-btn');
+            const stoxBtn = row.querySelector('.wms-gate-stox-row-btn');
+            const discardBtn = row.querySelector('.wms-gate-discard-row-btn');
+            const fbEl = row.querySelector('.wms-gate-row-feedback');
+            const targetOrder = orders.find(o => String(o.id) === String(oid));
+
+            if (discardBtn) {
+              discardBtn.onclick = () => {
+                applyRowDiscardVisual(row, oid, !discardedGateIds.has(String(oid)));
+              };
+            }
+
+            if (stoxBtn) {
+              stoxBtn.onclick = () => {
+                snapshotGateDrafts();
+                pendingGateStoxOrderId = oid;
+                Swal.close();
+              };
+            }
+
+            const revalidateRow = () => {
+              const ev = window.evaluateOrderAddressLocal({
+                ...targetOrder,
+                shipping_address: addrEl.value.trim(),
+                shipping_complement: compEl.value.trim(),
+                shipping_city: cityEl.value.trim()
+              });
+              if (ev.status === 'invalid') {
+                addrEl.style.border = '1.5px solid #ef4444';
+                fbEl.innerHTML = `<span style="color:#dc2626;">${escHtml(ev.issues.map(i => i.message).join(' · '))}</span>`;
+              } else if (ev.status === 'warning') {
+                addrEl.style.border = '1.5px solid #f59e0b';
+                fbEl.innerHTML = `<span style="color:#d97706;">✓ Formato OK (${escHtml(ev.issues.map(i => i.message).join(' · '))})</span>`;
               } else {
-                discardedGateIds.delete(String(oid));
-                row.style.opacity = '1';
-                row.style.backgroundColor = '';
-                if (refEl) refEl.style.textDecoration = 'none';
-                if (badgeEl) badgeEl.style.display = 'none';
-                [addrEl, compEl, cityEl, swapBtn, sugBtn].forEach(el => { if (el) el.disabled = false; });
-                discardBtn.style.background = '#fff1f2';
-                discardBtn.style.color = '#be123c';
-                discardBtn.style.borderColor = '#fda4af';
-                discardBtn.innerHTML = '<i class="ri-close-circle-line"></i> Descartar';
-              }
-              const remTotal = orders.length - discardedGateIds.size;
-              const cBtn = Swal.getConfirmButton();
-              if (cBtn) {
-                cBtn.innerHTML = remTotal <= 0
-                  ? 'Sin pedidos para emitir (0)'
-                  : `<i class="ri-check-double-line"></i> Continuar y Emitir (${remTotal})`;
+                addrEl.style.border = '1.5px solid #10b981';
+                fbEl.innerHTML = `<span style="color:#059669; font-weight:700;">✓ Lista para emitir</span>`;
               }
             };
-          }
 
-          const revalidateRow = () => {
-            const ev = window.evaluateOrderAddressLocal({
-              ...targetOrder,
-              shipping_address: addrEl.value.trim(),
-              shipping_complement: compEl.value.trim(),
-              shipping_city: cityEl.value.trim()
-            });
-            if (ev.status === 'invalid') {
-              addrEl.style.border = '1.5px solid #ef4444';
-              fbEl.innerHTML = `<span style="color:#dc2626;">${escHtml(ev.issues.map(i => i.message).join(' · '))}</span>`;
-            } else if (ev.status === 'warning') {
-              addrEl.style.border = '1.5px solid #f59e0b';
-              fbEl.innerHTML = `<span style="color:#d97706;">✓ Formato OK (${escHtml(ev.issues.map(i => i.message).join(' · '))})</span>`;
-            } else {
-              addrEl.style.border = '1.5px solid #10b981';
-              fbEl.innerHTML = `<span style="color:#059669; font-weight:700;">✓ Lista para emitir</span>`;
+            [addrEl, compEl, cityEl].forEach(el => el.addEventListener('input', revalidateRow));
+            if (swapBtn) {
+              swapBtn.onclick = () => {
+                const tmp = addrEl.value;
+                addrEl.value = compEl.value;
+                compEl.value = tmp;
+                revalidateRow();
+              };
+            }
+            if (sugBtn) {
+              sugBtn.onclick = () => {
+                const s = suggestionsMap.get(String(oid));
+                if (!s) return;
+                if (s.shipping_address) addrEl.value = s.shipping_address;
+                compEl.value = s.shipping_complement || '';
+                if (s.shipping_city) cityEl.value = s.shipping_city;
+                revalidateRow();
+              };
+            }
+
+            if (discardedGateIds.has(String(oid))) {
+              applyRowDiscardVisual(row, oid, true);
+            }
+          });
+        };
+
+        bindRowControls();
+
+        const btnAiAll = document.getElementById('btn-wms-gate-run-ai');
+        if (btnAiAll) {
+          btnAiAll.onclick = async () => {
+            const orig = btnAiAll.innerHTML;
+            btnAiAll.disabled = true;
+            btnAiAll.innerHTML = '<i class="ri-loader-4-line ri-spin"></i> Consultando IA + Mapa...';
+            try {
+              const batchItems = problemEntries
+                .filter(({ order }) => !discardedGateIds.has(String(order.id)))
+                .slice(0, 25)
+                .map(({ order }) => ({
+                  orderId: order.id,
+                  shipping_address: order.shipping_address,
+                  shipping_complement: order.shipping_complement,
+                  shipping_city: order.shipping_city,
+                  categoria_entrega: order.categoria_entrega,
+                  operador: order.operador,
+                  shipping_method: order.shipping_method
+                }));
+              const resp = await invokeValidateAddressEdge({ orders: batchItems, useAI: true, useGeocode: true, persist: true });
+              const results = Array.isArray(resp?.results) ? resp.results : [];
+              let autoFilled = 0;
+              results.forEach(r => {
+                if (!r || !r.orderId) return;
+                const row = document.querySelector(`.wms-addr-gate-row[data-order-id="${r.orderId}"]`);
+                if (!row || discardedGateIds.has(String(r.orderId))) return;
+                if (r.suggestion && r.suggestion.shipping_address) {
+                  suggestionsMap.set(String(r.orderId), r.suggestion);
+                  if (r.suggestion.can_autofix || r.suggestion.confidence === 'high') {
+                    row.querySelector('.wms-gate-address').value = r.suggestion.shipping_address;
+                    row.querySelector('.wms-gate-complement').value = r.suggestion.shipping_complement || '';
+                    if (r.suggestion.shipping_city) {
+                      row.querySelector('.wms-gate-city').value = r.suggestion.shipping_city;
+                    }
+                    row.querySelector('.wms-gate-address').dispatchEvent(new Event('input'));
+                    autoFilled++;
+                  }
+                }
+              });
+              btnAiAll.innerHTML = `<i class="ri-checkbox-circle-fill"></i> IA completada (${autoFilled} auto-corregidas)`;
+            } catch (err) {
+              btnAiAll.innerHTML = orig;
+              Swal.showValidationMessage('No se pudo ejecutar IA/Mapa: ' + (err.message || err));
+            } finally {
+              btnAiAll.disabled = false;
             }
           };
-
-          [addrEl, compEl, cityEl].forEach(el => el.addEventListener('input', revalidateRow));
-          if (swapBtn) {
-            swapBtn.onclick = () => {
-              const tmp = addrEl.value;
-              addrEl.value = compEl.value;
-              compEl.value = tmp;
-              revalidateRow();
-            };
-          }
-          if (sugBtn) {
-            sugBtn.onclick = () => {
-              const s = suggestionsMap.get(String(oid));
-              if (!s) return;
-              if (s.shipping_address) addrEl.value = s.shipping_address;
-              compEl.value = s.shipping_complement || '';
-              if (s.shipping_city) cityEl.value = s.shipping_city;
-              revalidateRow();
-            };
-          }
-        });
-      };
-
-      bindRowControls();
-
-      const btnAiAll = document.getElementById('btn-wms-gate-run-ai');
-      if (btnAiAll) {
-        btnAiAll.onclick = async () => {
-          const orig = btnAiAll.innerHTML;
-          btnAiAll.disabled = true;
-          btnAiAll.innerHTML = '<i class="ri-loader-4-line ri-spin"></i> Consultando IA + Mapa...';
-          try {
-            const batchItems = problemEntries.slice(0, 25).map(({ order }) => ({
-              orderId: order.id,
-              shipping_address: order.shipping_address,
-              shipping_complement: order.shipping_complement,
-              shipping_city: order.shipping_city,
-              categoria_entrega: order.categoria_entrega,
-              operador: order.operador,
-              shipping_method: order.shipping_method
-            }));
-            const resp = await invokeValidateAddressEdge({ orders: batchItems, useAI: true, useGeocode: true, persist: true });
-            const results = Array.isArray(resp?.results) ? resp.results : [];
-            let autoFilled = 0;
-            results.forEach(r => {
-              if (!r || !r.orderId) return;
-              const row = document.querySelector(`.wms-addr-gate-row[data-order-id="${r.orderId}"]`);
-              if (!row) return;
-              if (r.suggestion && r.suggestion.shipping_address) {
-                suggestionsMap.set(String(r.orderId), r.suggestion);
-                if (r.suggestion.can_autofix || r.suggestion.confidence === 'high') {
-                  row.querySelector('.wms-gate-address').value = r.suggestion.shipping_address;
-                  row.querySelector('.wms-gate-complement').value = r.suggestion.shipping_complement || '';
-                  if (r.suggestion.shipping_city) {
-                    row.querySelector('.wms-gate-city').value = r.suggestion.shipping_city;
-                  }
-                  row.querySelector('.wms-gate-address').dispatchEvent(new Event('input'));
-                  autoFilled++;
-                }
-              }
-            });
-            btnAiAll.innerHTML = `<i class="ri-checkbox-circle-fill"></i> IA completada (${autoFilled} auto-corregidas)`;
-          } catch (err) {
-            btnAiAll.innerHTML = orig;
-            Swal.showValidationMessage('No se pudo ejecutar IA/Mapa: ' + (err.message || err));
-          } finally {
-            btnAiAll.disabled = false;
-          }
-        };
-      }
-
-      const btnSkip = document.getElementById('btn-wms-gate-skip-invalid');
-      if (btnSkip) {
-        btnSkip.onclick = () => {
-          skippedInvalidMode = true;
-          Swal.close();
-        };
-      }
-
-      const btnForce = document.getElementById('btn-wms-gate-force-admin');
-      if (btnForce) {
-        btnForce.onclick = () => {
-          forcedByAdmin = true;
-          Swal.close();
-        };
-      }
-    },
-    preConfirm: () => {
-      const remainingOrders = orders.filter(o => !discardedGateIds.has(String(o.id)));
-      if (remainingOrders.length === 0) {
-        Swal.showValidationMessage('Has descartado todos los pedidos. Re-incluye al menos uno o presiona Cancelar.');
-        return false;
-      }
-
-      const updates = [];
-      let remainingInvalid = 0;
-      document.querySelectorAll('.wms-addr-gate-row').forEach(row => {
-        const oid = row.getAttribute('data-order-id');
-        if (discardedGateIds.has(String(oid))) return;
-        const address = row.querySelector('.wms-gate-address').value.trim();
-        const complement = row.querySelector('.wms-gate-complement').value.trim();
-        const city = row.querySelector('.wms-gate-city').value.trim();
-        const targetOrder = orders.find(o => String(o.id) === String(oid));
-        const ev = window.evaluateOrderAddressLocal({
-          ...targetOrder,
-          shipping_address: address,
-          shipping_complement: complement,
-          shipping_city: city
-        });
-        if (ev.status === 'invalid') {
-          remainingInvalid++;
-          row.querySelector('.wms-gate-address').style.border = '1.5px solid #ef4444';
         }
-        updates.push({ id: oid, address, complement, city, evalResult: ev });
-      });
 
-      if (remainingInvalid > 0) {
-        Swal.showValidationMessage(`Todavía hay ${remainingInvalid} dirección(es) con error crítico (marcadas en rojo). Corrígelas, descártalas o usa "Forzar emisión".`);
-        return false;
+        const btnSkip = document.getElementById('btn-wms-gate-skip-invalid');
+        if (btnSkip) {
+          btnSkip.onclick = () => {
+            skippedInvalidMode = true;
+            Swal.close();
+          };
+        }
+
+        const btnForce = document.getElementById('btn-wms-gate-force-admin');
+        if (btnForce) {
+          btnForce.onclick = () => {
+            forcedByAdmin = true;
+            Swal.close();
+          };
+        }
+      },
+      preConfirm: () => {
+        const remainingOrders = orders.filter(o => !discardedGateIds.has(String(o.id)));
+        if (remainingOrders.length === 0) {
+          Swal.showValidationMessage('Has descartado todos los pedidos. Re-incluye al menos uno o presiona Cancelar.');
+          return false;
+        }
+
+        const updates = [];
+        let remainingInvalid = 0;
+        document.querySelectorAll('.wms-addr-gate-row').forEach(row => {
+          const oid = row.getAttribute('data-order-id');
+          if (discardedGateIds.has(String(oid))) return;
+          const address = row.querySelector('.wms-gate-address').value.trim();
+          const complement = row.querySelector('.wms-gate-complement').value.trim();
+          const city = row.querySelector('.wms-gate-city').value.trim();
+          const targetOrder = orders.find(o => String(o.id) === String(oid));
+          const ev = window.evaluateOrderAddressLocal({
+            ...targetOrder,
+            shipping_address: address,
+            shipping_complement: complement,
+            shipping_city: city
+          });
+          if (ev.status === 'invalid') {
+            remainingInvalid++;
+            row.querySelector('.wms-gate-address').style.border = '1.5px solid #ef4444';
+          }
+          updates.push({ id: oid, address, complement, city, evalResult: ev });
+        });
+
+        if (remainingInvalid > 0) {
+          Swal.showValidationMessage(`Todavía hay ${remainingInvalid} dirección(es) con error crítico (marcadas en rojo). Corrígelas, descártalas o usa "Forzar emisión".`);
+          return false;
+        }
+        return { updates, remainingOrders };
       }
-      return { updates, remainingOrders };
+    });
+
+    if (pendingGateStoxOrderId && typeof window.openStoxControlTowerMessageModal === 'function') {
+      await window.openStoxControlTowerMessageModal(pendingGateStoxOrderId);
+      continue;
     }
-  });
+    break;
+  }
 
   if (skippedInvalidMode) {
     const invalidIdSet = new Set(problemEntries.map(e => String(e.order.id)));

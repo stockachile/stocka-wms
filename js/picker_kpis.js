@@ -1944,6 +1944,9 @@ function pkRenderHeaderHtml() {
         </div>
 
         <div class="pk-header-actions">
+          <button type="button" class="pk-btn pk-btn-danger" onclick="window.pkOpenPdfModal('current_tab')" title="Abrir constructor PDF (por secciones, pestañas o expediente por usuario)">
+            <i class="ri-file-pdf-2-line"></i> Descargar PDF
+          </button>
           <button type="button" class="pk-btn pk-btn-success" onclick="window.pkExportExcel()" title="Descargar reporte multi-hoja en Excel">
             <i class="ri-file-excel-2-line"></i> Exportar Excel
           </button>
@@ -2048,15 +2051,24 @@ function pkRenderTabsHtml() {
 
   return `
     <div class="pk-tabs-bar" role="tablist">
-      ${tabs.map(t => `
-        <button type="button" role="tab" aria-selected="${pkState.activeTab === t.id}" class="pk-tab-btn ${pkState.activeTab === t.id ? 'active' : ''}" onclick="window.pkSwitchTab('${t.id}')">
-          <i class="${t.icon}"></i>
-          <span>${t.label}</span>
-          ${t.badge !== null ? `<span class="pk-tab-badge">${t.badge}</span>` : ''}
-        </button>
-      `).join('')}
+      <div class="pk-tabs-list">
+        ${tabs.map(t => `
+          <button type="button" role="tab" aria-selected="${pkState.activeTab === t.id}" class="pk-tab-btn ${pkState.activeTab === t.id ? 'active' : ''}" onclick="window.pkSwitchTab('${t.id}')">
+            <i class="${t.icon}"></i>
+            <span>${t.label}</span>
+            ${t.badge !== null ? `<span class="pk-tab-badge">${t.badge}</span>` : ''}
+          </button>
+        `).join('')}
+      </div>
+      <button type="button" class="pk-btn pk-btn-sm pk-btn-pdf-ghost" onclick="window.pkExportPdfCurrentTab()" title="Descargar PDF inmediato con todas las secciones de esta pestaña">
+        <i class="ri-file-pdf-2-line"></i> PDF de esta pestaña
+      </button>
     </div>
   `;
+}
+
+function pkPdfBtn(sectionId, label = 'PDF') {
+  return `<button type="button" class="pk-btn pk-btn-sm pk-btn-pdf-ghost" onclick="window.pkExportPdfSection('${sectionId}')" title="Descargar solo esta sección en PDF"><i class="ri-file-pdf-2-line"></i> ${label}</button>`;
 }
 
 // --- TAB 1: RESUMEN EJECUTIVO ---
@@ -2202,6 +2214,7 @@ function pkRenderOverviewTab() {
             <button type="button" class="pk-btn pk-btn-sm" onclick="window.pkOpenUserInCalendar('ALL_TEAM')" title="Abrir vista de calendario para identificar días sin actividad por usuario">
               <i class="ri-calendar-2-line"></i> Calendario por Usuario
             </button>
+            ${pkPdfBtn('ov_daily')}
           </div>
         </div>
         <div class="pk-chart-box"><canvas id="pk-chart-daily-trend"></canvas></div>
@@ -2253,6 +2266,7 @@ function pkRenderOverviewTab() {
             <h3 class="pk-card-title"><i class="ri-building-2-line"></i> Carga por Sucursal</h3>
             <p class="pk-card-subtitle">Comparativa operativa entre bodegas físicas</p>
           </div>
+          ${pkPdfBtn('ov_branches')}
         </div>
         <div class="pk-table-wrap">
           <table class="pk-table">
@@ -2699,6 +2713,8 @@ function pkRenderUserCalendarCard() {
               </button>
             </div>
           ` : ''}
+
+          ${pkPdfBtn(pkState.calendarMode === 'monthly' ? 'op_calendar_monthly' : 'op_calendar_matrix')}
         </div>
       </div>
 
@@ -2737,6 +2753,7 @@ function pkRenderOperatorsTab() {
             <h3 class="pk-card-title"><i class="ri-bar-chart-horizontal-line"></i> Pedidos Completados vs Ritmo Real (Ped/h Activa)</h3>
             <p class="pk-card-subtitle">Compara volumen total y velocidad sostenida descontando tiempos muertos</p>
           </div>
+          ${pkPdfBtn('op_charts')}
         </div>
         <div class="pk-chart-box"><canvas id="pk-chart-op-productivity"></canvas></div>
       </div>
@@ -2762,6 +2779,7 @@ function pkRenderOperatorsTab() {
         </div>
         <div class="pk-table-toolbar">
           <input type="search" class="pk-input" placeholder="Buscar usuario o sucursal..." value="${pkEscape(pkState.operatorSearch)}" oninput="window.pkSetSearch('operatorSearch', this.value)" style="min-width: 220px;">
+          ${pkPdfBtn('op_scorecard')}
         </div>
       </div>
 
@@ -2844,9 +2862,14 @@ function pkRenderOperatorsTab() {
                     <div style="display:flex;gap:0.25rem;justify-content:flex-end;flex-wrap:wrap;">${extraTasks.length > 0 ? extraTasks.join('') : '<span style="color:var(--color-text-muted);">—</span>'}</div>
                   </td>
                   <td>
-                    <button type="button" class="pk-btn pk-btn-sm" onclick="window.pkOpenOperatorModal('${pkEscape(op.norm)}')">
-                      <i class="ri-user-search-line"></i> Expediente
-                    </button>
+                    <div style="display:flex;gap:0.3rem;justify-content:flex-end;white-space:nowrap;">
+                      <button type="button" class="pk-btn pk-btn-sm" onclick="window.pkOpenOperatorModal('${pkEscape(op.norm)}')">
+                        <i class="ri-user-search-line"></i> Expediente
+                      </button>
+                      <button type="button" class="pk-btn pk-btn-sm pk-btn-pdf-ghost" onclick="window.pkExportPdfOperator('${pkEscape(op.norm)}')" title="Descargar expediente individual en PDF (KPIs, calendario y pausas)">
+                        <i class="ri-file-pdf-2-line"></i>
+                      </button>
+                    </div>
                   </td>
                 </tr>
               `;
@@ -2951,6 +2974,7 @@ function pkRenderSchedulesTab() {
           <button type="button" class="pk-btn pk-btn-sm" onclick="window.pkStepGanttDay(1)" ${curIdx === -1 || curIdx >= days.length - 1 ? 'disabled' : ''} title="Día siguiente con actividad">
             <i class="ri-arrow-right-s-line"></i>
           </button>
+          ${pkPdfBtn('sc_gantt')}
         </div>
       </div>
 
@@ -3040,10 +3064,13 @@ function pkRenderSchedulesTab() {
             <h3 class="pk-card-title"><i class="ri-fire-line"></i> Mapa de Calor — Horarios de Actividad</h3>
             <p class="pk-card-subtitle">Intensidad operativa por día de la semana y hora (horario Chile)</p>
           </div>
-          <div class="pk-preset-group">
-            <button type="button" class="pk-preset-btn ${hmMetric === 'orders' ? 'active' : ''}" onclick="window.pkSetHeatmapMetric('orders')">Pedidos</button>
-            <button type="button" class="pk-preset-btn ${hmMetric === 'scans' ? 'active' : ''}" onclick="window.pkSetHeatmapMetric('scans')">Escaneos</button>
-            <button type="button" class="pk-preset-btn ${hmMetric === 'pickers' ? 'active' : ''}" onclick="window.pkSetHeatmapMetric('pickers')">Pickers</button>
+          <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+            <div class="pk-preset-group">
+              <button type="button" class="pk-preset-btn ${hmMetric === 'orders' ? 'active' : ''}" onclick="window.pkSetHeatmapMetric('orders')">Pedidos</button>
+              <button type="button" class="pk-preset-btn ${hmMetric === 'scans' ? 'active' : ''}" onclick="window.pkSetHeatmapMetric('scans')">Escaneos</button>
+              <button type="button" class="pk-preset-btn ${hmMetric === 'pickers' ? 'active' : ''}" onclick="window.pkSetHeatmapMetric('pickers')">Pickers</button>
+            </div>
+            ${pkPdfBtn('sc_heatmap')}
           </div>
         </div>
 
@@ -3091,11 +3118,14 @@ function pkRenderSchedulesTab() {
           <h3 class="pk-card-title"><i class="ri-pause-mini-fill"></i> Registro Detallado de Tiempos Muertos (&ge; ${pkState.idleThresholdMin} min)</h3>
           <p class="pk-card-subtitle">Cada brecha de inactividad dentro de una jornada, ordenada de mayor a menor duración</p>
         </div>
-        <div class="pk-preset-group">
-          <button type="button" class="pk-preset-btn ${pkState.idleFilterCategory === 'ALL' ? 'active' : ''}" onclick="window.pkSetIdleFilter('ALL')">Todos (${a.allIdleGaps.length})</button>
-          <button type="button" class="pk-preset-btn ${pkState.idleFilterCategory === 'long' ? 'active' : ''}" onclick="window.pkSetIdleFilter('long')">Prolongadas (${a.allIdleGaps.filter(g => g.category.key === 'long').length})</button>
-          <button type="button" class="pk-preset-btn ${pkState.idleFilterCategory === 'lunch' ? 'active' : ''}" onclick="window.pkSetIdleFilter('lunch')">Posible colación (${a.allIdleGaps.filter(g => g.category.key === 'lunch').length})</button>
-          <button type="button" class="pk-preset-btn ${pkState.idleFilterCategory === 'short' ? 'active' : ''}" onclick="window.pkSetIdleFilter('short')">Pausas (${a.allIdleGaps.filter(g => g.category.key === 'short').length})</button>
+        <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+          <div class="pk-preset-group">
+            <button type="button" class="pk-preset-btn ${pkState.idleFilterCategory === 'ALL' ? 'active' : ''}" onclick="window.pkSetIdleFilter('ALL')">Todos (${a.allIdleGaps.length})</button>
+            <button type="button" class="pk-preset-btn ${pkState.idleFilterCategory === 'long' ? 'active' : ''}" onclick="window.pkSetIdleFilter('long')">Prolongadas (${a.allIdleGaps.filter(g => g.category.key === 'long').length})</button>
+            <button type="button" class="pk-preset-btn ${pkState.idleFilterCategory === 'lunch' ? 'active' : ''}" onclick="window.pkSetIdleFilter('lunch')">Posible colación (${a.allIdleGaps.filter(g => g.category.key === 'lunch').length})</button>
+            <button type="button" class="pk-preset-btn ${pkState.idleFilterCategory === 'short' ? 'active' : ''}" onclick="window.pkSetIdleFilter('short')">Pausas (${a.allIdleGaps.filter(g => g.category.key === 'short').length})</button>
+          </div>
+          ${pkPdfBtn('sc_idle_table')}
         </div>
       </div>
 
@@ -3171,6 +3201,7 @@ function pkRenderQualityTab() {
             <h3 class="pk-card-title"><i class="ri-shape-2-line"></i> Complejidad de Pedidos en Picking</h3>
             <p class="pk-card-subtitle">Impacto del tamaño de orden en el volumen y el tiempo de ejecución</p>
           </div>
+          ${pkPdfBtn('qu_complexity')}
         </div>
         <div class="pk-segment-grid">
           ${complexityList.map(c => `
@@ -3223,7 +3254,10 @@ function pkRenderQualityTab() {
           <h3 class="pk-card-title"><i class="ri-store-3-line"></i> Esfuerzo Operativo y Complejidad por Comercio</h3>
           <p class="pk-card-subtitle">Identifica qué comercios demandan más unidades, líneas SKU, tiempo en cola o generan mayor fricción</p>
         </div>
-        <input type="search" class="pk-input" placeholder="Filtrar comercio..." value="${pkEscape(pkState.commerceSearch)}" oninput="window.pkSetSearch('commerceSearch', this.value)" style="min-width: 220px;">
+        <div class="pk-table-toolbar">
+          <input type="search" class="pk-input" placeholder="Filtrar comercio..." value="${pkEscape(pkState.commerceSearch)}" oninput="window.pkSetSearch('commerceSearch', this.value)" style="min-width: 220px;">
+          ${pkPdfBtn('qu_commerces')}
+        </div>
       </div>
 
       <div class="pk-table-wrap">
@@ -3273,13 +3307,16 @@ function pkRenderQualityTab() {
           <h3 class="pk-card-title"><i class="ri-alert-line"></i> Auditoría de Excepciones, Retrabajo y Fricción</h3>
           <p class="pk-card-subtitle">Pedidos con completado asistido, anulaciones de escaneo, observaciones, derivaciones o múltiples pickers</p>
         </div>
-        <div class="pk-preset-group">
-          <button type="button" class="pk-preset-btn ${pkState.exceptionFilter === 'ALL' ? 'active' : ''}" onclick="window.pkSetExceptionFilter('ALL')">Todos (${exceptionsList.length})</button>
-          <button type="button" class="pk-preset-btn ${pkState.exceptionFilter === 'assisted' ? 'active' : ''}" onclick="window.pkSetExceptionFilter('assisted')">Asistidos (${kpis.assistedCount})</button>
-          <button type="button" class="pk-preset-btn ${pkState.exceptionFilter === 'anulacion' ? 'active' : ''}" onclick="window.pkSetExceptionFilter('anulacion')">Anulaciones (${kpis.anulacionCount})</button>
-          <button type="button" class="pk-preset-btn ${pkState.exceptionFilter === 'obs' ? 'active' : ''}" onclick="window.pkSetExceptionFilter('obs')">Obs (${kpis.obsCount})</button>
-          <button type="button" class="pk-preset-btn ${pkState.exceptionFilter === 'derivado' ? 'active' : ''}" onclick="window.pkSetExceptionFilter('derivado')">Derivados (${kpis.derivadoCount})</button>
-          <button type="button" class="pk-preset-btn ${pkState.exceptionFilter === 'multipicker' ? 'active' : ''}" onclick="window.pkSetExceptionFilter('multipicker')">Multi-Picker (${kpis.multiPickerCount})</button>
+        <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+          <div class="pk-preset-group">
+            <button type="button" class="pk-preset-btn ${pkState.exceptionFilter === 'ALL' ? 'active' : ''}" onclick="window.pkSetExceptionFilter('ALL')">Todos (${exceptionsList.length})</button>
+            <button type="button" class="pk-preset-btn ${pkState.exceptionFilter === 'assisted' ? 'active' : ''}" onclick="window.pkSetExceptionFilter('assisted')">Asistidos (${kpis.assistedCount})</button>
+            <button type="button" class="pk-preset-btn ${pkState.exceptionFilter === 'anulacion' ? 'active' : ''}" onclick="window.pkSetExceptionFilter('anulacion')">Anulaciones (${kpis.anulacionCount})</button>
+            <button type="button" class="pk-preset-btn ${pkState.exceptionFilter === 'obs' ? 'active' : ''}" onclick="window.pkSetExceptionFilter('obs')">Obs (${kpis.obsCount})</button>
+            <button type="button" class="pk-preset-btn ${pkState.exceptionFilter === 'derivado' ? 'active' : ''}" onclick="window.pkSetExceptionFilter('derivado')">Derivados (${kpis.derivadoCount})</button>
+            <button type="button" class="pk-preset-btn ${pkState.exceptionFilter === 'multipicker' ? 'active' : ''}" onclick="window.pkSetExceptionFilter('multipicker')">Multi-Picker (${kpis.multiPickerCount})</button>
+          </div>
+          ${pkPdfBtn('qu_exceptions')}
         </div>
       </div>
 
@@ -3428,6 +3465,7 @@ function pkRenderLiveQueueTab() {
             <option value="GT24H" ${pkState.queueStatusFilter === 'GT24H' ? 'selected' : ''}>Antigüedad &gt; 24h</option>
           </select>
           <input type="search" class="pk-input" placeholder="Buscar folio, comercio, obs..." value="${pkEscape(pkState.queueSearch)}" oninput="window.pkSetSearch('queueSearch', this.value)" style="min-width: 210px;">
+          ${pkPdfBtn('lq_queue')}
         </div>
       </div>
 
@@ -3512,6 +3550,7 @@ function pkRenderEventsTab() {
             ${distinctStatuses.map(st => `<option value="${pkEscape(st)}" ${stFilter === st ? 'selected' : ''}>${pkEscape(st)}</option>`).join('')}
           </select>
           <input type="search" class="pk-input" placeholder="Buscar folio, SKU, operario, comentario..." value="${pkEscape(pkState.eventsSearch)}" oninput="window.pkSetSearch('eventsSearch', this.value)" style="min-width: 260px;">
+          ${pkPdfBtn('ev_audit')}
         </div>
       </div>
 
@@ -3827,6 +3866,9 @@ window.pkOpenOperatorModal = function(opNorm) {
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:0.45rem;">
+          <button type="button" class="pk-btn pk-btn-sm pk-btn-danger" onclick="window.pkExportPdfOperator('${pkEscape(op.norm)}')">
+            <i class="ri-file-pdf-2-line"></i> Descargar PDF
+          </button>
           <button type="button" class="pk-btn pk-btn-sm" onclick="window.pkOpenUserInCalendar('${pkEscape(op.norm)}')">
             <i class="ri-calendar-2-line"></i> Ver en Calendario
           </button>
@@ -4002,7 +4044,10 @@ window.pkOpenOrderTimeline = async function(rawPedido) {
           <div class="pk-mono" style="font-weight:700;font-size:0.86rem;">${pkEscape(queuedStr)}</div>
           <div class="pk-segment-sub">${meta ? `${meta.total_units} unid. · ${meta.total_lines} SKUs` : `${rows.length} eventos registrados`}</div>
         </div>
-        <div class="pk-segment-box" style="justify-content:center;">
+        <div class="pk-segment-box" style="justify-content:center;gap:0.4rem;">
+          <button type="button" class="pk-btn pk-btn-danger pk-btn-sm" onclick="window.pkExportPdfOrderTimeline('${pkEscape(cleanPedido)}')">
+            <i class="ri-file-pdf-2-line"></i> Descargar PDF Traza
+          </button>
           <button type="button" class="pk-btn pk-btn-primary pk-btn-sm" onclick="window.pkJumpToWmsOrder('${pkEscape(norm)}')">
             <i class="ri-external-link-line"></i> Buscar en Gestor de Pedidos
           </button>
@@ -4428,6 +4473,32 @@ window.renderPickerKpisAdmin = async function(options = {}) {
   }
 
   await window.pkRefreshData(Boolean(options.forceRefresh));
+};
+
+// Puente seguro hacia el motor de exportación PDF modular (js/picker_kpis_pdf.js)
+window.__pkModuleBridge = {
+  get state() { return pkState; },
+  get analytics() { return pkState.analytics; },
+  PK_DAY_NAMES,
+  PK_MONTH_NAMES,
+  PK_COMPLETED_STATUSES,
+  pkEscape,
+  pkFmtInt,
+  pkFmtDec,
+  pkFmtShortDate,
+  pkFmtFullDate,
+  pkFmtDurationMin,
+  pkFmtDurationSec,
+  pkFmtHours,
+  pkFmtMinuteOfDay,
+  pkGetChileParts,
+  pkChileYmdNow,
+  pkEnumerateYmdRange,
+  pkGetDowFromYmd,
+  pkGetMonthBoundsYmd,
+  pkNormOrder,
+  pkGetPickerClient,
+  pkBuildAllCalendarUsers
 };
 
 // Re-renderizar gráficos si el usuario cambia entre modo claro y oscuro mientras está en la vista

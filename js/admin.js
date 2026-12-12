@@ -8123,414 +8123,483 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
 
   const alreadyValidCount = Math.max(0, inputOrderIds.length - invalidOrders.length);
   const discardedIds = new Set();
+  const draftRows = new Map();
 
   // Si hay problemas, construir las opciones de comunas con las tildes y grafías exactas
   const allComunas = window.getChileCommunesList();
   const suggestionsByOrderId = new Map();
 
-  let tableRowsHtml = '';
-  invalidOrders.forEach(o => {
-    const cleanPhone = String(o.customer_phone || '').replace(/[^\d]/g, '');
-    const isPhoneMissing = !o.customer_phone || o.customer_phone.trim() === '' || cleanPhone.length < 6;
-    const isComunaInvalid = !window.isAlphaComunaExact(o.shipping_city);
-    const addrVal = evalAddressForOrder(o);
-    const isAddrInvalid = addrVal && addrVal.status === 'invalid';
-    if (addrVal && addrVal.suggestion) {
-      suggestionsByOrderId.set(String(o.id), addrVal.suggestion);
-    }
-    
-    const phoneStyle = isPhoneMissing ? 'border: 1.5px solid var(--color-danger); background: rgba(239, 68, 68, 0.05);' : '';
-    const comunaStyle = isComunaInvalid ? 'border: 1.5px solid var(--color-danger); background: rgba(239, 68, 68, 0.05);' : '';
-    const addrStyle = isAddrInvalid ? 'border: 1.5px solid var(--color-danger); background: rgba(239, 68, 68, 0.05);' : '';
+  const buildModalHtml = () => {
+    let tableRowsHtml = '';
+    invalidOrders.forEach(o => {
+      const draft = draftRows.get(String(o.id)) || null;
+      const effAddr = draft ? draft.shipping_address : (o.shipping_address || '');
+      const effComp = draft ? draft.shipping_complement : (o.shipping_complement || '');
+      const effPhone = draft ? draft.customer_phone : (o.customer_phone || '');
+      const effCity = draft ? draft.shipping_city : (o.shipping_city || '');
 
-    const currentComuna = o.shipping_city || '';
-    const isKnown = allComunas.some(c => c.name.toLowerCase() === currentComuna.toLowerCase());
-    let optionsHtml = '';
-    if (currentComuna && !isKnown) {
-      optionsHtml += `<option value="${esc(currentComuna)}" selected>${esc(currentComuna)} (No válida/Sin Cobertura RM)</option>`;
-    }
-    optionsHtml += allComunas.map(c => 
-      `<option value="${esc(c.name)}" ${c.name.toLowerCase() === currentComuna.toLowerCase() ? 'selected' : ''}>${esc(c.name)} ${c.hasAlpha ? '(RM Cobertura OK)' : '(Sin Cobertura RM)'}</option>`
-    ).join('');
+      const cleanPhone = String(effPhone || '').replace(/[^\d]/g, '');
+      const isPhoneMissing = !effPhone || effPhone.trim() === '' || cleanPhone.length < 6;
+      const isComunaInvalid = !window.isAlphaComunaExact(effCity);
+      const addrVal = draft && typeof window.evaluateOrderAddressLocal === 'function'
+        ? window.evaluateOrderAddressLocal({ ...o, shipping_address: effAddr, shipping_complement: effComp, shipping_city: effCity })
+        : evalAddressForOrder(o);
+      const isAddrInvalid = addrVal && addrVal.status === 'invalid';
+      if (!draft && addrVal && addrVal.suggestion) {
+        suggestionsByOrderId.set(String(o.id), addrVal.suggestion);
+      }
 
-    const addrIssuesHtml = isAddrInvalid && (addrVal.issues || []).length > 0
-      ? `<div class="swal-addr-issue-hint" style="font-size: 0.69rem; color: #dc2626; margin-top: 3px; line-height: 1.25;">${(addrVal.issues || []).map(i => esc(i.message)).join(' · ')}</div>`
-      : '<div class="swal-addr-issue-hint" style="font-size: 0.69rem; color: #059669; margin-top: 3px;"></div>';
+      const phoneStyle = isPhoneMissing ? 'border: 1.5px solid var(--color-danger); background: rgba(239, 68, 68, 0.05);' : '';
+      const comunaStyle = isComunaInvalid ? 'border: 1.5px solid var(--color-danger); background: rgba(239, 68, 68, 0.05);' : '';
+      const addrStyle = isAddrInvalid ? 'border: 1.5px solid var(--color-danger); background: rgba(239, 68, 68, 0.05);' : 'border: 1.5px solid #10b981;';
 
-    const sugBtnHtml = (addrVal?.suggestion?.shipping_address)
-      ? `<button type="button" class="swal-alpha-apply-sug" data-order-id="${o.id}" style="margin-top: 4px; background: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; border-radius: 5px; padding: 2px 6px; font-size: 0.68rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;" title="Aplicar sugerencia: ${esc(addrVal.suggestion.shipping_address)}"><i class="ri-sparkling-2-fill"></i> Usar sugerencia</button>`
-      : '';
+      const currentComuna = effCity || '';
+      const isKnown = allComunas.some(c => c.name.toLowerCase() === currentComuna.toLowerCase());
+      let optionsHtml = '';
+      if (currentComuna && !isKnown) {
+        optionsHtml += `<option value="${esc(currentComuna)}" selected>${esc(currentComuna)} (No válida/Sin Cobertura RM)</option>`;
+      }
+      optionsHtml += allComunas.map(c => 
+        `<option value="${esc(c.name)}" ${c.name.toLowerCase() === currentComuna.toLowerCase() ? 'selected' : ''}>${esc(c.name)} ${c.hasAlpha ? '(RM Cobertura OK)' : '(Sin Cobertura RM)'}</option>`
+      ).join('');
 
-    tableRowsHtml += `
-      <tr class="swal-validation-row" data-order-id="${o.id}" style="border-bottom: 1px solid var(--color-border); transition: opacity 0.15s, background-color 0.15s;">
-        <td style="padding: 0.45rem; font-weight: 700; color: var(--color-text-main); font-size: 0.8rem; vertical-align: top; white-space: nowrap;">
-          <div style="display: flex; align-items: center; gap: 0.35rem;">
-            <span class="swal-order-ref-label">${esc(o.external_order_number || o.id.split('-')[0])}</span>
+      const addrIssuesHtml = isAddrInvalid && (addrVal.issues || []).length > 0
+        ? `<div class="swal-addr-issue-hint" style="font-size: 0.69rem; color: #dc2626; margin-top: 3px; line-height: 1.25;">${(addrVal.issues || []).map(i => esc(i.message)).join(' · ')}</div>`
+        : '<div class="swal-addr-issue-hint" style="font-size: 0.69rem; color: #059669; margin-top: 3px;">✓ Dirección válida</div>';
+
+      const sugForBtn = suggestionsByOrderId.get(String(o.id));
+      const sugBtnHtml = (sugForBtn?.shipping_address)
+        ? `<button type="button" class="swal-alpha-apply-sug" data-order-id="${o.id}" style="margin-top: 2px; background: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; border-radius: 5px; padding: 2px 6px; font-size: 0.68rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;" title="Aplicar sugerencia: ${esc(sugForBtn.shipping_address)}"><i class="ri-sparkling-2-fill"></i> Usar sugerencia</button>`
+        : '';
+
+      const stoxInfo = typeof window.getOrderStoxContactInfo === 'function' ? window.getOrderStoxContactInfo(o) : null;
+      const stoxContacted = Boolean(stoxInfo && stoxInfo.contacted);
+      const stoxReplied = Boolean(stoxInfo && stoxInfo.hasReply);
+      const stoxBtnBg = stoxReplied ? 'rgba(16, 185, 129, 0.22)' : (stoxContacted ? 'rgba(20, 184, 166, 0.14)' : 'rgba(16, 185, 129, 0.1)');
+      const stoxBtnColor = stoxReplied ? '#047857' : (stoxContacted ? '#0f766e' : '#059669');
+      const stoxBtnLabel = stoxReplied ? 'Stox · Respondió' : (stoxContacted ? 'Contactado Stox' : 'Contacto Stox');
+      const stoxBtnIcon = stoxReplied ? 'ri-chat-check-fill' : (stoxContacted ? 'ri-checkbox-circle-fill' : 'ri-message-3-fill');
+      const stoxBtnHtml = typeof window.openStoxControlTowerMessageModal === 'function'
+        ? `<button type="button" class="swal-alpha-stox-btn" data-order-id="${o.id}" style="background: ${stoxBtnBg}; color: ${stoxBtnColor}; border: 1px solid #10b981; border-radius: 5px; padding: 2px 7px; font-size: 0.68rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;" title="Contactar al destinatario por WhatsApp o Correo vía Stox sin perder tus cambios en esta ventana"><i class="${stoxBtnIcon}" style="color: #10b981;"></i> ${stoxBtnLabel}</button>`
+        : '';
+
+      tableRowsHtml += `
+        <tr class="swal-validation-row" data-order-id="${o.id}" style="border-bottom: 1px solid var(--color-border); transition: opacity 0.15s, background-color 0.15s;">
+          <td style="padding: 0.45rem; font-weight: 700; color: var(--color-text-main); font-size: 0.8rem; vertical-align: top; white-space: nowrap;">
+            <div style="display: flex; align-items: center; gap: 0.35rem;">
+              <span class="swal-order-ref-label">${esc(o.external_order_number || o.id.split('-')[0])}</span>
+            </div>
+            <div class="swal-discarded-badge" style="display: none; margin-top: 3px;">
+              <span style="display: inline-flex; align-items: center; gap: 2px; background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; border-radius: 4px; padding: 1px 5px; font-size: 0.65rem; font-weight: 800;">DESCARTADO</span>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 4px; align-items: flex-start;">
+              ${sugBtnHtml}
+              ${stoxBtnHtml}
+              <button type="button" class="swal-alpha-discard-btn" data-order-id="${o.id}" style="background: #fff1f2; color: #be123c; border: 1px solid #fda4af; border-radius: 5px; padding: 2px 7px; font-size: 0.68rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;" title="Descartar este pedido para no generar su etiqueta ahora y continuar solo con los demás">
+                <i class="ri-close-circle-line"></i> Descartar
+              </button>
+            </div>
+          </td>
+          <td style="padding: 0.45rem; vertical-align: top; min-width: 240px;">
+            <input type="text" class="swal-order-address" value="${esc(effAddr)}" placeholder="Calle y numeración" style="width: 100%; padding: 0.32rem 0.4rem; font-size: 0.78rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); color: var(--color-text-main); background: var(--color-surface); box-sizing: border-box; ${addrStyle}">
+            <div style="display: flex; gap: 4px; margin-top: 4px;">
+              <input type="text" class="swal-order-complement" value="${esc(effComp)}" placeholder="Complemento (Depto/Casa)" style="flex: 1; padding: 0.28rem 0.4rem; font-size: 0.74rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); color: var(--color-text-main); background: var(--color-surface); box-sizing: border-box;">
+              <button type="button" class="swal-alpha-swap-addr" title="Intercambiar Dirección y Complemento" style="padding: 0.24rem 0.42rem; font-size: 0.74rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); cursor: pointer;"><i class="ri-arrow-up-down-line"></i></button>
+            </div>
+            ${addrIssuesHtml}
+          </td>
+          <td style="padding: 0.45rem; vertical-align: top; width: 135px;">
+            <input type="text" class="swal-order-phone" value="${esc(effPhone)}" placeholder="Ej: +56912345678" style="width: 100%; padding: 0.32rem 0.4rem; font-size: 0.78rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); color: var(--color-text-main); background: var(--color-surface); box-sizing: border-box; ${phoneStyle}">
+          </td>
+          <td style="padding: 0.45rem; vertical-align: top; width: 175px;">
+            <select class="swal-order-comuna" style="width: 100%; padding: 0.32rem; font-size: 0.78rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); color: var(--color-text-main); background: var(--color-surface); box-sizing: border-box; ${comunaStyle}">
+              ${optionsHtml}
+            </select>
+          </td>
+        </tr>
+      `;
+    });
+
+    return `
+      <div style="text-align: left;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.75rem; flex-wrap: wrap;">
+          <p style="font-size: 0.83rem; line-height: 1.4; color: var(--color-text-muted); margin: 0; flex: 1; min-width: 260px;">
+            Se detectaron errores de <strong>dirección, teléfono o comuna</strong> en <strong>${invalidOrders.length}</strong> pedido(s)${alreadyValidCount > 0 ? ` (los otros <strong>${alreadyValidCount}</strong> están OK)` : ''}. Corrígelos, contáctalos vía <strong>Stox</strong> o <strong>descártalos</strong> para generar etiquetas solo de los demás:
+          </p>
+          <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+            ${alreadyValidCount > 0 ? `
+              <button type="button" id="btn-swal-alpha-discard-all-invalid" class="btn btn-sm" style="background: #fff7ed; color: #c2410c; border: 1px solid #fdba74; padding: 0.3rem 0.65rem; font-size: 0.74rem; font-weight: 700; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem;" title="Descarta todos los pedidos con error y continúa de inmediato solo con los ${alreadyValidCount} pedidos válidos">
+                <i class="ri-skip-forward-line"></i> Descartar estos ${invalidOrders.length} y seguir con ${alreadyValidCount}
+              </button>
+            ` : ''}
+            ${typeof window.verifyOrderAddressWithAI === 'function' ? `
+              <button type="button" id="btn-swal-alpha-ai-fix" class="btn btn-sm" style="background: linear-gradient(135deg, #7c3aed, #2563eb); color: #ffffff; border: none; padding: 0.3rem 0.65rem; font-size: 0.74rem; font-weight: 700; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.28rem;">
+                <i class="ri-sparkling-2-fill"></i> Auto-analizar con IA + Mapa
+              </button>
+            ` : ''}
           </div>
-          <div class="swal-discarded-badge" style="display: none; margin-top: 3px;">
-            <span style="display: inline-flex; align-items: center; gap: 2px; background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; border-radius: 4px; padding: 1px 5px; font-size: 0.65rem; font-weight: 800;">DESCARTADO</span>
-          </div>
-          <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 4px; align-items: flex-start;">
-            ${sugBtnHtml}
-            <button type="button" class="swal-alpha-discard-btn" data-order-id="${o.id}" style="background: #fff1f2; color: #be123c; border: 1px solid #fda4af; border-radius: 5px; padding: 2px 7px; font-size: 0.68rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;" title="Descartar este pedido para no generar su etiqueta ahora y continuar solo con los demás">
-              <i class="ri-close-circle-line"></i> Descartar
-            </button>
-          </div>
-        </td>
-        <td style="padding: 0.45rem; vertical-align: top; min-width: 240px;">
-          <input type="text" class="swal-order-address" value="${esc(o.shipping_address || '')}" placeholder="Calle y numeración" style="width: 100%; padding: 0.32rem 0.4rem; font-size: 0.78rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); color: var(--color-text-main); background: var(--color-surface); box-sizing: border-box; ${addrStyle}">
-          <div style="display: flex; gap: 4px; margin-top: 4px;">
-            <input type="text" class="swal-order-complement" value="${esc(o.shipping_complement || '')}" placeholder="Complemento (Depto/Casa)" style="flex: 1; padding: 0.28rem 0.4rem; font-size: 0.74rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); color: var(--color-text-main); background: var(--color-surface); box-sizing: border-box;">
-            <button type="button" class="swal-alpha-swap-addr" title="Intercambiar Dirección y Complemento" style="padding: 0.24rem 0.42rem; font-size: 0.74rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); cursor: pointer;"><i class="ri-arrow-up-down-line"></i></button>
-          </div>
-          ${addrIssuesHtml}
-        </td>
-        <td style="padding: 0.45rem; vertical-align: top; width: 135px;">
-          <input type="text" class="swal-order-phone" value="${esc(o.customer_phone || '')}" placeholder="Ej: +56912345678" style="width: 100%; padding: 0.32rem 0.4rem; font-size: 0.78rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); color: var(--color-text-main); background: var(--color-surface); box-sizing: border-box; ${phoneStyle}">
-        </td>
-        <td style="padding: 0.45rem; vertical-align: top; width: 175px;">
-          <select class="swal-order-comuna" style="width: 100%; padding: 0.32rem; font-size: 0.78rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border); color: var(--color-text-main); background: var(--color-surface); box-sizing: border-box; ${comunaStyle}">
-            ${optionsHtml}
-          </select>
-        </td>
-      </tr>
-    `;
-  });
-
-  const htmlContent = `
-    <div style="text-align: left;">
-      <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.75rem; flex-wrap: wrap;">
-        <p style="font-size: 0.83rem; line-height: 1.4; color: var(--color-text-muted); margin: 0; flex: 1; min-width: 260px;">
-          Se detectaron errores de <strong>dirección, teléfono o comuna</strong> en <strong>${invalidOrders.length}</strong> pedido(s)${alreadyValidCount > 0 ? ` (los otros <strong>${alreadyValidCount}</strong> están OK)` : ''}. Corrígelos o <strong>descártalos</strong> para generar etiquetas solo de los demás:
-        </p>
-        <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
-          ${alreadyValidCount > 0 ? `
-            <button type="button" id="btn-swal-alpha-discard-all-invalid" class="btn btn-sm" style="background: #fff7ed; color: #c2410c; border: 1px solid #fdba74; padding: 0.3rem 0.65rem; font-size: 0.74rem; font-weight: 700; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem;" title="Descarta todos los pedidos con error y continúa de inmediato solo con los ${alreadyValidCount} pedidos válidos">
-              <i class="ri-skip-forward-line"></i> Descartar estos ${invalidOrders.length} y seguir con ${alreadyValidCount}
-            </button>
-          ` : ''}
-          ${typeof window.verifyOrderAddressWithAI === 'function' ? `
-            <button type="button" id="btn-swal-alpha-ai-fix" class="btn btn-sm" style="background: linear-gradient(135deg, #7c3aed, #2563eb); color: #ffffff; border: none; padding: 0.3rem 0.65rem; font-size: 0.74rem; font-weight: 700; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.28rem;">
-              <i class="ri-sparkling-2-fill"></i> Auto-analizar con IA + Mapa
-            </button>
-          ` : ''}
+        </div>
+        <div id="swal-alpha-discard-summary" style="display: none; margin-bottom: 0.6rem; padding: 0.45rem 0.7rem; background: #fff1f2; border: 1px solid #fda4af; border-radius: 6px; font-size: 0.78rem; color: #9f1239; font-weight: 600;"></div>
+        <div style="max-height: 380px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: 8px;">
+          <table style="width: 100%; border-collapse: collapse; text-align: left;">
+            <thead style="position: sticky; top: 0; background: var(--color-bg, #f8fafc); z-index: 2;">
+              <tr style="border-bottom: 2px solid var(--color-border); font-size: 0.72rem; text-transform: uppercase; color: var(--color-text-muted);">
+                <th style="padding: 0.45rem;">Pedido</th>
+                <th style="padding: 0.45rem;">Dirección y Complemento</th>
+                <th style="padding: 0.45rem;">Teléfono</th>
+                <th style="padding: 0.45rem;">Comuna</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${tableRowsHtml}
+            </tbody>
+          </table>
         </div>
       </div>
-      <div id="swal-alpha-discard-summary" style="display: none; margin-bottom: 0.6rem; padding: 0.45rem 0.7rem; background: #fff1f2; border: 1px solid #fda4af; border-radius: 6px; font-size: 0.78rem; color: #9f1239; font-weight: 600;"></div>
-      <div style="max-height: 380px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: 8px;">
-        <table style="width: 100%; border-collapse: collapse; text-align: left;">
-          <thead style="position: sticky; top: 0; background: var(--color-bg, #f8fafc); z-index: 2;">
-            <tr style="border-bottom: 2px solid var(--color-border); font-size: 0.72rem; text-transform: uppercase; color: var(--color-text-muted);">
-              <th style="padding: 0.45rem;">Pedido</th>
-              <th style="padding: 0.45rem;">Dirección y Complemento</th>
-              <th style="padding: 0.45rem;">Teléfono</th>
-              <th style="padding: 0.45rem;">Comuna</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${tableRowsHtml}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  `;
+    `;
+  };
 
   let quickSkipAllInvalid = false;
+  let pendingStoxOrderId = null;
+  let modalResult = null;
+  let isConfirmed = false;
 
-  const { value: modalResult, isConfirmed } = await Swal.fire({
-    title: 'Validación Previa de Despacho y Direcciones',
-    html: htmlContent,
-    width: '940px',
-    showCancelButton: true,
-    confirmButtonText: `Guardar y Continuar (${inputOrderIds.length})`,
-    cancelButtonText: 'Cancelar',
-    confirmButtonColor: '#7117eb',
-    customClass: {
-      popup: 'dark-sweet-alert'
-    },
-    didOpen: () => {
-      const updateConfirmAndSummary = () => {
-        const remainingCount = inputOrderIds.length - discardedIds.size;
-        const confirmBtn = Swal.getConfirmButton();
-        const summaryEl = document.getElementById('swal-alpha-discard-summary');
+  while (true) {
+    pendingStoxOrderId = null;
+    quickSkipAllInvalid = false;
 
-        if (confirmBtn) {
-          if (remainingCount <= 0) {
-            confirmBtn.innerHTML = 'Sin pedidos para emitir (0)';
-          } else if (discardedIds.size > 0) {
-            const activeFixedRows = invalidOrders.length - discardedIds.size;
-            confirmBtn.innerHTML = activeFixedRows > 0
-              ? `Guardar y Continuar con ${remainingCount} pedido(s)`
-              : `Continuar solo con los ${remainingCount} pedido(s) válidos`;
-          } else {
-            confirmBtn.innerHTML = `Guardar y Continuar (${remainingCount})`;
-          }
-        }
-
-        if (summaryEl) {
-          if (discardedIds.size > 0) {
-            summaryEl.style.display = 'block';
-            summaryEl.innerHTML = `<i class="ri-information-line"></i> Se descartarán <strong>${discardedIds.size}</strong> pedido(s) de esta generación de etiquetas. Se procesarán únicamente <strong>${remainingCount}</strong> pedido(s).`;
-          } else {
-            summaryEl.style.display = 'none';
-          }
-        }
-      };
-
-      const setRowDiscardedState = (row, oid, isDiscarded) => {
-        const addrInput = row.querySelector('.swal-order-address');
-        const compInput = row.querySelector('.swal-order-complement');
-        const phoneInput = row.querySelector('.swal-order-phone');
-        const comunaSelect = row.querySelector('.swal-order-comuna');
-        const swapBtn = row.querySelector('.swal-alpha-swap-addr');
-        const sugBtn = row.querySelector('.swal-alpha-apply-sug');
-        const discardBtn = row.querySelector('.swal-alpha-discard-btn');
-        const badgeEl = row.querySelector('.swal-discarded-badge');
-        const refLabel = row.querySelector('.swal-order-ref-label');
-
-        if (isDiscarded) {
-          discardedIds.add(String(oid));
-          row.style.opacity = '0.52';
-          row.style.backgroundColor = 'rgba(244, 63, 94, 0.05)';
-          if (refLabel) refLabel.style.textDecoration = 'line-through';
-          if (badgeEl) badgeEl.style.display = 'block';
-          [addrInput, compInput, phoneInput, comunaSelect, swapBtn, sugBtn].forEach(el => {
-            if (el) el.disabled = true;
+    const swalRes = await Swal.fire({
+      title: 'Validación Previa de Despacho y Direcciones',
+      html: buildModalHtml(),
+      width: '960px',
+      showCancelButton: true,
+      confirmButtonText: `Guardar y Continuar (${inputOrderIds.length - discardedIds.size})`,
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#7117eb',
+      customClass: {
+        popup: 'dark-sweet-alert'
+      },
+      didOpen: () => {
+        const snapshotCurrentRowsToDraft = () => {
+          document.querySelectorAll('.swal-validation-row').forEach(r => {
+            const id = r.getAttribute('data-order-id');
+            if (!id) return;
+            draftRows.set(String(id), {
+              shipping_address: r.querySelector('.swal-order-address')?.value ?? '',
+              shipping_complement: r.querySelector('.swal-order-complement')?.value ?? '',
+              customer_phone: r.querySelector('.swal-order-phone')?.value ?? '',
+              shipping_city: r.querySelector('.swal-order-comuna')?.value ?? ''
+            });
           });
-          if (discardBtn) {
-            discardBtn.style.background = '#eff6ff';
-            discardBtn.style.color = '#1d4ed8';
-            discardBtn.style.borderColor = '#93c5fd';
-            discardBtn.innerHTML = '<i class="ri-arrow-go-back-line"></i> Re-incluir';
-            discardBtn.title = 'Volver a incluir este pedido en la generación de etiquetas';
-          }
-        } else {
-          discardedIds.delete(String(oid));
-          row.style.opacity = '1';
-          row.style.backgroundColor = '';
-          if (refLabel) refLabel.style.textDecoration = 'none';
-          if (badgeEl) badgeEl.style.display = 'none';
-          [addrInput, compInput, phoneInput, comunaSelect, swapBtn, sugBtn].forEach(el => {
-            if (el) el.disabled = false;
-          });
-          if (discardBtn) {
-            discardBtn.style.background = '#fff1f2';
-            discardBtn.style.color = '#be123c';
-            discardBtn.style.borderColor = '#fda4af';
-            discardBtn.innerHTML = '<i class="ri-close-circle-line"></i> Descartar';
-            discardBtn.title = 'Descartar este pedido para no generar su etiqueta ahora y continuar solo con los demás';
-          }
-        }
-        updateConfirmAndSummary();
-      };
+        };
 
-      document.querySelectorAll('.swal-validation-row').forEach(row => {
-        const oid = row.getAttribute('data-order-id');
-        const addrInput = row.querySelector('.swal-order-address');
-        const compInput = row.querySelector('.swal-order-complement');
-        const comunaSelect = row.querySelector('.swal-order-comuna');
-        const hintEl = row.querySelector('.swal-addr-issue-hint');
-        const swapBtn = row.querySelector('.swal-alpha-swap-addr');
-        const sugBtn = row.querySelector('.swal-alpha-apply-sug');
-        const discardBtn = row.querySelector('.swal-alpha-discard-btn');
-        const ordObj = invalidOrders.find(o => String(o.id) === String(oid));
+        const updateConfirmAndSummary = () => {
+          const remainingCount = inputOrderIds.length - discardedIds.size;
+          const confirmBtn = Swal.getConfirmButton();
+          const summaryEl = document.getElementById('swal-alpha-discard-summary');
 
-        const checkRowAddr = () => {
-          if (typeof window.evaluateOrderAddressLocal !== 'function') return;
-          const ev = window.evaluateOrderAddressLocal({
-            ...ordObj,
-            shipping_address: addrInput.value.trim(),
-            shipping_complement: compInput.value.trim(),
-            shipping_city: comunaSelect.value
-          });
-          if (ev.status === 'invalid') {
-            addrInput.style.border = '1.5px solid var(--color-danger)';
-            if (hintEl) {
-              hintEl.style.color = '#dc2626';
-              hintEl.textContent = (ev.issues || []).map(i => i.message).join(' · ');
+          if (confirmBtn) {
+            if (remainingCount <= 0) {
+              confirmBtn.innerHTML = 'Sin pedidos para emitir (0)';
+            } else if (discardedIds.size > 0) {
+              const activeFixedRows = invalidOrders.length - discardedIds.size;
+              confirmBtn.innerHTML = activeFixedRows > 0
+                ? `Guardar y Continuar con ${remainingCount} pedido(s)`
+                : `Continuar solo con los ${remainingCount} pedido(s) válidos`;
+            } else {
+              confirmBtn.innerHTML = `Guardar y Continuar (${remainingCount})`;
             }
-          } else {
-            addrInput.style.border = '1.5px solid #10b981';
-            if (hintEl) {
-              hintEl.style.color = '#059669';
-              hintEl.textContent = '✓ Dirección válida';
+          }
+
+          if (summaryEl) {
+            if (discardedIds.size > 0) {
+              summaryEl.style.display = 'block';
+              summaryEl.innerHTML = `<i class="ri-information-line"></i> Se descartarán <strong>${discardedIds.size}</strong> pedido(s) de esta generación de etiquetas. Se procesarán únicamente <strong>${remainingCount}</strong> pedido(s).`;
+            } else {
+              summaryEl.style.display = 'none';
             }
           }
         };
 
-        [addrInput, compInput, comunaSelect].forEach(el => {
-          if (el) el.addEventListener('input', checkRowAddr);
-          if (el && el.tagName === 'SELECT') el.addEventListener('change', checkRowAddr);
+        const setRowDiscardedState = (row, oid, isDiscarded) => {
+          const addrInput = row.querySelector('.swal-order-address');
+          const compInput = row.querySelector('.swal-order-complement');
+          const phoneInput = row.querySelector('.swal-order-phone');
+          const comunaSelect = row.querySelector('.swal-order-comuna');
+          const swapBtn = row.querySelector('.swal-alpha-swap-addr');
+          const sugBtn = row.querySelector('.swal-alpha-apply-sug');
+          const discardBtn = row.querySelector('.swal-alpha-discard-btn');
+          const badgeEl = row.querySelector('.swal-discarded-badge');
+          const refLabel = row.querySelector('.swal-order-ref-label');
+
+          if (isDiscarded) {
+            discardedIds.add(String(oid));
+            row.style.opacity = '0.62';
+            row.style.backgroundColor = 'rgba(244, 63, 94, 0.05)';
+            if (refLabel) refLabel.style.textDecoration = 'line-through';
+            if (badgeEl) badgeEl.style.display = 'block';
+            [addrInput, compInput, phoneInput, comunaSelect, swapBtn, sugBtn].forEach(el => {
+              if (el) el.disabled = true;
+            });
+            if (discardBtn) {
+              discardBtn.style.background = '#eff6ff';
+              discardBtn.style.color = '#1d4ed8';
+              discardBtn.style.borderColor = '#93c5fd';
+              discardBtn.innerHTML = '<i class="ri-arrow-go-back-line"></i> Re-incluir';
+              discardBtn.title = 'Volver a incluir este pedido en la generación de etiquetas';
+            }
+          } else {
+            discardedIds.delete(String(oid));
+            row.style.opacity = '1';
+            row.style.backgroundColor = '';
+            if (refLabel) refLabel.style.textDecoration = 'none';
+            if (badgeEl) badgeEl.style.display = 'none';
+            [addrInput, compInput, phoneInput, comunaSelect, swapBtn, sugBtn].forEach(el => {
+              if (el) el.disabled = false;
+            });
+            if (discardBtn) {
+              discardBtn.style.background = '#fff1f2';
+              discardBtn.style.color = '#be123c';
+              discardBtn.style.borderColor = '#fda4af';
+              discardBtn.innerHTML = '<i class="ri-close-circle-line"></i> Descartar';
+              discardBtn.title = 'Descartar este pedido para no generar su etiqueta ahora y continuar solo con los demás';
+            }
+          }
+          updateConfirmAndSummary();
+        };
+
+        document.querySelectorAll('.swal-validation-row').forEach(row => {
+          const oid = row.getAttribute('data-order-id');
+          const addrInput = row.querySelector('.swal-order-address');
+          const compInput = row.querySelector('.swal-order-complement');
+          const comunaSelect = row.querySelector('.swal-order-comuna');
+          const hintEl = row.querySelector('.swal-addr-issue-hint');
+          const swapBtn = row.querySelector('.swal-alpha-swap-addr');
+          const sugBtn = row.querySelector('.swal-alpha-apply-sug');
+          const stoxBtn = row.querySelector('.swal-alpha-stox-btn');
+          const discardBtn = row.querySelector('.swal-alpha-discard-btn');
+          const ordObj = invalidOrders.find(o => String(o.id) === String(oid));
+
+          const checkRowAddr = () => {
+            if (typeof window.evaluateOrderAddressLocal !== 'function') return;
+            const ev = window.evaluateOrderAddressLocal({
+              ...ordObj,
+              shipping_address: addrInput.value.trim(),
+              shipping_complement: compInput.value.trim(),
+              shipping_city: comunaSelect.value
+            });
+            if (ev.status === 'invalid') {
+              addrInput.style.border = '1.5px solid var(--color-danger)';
+              if (hintEl) {
+                hintEl.style.color = '#dc2626';
+                hintEl.textContent = (ev.issues || []).map(i => i.message).join(' · ');
+              }
+            } else {
+              addrInput.style.border = '1.5px solid #10b981';
+              if (hintEl) {
+                hintEl.style.color = '#059669';
+                hintEl.textContent = '✓ Dirección válida';
+              }
+            }
+          };
+
+          [addrInput, compInput, comunaSelect].forEach(el => {
+            if (el) el.addEventListener('input', checkRowAddr);
+            if (el && el.tagName === 'SELECT') el.addEventListener('change', checkRowAddr);
+          });
+
+          if (swapBtn) {
+            swapBtn.onclick = () => {
+              const tmp = addrInput.value;
+              addrInput.value = compInput.value;
+              compInput.value = tmp;
+              checkRowAddr();
+            };
+          }
+          if (sugBtn) {
+            sugBtn.onclick = () => {
+              const s = suggestionsByOrderId.get(String(oid));
+              if (!s) return;
+              if (s.shipping_address) addrInput.value = s.shipping_address;
+              compInput.value = s.shipping_complement || '';
+              if (s.shipping_city) {
+                const matchOpt = Array.from(comunaSelect.options).find(opt => opt.value.toLowerCase() === s.shipping_city.toLowerCase());
+                if (matchOpt) comunaSelect.value = matchOpt.value;
+              }
+              checkRowAddr();
+            };
+          }
+          if (stoxBtn) {
+            stoxBtn.onclick = () => {
+              snapshotCurrentRowsToDraft();
+              pendingStoxOrderId = oid;
+              Swal.close();
+            };
+          }
+          if (discardBtn) {
+            discardBtn.onclick = () => {
+              const currentlyDiscarded = discardedIds.has(String(oid));
+              setRowDiscardedState(row, oid, !currentlyDiscarded);
+            };
+          }
+
+          // Restaurar estado descartado si se reabrió tras volver desde Contacto Stox
+          if (discardedIds.has(String(oid))) {
+            setRowDiscardedState(row, oid, true);
+          }
         });
 
-        if (swapBtn) {
-          swapBtn.onclick = () => {
-            const tmp = addrInput.value;
-            addrInput.value = compInput.value;
-            compInput.value = tmp;
-            checkRowAddr();
-          };
-        }
-        if (sugBtn) {
-          sugBtn.onclick = () => {
-            const s = suggestionsByOrderId.get(String(oid));
-            if (!s) return;
-            if (s.shipping_address) addrInput.value = s.shipping_address;
-            compInput.value = s.shipping_complement || '';
-            if (s.shipping_city) {
-              const matchOpt = Array.from(comunaSelect.options).find(opt => opt.value.toLowerCase() === s.shipping_city.toLowerCase());
-              if (matchOpt) comunaSelect.value = matchOpt.value;
-            }
-            checkRowAddr();
-          };
-        }
-        if (discardBtn) {
-          discardBtn.onclick = () => {
-            const currentlyDiscarded = discardedIds.has(String(oid));
-            setRowDiscardedState(row, oid, !currentlyDiscarded);
-          };
-        }
-      });
+        updateConfirmAndSummary();
 
-      const discardAllBtn = document.getElementById('btn-swal-alpha-discard-all-invalid');
-      if (discardAllBtn) {
-        discardAllBtn.onclick = () => {
-          invalidOrders.forEach(o => discardedIds.add(String(o.id)));
-          quickSkipAllInvalid = true;
-          Swal.close();
-        };
-      }
+        const discardAllBtn = document.getElementById('btn-swal-alpha-discard-all-invalid');
+        if (discardAllBtn) {
+          discardAllBtn.onclick = () => {
+            invalidOrders.forEach(o => discardedIds.add(String(o.id)));
+            quickSkipAllInvalid = true;
+            Swal.close();
+          };
+        }
 
-      const aiBtn = document.getElementById('btn-swal-alpha-ai-fix');
-      if (aiBtn) {
-        aiBtn.onclick = async () => {
-          const origHtml = aiBtn.innerHTML;
-          aiBtn.disabled = true;
-          aiBtn.innerHTML = '<i class="ri-loader-4-line ri-spin"></i> Analizando IA + Mapa...';
-          let fixed = 0;
-          try {
-            const activeToAnalyze = invalidOrders.filter(o => !discardedIds.has(String(o.id))).slice(0, 25);
-            const resp = await window.fetchWmsEdgeFunction('validate-address', {
-              method: 'POST',
-              body: JSON.stringify({
-                orders: activeToAnalyze.map(o => ({
-                  orderId: o.id,
-                  shipping_address: o.shipping_address,
-                  shipping_complement: o.shipping_complement,
-                  shipping_city: o.shipping_city,
-                  categoria_entrega: o.categoria_entrega,
-                  operador: o.operador,
-                  shipping_method: o.shipping_method
-                })),
-                useAI: true,
-                useGeocode: true,
-                persist: true
-              })
-            });
-            (resp?.results || []).forEach(r => {
-              if (!r || !r.orderId || !r.suggestion?.shipping_address) return;
-              suggestionsByOrderId.set(String(r.orderId), r.suggestion);
-              if (r.suggestion.can_autofix || r.suggestion.confidence === 'high') {
-                const row = document.querySelector(`.swal-validation-row[data-order-id="${r.orderId}"]`);
-                if (!row || discardedIds.has(String(r.orderId))) return;
-                row.querySelector('.swal-order-address').value = r.suggestion.shipping_address;
-                row.querySelector('.swal-order-complement').value = r.suggestion.shipping_complement || '';
-                if (r.suggestion.shipping_city) {
-                  const sel = row.querySelector('.swal-order-comuna');
-                  const matchOpt = Array.from(sel.options).find(opt => opt.value.toLowerCase() === r.suggestion.shipping_city.toLowerCase());
-                  if (matchOpt) sel.value = matchOpt.value;
+        const aiBtn = document.getElementById('btn-swal-alpha-ai-fix');
+        if (aiBtn) {
+          aiBtn.onclick = async () => {
+            const origHtml = aiBtn.innerHTML;
+            aiBtn.disabled = true;
+            aiBtn.innerHTML = '<i class="ri-loader-4-line ri-spin"></i> Analizando IA + Mapa...';
+            let fixed = 0;
+            try {
+              const activeToAnalyze = invalidOrders.filter(o => !discardedIds.has(String(o.id))).slice(0, 25);
+              const resp = await window.fetchWmsEdgeFunction('validate-address', {
+                method: 'POST',
+                body: JSON.stringify({
+                  orders: activeToAnalyze.map(o => ({
+                    orderId: o.id,
+                    shipping_address: o.shipping_address,
+                    shipping_complement: o.shipping_complement,
+                    shipping_city: o.shipping_city,
+                    categoria_entrega: o.categoria_entrega,
+                    operador: o.operador,
+                    shipping_method: o.shipping_method
+                  })),
+                  useAI: true,
+                  useGeocode: true,
+                  persist: true
+                })
+              });
+              (resp?.results || []).forEach(r => {
+                if (!r || !r.orderId || !r.suggestion?.shipping_address) return;
+                suggestionsByOrderId.set(String(r.orderId), r.suggestion);
+                if (r.suggestion.can_autofix || r.suggestion.confidence === 'high') {
+                  const row = document.querySelector(`.swal-validation-row[data-order-id="${r.orderId}"]`);
+                  if (!row || discardedIds.has(String(r.orderId))) return;
+                  row.querySelector('.swal-order-address').value = r.suggestion.shipping_address;
+                  row.querySelector('.swal-order-complement').value = r.suggestion.shipping_complement || '';
+                  if (r.suggestion.shipping_city) {
+                    const sel = row.querySelector('.swal-order-comuna');
+                    const matchOpt = Array.from(sel.options).find(opt => opt.value.toLowerCase() === r.suggestion.shipping_city.toLowerCase());
+                    if (matchOpt) sel.value = matchOpt.value;
+                  }
+                  row.querySelector('.swal-order-address').dispatchEvent(new Event('input'));
+                  fixed++;
                 }
-                row.querySelector('.swal-order-address').dispatchEvent(new Event('input'));
-                fixed++;
-              }
-            });
-            aiBtn.innerHTML = `<i class="ri-checkbox-circle-fill"></i> IA completada (${fixed} auto-corregidas)`;
-          } catch (err) {
-            aiBtn.innerHTML = origHtml;
-            Swal.showValidationMessage('No se pudo conectar con IA/Mapa: ' + (err.message || err));
-          } finally {
-            aiBtn.disabled = false;
-          }
-        };
-      }
-    },
-    preConfirm: () => {
-      const remainingIds = inputOrderIds.filter(id => !discardedIds.has(String(id)));
-      if (remainingIds.length === 0) {
-        Swal.showValidationMessage('Has descartado todos los pedidos del lote. Re-incluye al menos uno o presiona Cancelar.');
-        return false;
-      }
-
-      const results = [];
-      const rows = document.querySelectorAll('.swal-validation-row');
-      let phoneError = false;
-      let addrError = false;
-
-      rows.forEach(row => {
-        const orderId = row.getAttribute('data-order-id');
-        if (discardedIds.has(String(orderId))) return; // No validar ni guardar pedidos descartados
-
-        const addressInput = row.querySelector('.swal-order-address');
-        const complementInput = row.querySelector('.swal-order-complement');
-        const phoneInput = row.querySelector('.swal-order-phone');
-        const comunaSelect = row.querySelector('.swal-order-comuna');
-        const ordObj = invalidOrders.find(o => String(o.id) === String(orderId));
-
-        if (phoneInput && comunaSelect && addressInput) {
-          const address = addressInput.value.trim();
-          const complement = complementInput ? complementInput.value.trim() : '';
-          const phone = phoneInput.value.trim();
-          const comuna = comunaSelect.value;
-          
-          const cleanPhone = phone.replace(/[^\d]/g, '');
-          if (!phone || cleanPhone.length < 6) {
-            phoneInput.style.border = '1.5px solid var(--color-danger)';
-            phoneInput.style.background = 'rgba(239, 68, 68, 0.08)';
-            phoneError = true;
-          } else {
-            phoneInput.style.border = '1px solid var(--color-border)';
-            phoneInput.style.background = 'var(--color-surface)';
-          }
-
-          const addrEv = typeof window.evaluateOrderAddressLocal === 'function'
-            ? window.evaluateOrderAddressLocal({ ...ordObj, shipping_address: address, shipping_complement: complement, shipping_city: comuna })
-            : { status: address ? 'valid' : 'invalid', issues: [], suggestion: null };
-
-          if (addrEv.status === 'invalid') {
-            addressInput.style.border = '1.5px solid var(--color-danger)';
-            addressInput.style.background = 'rgba(239, 68, 68, 0.08)';
-            addrError = true;
-          } else {
-            addressInput.style.border = '1px solid var(--color-border)';
-            addressInput.style.background = 'var(--color-surface)';
-          }
-
-          results.push({
-            id: orderId,
-            shipping_address: address,
-            shipping_complement: complement,
-            customer_phone: phone,
-            shipping_city: comuna,
-            addrEv
-          });
+              });
+              aiBtn.innerHTML = `<i class="ri-checkbox-circle-fill"></i> IA completada (${fixed} auto-corregidas)`;
+            } catch (err) {
+              aiBtn.innerHTML = origHtml;
+              Swal.showValidationMessage('No se pudo conectar con IA/Mapa: ' + (err.message || err));
+            } finally {
+              aiBtn.disabled = false;
+            }
+          };
         }
-      });
+      },
+      preConfirm: () => {
+        const remainingIds = inputOrderIds.filter(id => !discardedIds.has(String(id)));
+        if (remainingIds.length === 0) {
+          Swal.showValidationMessage('Has descartado todos los pedidos del lote. Re-incluye al menos uno o presiona Cancelar.');
+          return false;
+        }
 
-      if (addrError && phoneError) {
-        Swal.showValidationMessage('Corrige (o descarta) las direcciones y teléfonos marcados en rojo antes de continuar.');
-        return false;
+        const results = [];
+        const rows = document.querySelectorAll('.swal-validation-row');
+        let phoneError = false;
+        let addrError = false;
+
+        rows.forEach(row => {
+          const orderId = row.getAttribute('data-order-id');
+          if (discardedIds.has(String(orderId))) return; // No validar ni guardar pedidos descartados
+
+          const addressInput = row.querySelector('.swal-order-address');
+          const complementInput = row.querySelector('.swal-order-complement');
+          const phoneInput = row.querySelector('.swal-order-phone');
+          const comunaSelect = row.querySelector('.swal-order-comuna');
+          const ordObj = invalidOrders.find(o => String(o.id) === String(orderId));
+
+          if (phoneInput && comunaSelect && addressInput) {
+            const address = addressInput.value.trim();
+            const complement = complementInput ? complementInput.value.trim() : '';
+            const phone = phoneInput.value.trim();
+            const comuna = comunaSelect.value;
+            
+            const cleanPhone = phone.replace(/[^\d]/g, '');
+            if (!phone || cleanPhone.length < 6) {
+              phoneInput.style.border = '1.5px solid var(--color-danger)';
+              phoneInput.style.background = 'rgba(239, 68, 68, 0.08)';
+              phoneError = true;
+            } else {
+              phoneInput.style.border = '1px solid var(--color-border)';
+              phoneInput.style.background = 'var(--color-surface)';
+            }
+
+            const addrEv = typeof window.evaluateOrderAddressLocal === 'function'
+              ? window.evaluateOrderAddressLocal({ ...ordObj, shipping_address: address, shipping_complement: complement, shipping_city: comuna })
+              : { status: address ? 'valid' : 'invalid', issues: [], suggestion: null };
+
+            if (addrEv.status === 'invalid') {
+              addressInput.style.border = '1.5px solid var(--color-danger)';
+              addressInput.style.background = 'rgba(239, 68, 68, 0.08)';
+              addrError = true;
+            } else {
+              addressInput.style.border = '1px solid var(--color-border)';
+              addressInput.style.background = 'var(--color-surface)';
+            }
+
+            results.push({
+              id: orderId,
+              shipping_address: address,
+              shipping_complement: complement,
+              customer_phone: phone,
+              shipping_city: comuna,
+              addrEv
+            });
+          }
+        });
+
+        if (addrError && phoneError) {
+          Swal.showValidationMessage('Corrige (o descarta) las direcciones y teléfonos marcados en rojo antes de continuar.');
+          return false;
+        }
+        if (addrError) {
+          Swal.showValidationMessage('Todavía hay direcciones con error crítico sin corregir. Corrígelas o usa "Descartar" en esa fila para omitir ese pedido.');
+          return false;
+        }
+        if (phoneError) {
+          Swal.showValidationMessage('Todos los campos de teléfono marcados en rojo son obligatorios (o descarta ese pedido).');
+          return false;
+        }
+        return { updates: results, remainingIds };
       }
-      if (addrError) {
-        Swal.showValidationMessage('Todavía hay direcciones con error crítico sin corregir. Corrígelas o usa "Descartar" en esa fila para omitir ese pedido.');
-        return false;
-      }
-      if (phoneError) {
-        Swal.showValidationMessage('Todos los campos de teléfono marcados en rojo son obligatorios (o descarta ese pedido).');
-        return false;
-      }
-      return { updates: results, remainingIds };
+    });
+
+    if (pendingStoxOrderId && typeof window.openStoxControlTowerMessageModal === 'function') {
+      await window.openStoxControlTowerMessageModal(pendingStoxOrderId);
+      continue; // Reabrir automáticamente la Validación Previa conservando ediciones y descartes
     }
-  });
+
+    modalResult = swalRes.value;
+    isConfirmed = swalRes.isConfirmed;
+    break;
+  }
 
   if (quickSkipAllInvalid) {
     const remainingIds = inputOrderIds.filter(id => !discardedIds.has(String(id)));
@@ -18688,50 +18757,6 @@ async function renderAdminOrders() {
                 </div>
               </div>
 
-              <!-- Botón Split: Actualizar con modos -->
-              <div class="wms-refresh-split-btn wms-ctrl-split">
-                <button id="btn-wms-refresh-main" type="button" onclick="window.refreshWmsOrders(this, 'filtered')" class="wms-ctrl-btn" title="Actualización Rápida: Refresca pedidos aplicando los filtros activos y pestaña actual (< 1s)">
-                  <i class="ri-refresh-line wms-ctrl-icon--refresh" id="icon-wms-refresh-main"></i>
-                  <span>Actualizar</span>
-                </button>
-                <button id="btn-wms-refresh-toggle" type="button" onclick="window.toggleWmsRefreshMenu(event)" class="wms-ctrl-btn" title="Desplegar modos de actualización (Filtros, Página visible, Completo, Optiroute)" aria-label="Modos de actualización">
-                  <i class="ri-arrow-down-s-fill" id="wms-refresh-arrow-icon" style="font-size: 0.85rem; transition: transform 0.2s;"></i>
-                </button>
-                <div id="wms-refresh-dropdown-menu" class="wms-bulk-dropdown wms-bulk-dropdown--right" style="min-width: 295px;">
-                  <div class="wms-bulk-dropdown__section">Modos de actualización</div>
-                  <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsRefreshMenu(); window.refreshWmsOrders(document.getElementById('btn-wms-refresh-main'), 'filtered');">
-                    <i class="ri-flashlight-fill" style="color: #4f46e5;"></i>
-                    <span class="wms-bulk-dropdown__item-text">
-                      <span class="wms-bulk-dropdown__item-title">Actualizar Vista Filtrada</span>
-                      <span class="wms-bulk-dropdown__item-desc">Refresca rápido según filtros activos y pestaña actual (&lt; 1s).</span>
-                    </span>
-                    <span class="wms-bulk-dropdown__badge">Rápido</span>
-                  </button>
-                  <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsRefreshMenu(); window.refreshWmsOrders(document.getElementById('btn-wms-refresh-main'), 'page');">
-                    <i class="ri-file-list-3-line" style="color: #2563eb;"></i>
-                    <span class="wms-bulk-dropdown__item-text">
-                      <span class="wms-bulk-dropdown__item-title">Actualizar Solo Página Visible</span>
-                      <span class="wms-bulk-dropdown__item-desc">Consulta únicamente los pedidos mostrados en pantalla.</span>
-                    </span>
-                  </button>
-                  <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsRefreshMenu(); window.refreshWmsOrders(document.getElementById('btn-wms-refresh-main'), 'full');">
-                    <i class="ri-database-2-line" style="color: #d97706;"></i>
-                    <span class="wms-bulk-dropdown__item-text">
-                      <span class="wms-bulk-dropdown__item-title">Actualizar Todo el Rango (Completo)</span>
-                      <span class="wms-bulk-dropdown__item-desc">Descarga completa de todos los pedidos del período.</span>
-                    </span>
-                  </button>
-                  <div class="wms-bulk-dropdown__divider"></div>
-                  <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsRefreshMenu(); window.syncOptirouteRoutesManual(document.getElementById('btn-wms-refresh-main'));">
-                    <i class="ri-route-line" style="color: #10b981;"></i>
-                    <span class="wms-bulk-dropdown__item-text">
-                      <span class="wms-bulk-dropdown__item-title">Sincronizar Rutas Optiroute</span>
-                      <span class="wms-bulk-dropdown__item-desc">Consulta rutas y conductores asignados en vivo.</span>
-                    </span>
-                  </button>
-                </div>
-              </div>
-
               <!-- Gestionar Opciones -->
               <button type="button" onclick="window.manageWmsConfigOptions()" class="wms-ctrl-btn" title="Configurar opciones del gestor de pedidos">
                 <i class="ri-settings-3-line"></i>
@@ -18742,6 +18767,52 @@ async function renderAdminOrders() {
 
           <!-- Contenedor Contextual In-Place de Acciones Masivas (reemplaza la cabecera cuando hay selección) -->
           <div id="wms-bulk-actions-container" class="wms-control-panel-bar__bulk" style="display: none;"></div>
+
+          <!-- Botón Split Persistente: Actualizar (siempre visible, haya o no pedidos seleccionados) -->
+          <div class="wms-control-panel-bar__persistent">
+            <div class="wms-refresh-split-btn wms-ctrl-split">
+              <button id="btn-wms-refresh-main" type="button" onclick="window.refreshWmsOrders(this, 'filtered')" class="wms-ctrl-btn" title="Actualización Rápida: Refresca pedidos aplicando los filtros activos y pestaña actual (< 1s)">
+                <i class="ri-refresh-line wms-ctrl-icon--refresh" id="icon-wms-refresh-main"></i>
+                <span>Actualizar</span>
+              </button>
+              <button id="btn-wms-refresh-toggle" type="button" onclick="window.toggleWmsRefreshMenu(event)" class="wms-ctrl-btn" title="Desplegar modos de actualización (Filtros, Página visible, Completo, Optiroute)" aria-label="Modos de actualización">
+                <i class="ri-arrow-down-s-fill" id="wms-refresh-arrow-icon" style="font-size: 0.85rem; transition: transform 0.2s;"></i>
+              </button>
+              <div id="wms-refresh-dropdown-menu" class="wms-bulk-dropdown wms-bulk-dropdown--right" style="min-width: 295px;">
+                <div class="wms-bulk-dropdown__section">Modos de actualización</div>
+                <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsRefreshMenu(); window.refreshWmsOrders(document.getElementById('btn-wms-refresh-main'), 'filtered');">
+                  <i class="ri-flashlight-fill" style="color: #4f46e5;"></i>
+                  <span class="wms-bulk-dropdown__item-text">
+                    <span class="wms-bulk-dropdown__item-title">Actualizar Vista Filtrada</span>
+                    <span class="wms-bulk-dropdown__item-desc">Refresca rápido según filtros activos y pestaña actual (&lt; 1s).</span>
+                  </span>
+                  <span class="wms-bulk-dropdown__badge">Rápido</span>
+                </button>
+                <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsRefreshMenu(); window.refreshWmsOrders(document.getElementById('btn-wms-refresh-main'), 'page');">
+                  <i class="ri-file-list-3-line" style="color: #2563eb;"></i>
+                  <span class="wms-bulk-dropdown__item-text">
+                    <span class="wms-bulk-dropdown__item-title">Actualizar Solo Página Visible</span>
+                    <span class="wms-bulk-dropdown__item-desc">Consulta únicamente los pedidos mostrados en pantalla.</span>
+                  </span>
+                </button>
+                <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsRefreshMenu(); window.refreshWmsOrders(document.getElementById('btn-wms-refresh-main'), 'full');">
+                  <i class="ri-database-2-line" style="color: #d97706;"></i>
+                  <span class="wms-bulk-dropdown__item-text">
+                    <span class="wms-bulk-dropdown__item-title">Actualizar Todo el Rango (Completo)</span>
+                    <span class="wms-bulk-dropdown__item-desc">Descarga completa de todos los pedidos del período.</span>
+                  </span>
+                </button>
+                <div class="wms-bulk-dropdown__divider"></div>
+                <button type="button" class="wms-bulk-dropdown__item" onclick="window.closeWmsRefreshMenu(); window.syncOptirouteRoutesManual(document.getElementById('btn-wms-refresh-main'));">
+                  <i class="ri-route-line" style="color: #10b981;"></i>
+                  <span class="wms-bulk-dropdown__item-text">
+                    <span class="wms-bulk-dropdown__item-title">Sincronizar Rutas Optiroute</span>
+                    <span class="wms-bulk-dropdown__item-desc">Consulta rutas y conductores asignados en vivo.</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- Tabla de Pedidos Pegada al Panel -->
@@ -61533,17 +61604,27 @@ async function initNotifications(userId) {
     }
   });
 
-  // Helpers compartidos para Borradores de Comunicaciones (compatibles con RLS actual + migración status)
+  // Helpers compartidos para Borradores y Programaciones de Comunicaciones (compatibles con RLS actual + migración status)
   window.isCommDraft = function(row) {
     if (!row) return false;
     if (row.status === 'draft') return true;
     if (typeof row.target_role === 'string' && row.target_role.startsWith('draft:')) return true;
     return false;
   };
+  window.isCommScheduled = function(row) {
+    if (!row) return false;
+    if (row.status === 'scheduled' || row.status === 'publishing') return true;
+    if (typeof row.target_role === 'string' && row.target_role.startsWith('scheduled:')) return true;
+    return false;
+  };
+  window.isCommUnpublished = function(row) {
+    return window.isCommDraft(row) || window.isCommScheduled(row);
+  };
   window.getCommRealTargetRole = function(row) {
     const tr = String(row?.target_role || 'all');
     if (tr.startsWith('draft:individual:')) return 'individual';
     if (tr.startsWith('draft:')) return tr.slice('draft:'.length) || 'all';
+    if (tr.startsWith('scheduled:')) return tr.slice('scheduled:'.length) || 'all';
     return tr;
   };
   window.getCommDraftUserId = function(row) {
@@ -61554,6 +61635,9 @@ async function initNotifications(userId) {
   window.encodeDraftTargetRole = function(realRole, userId = null) {
     if (realRole === 'individual' && userId) return `draft:individual:${userId}`;
     return `draft:${realRole || 'all'}`;
+  };
+  window.encodeScheduledTargetRole = function(realRole) {
+    return `scheduled:${realRole || 'all'}`;
   };
   window.parseSystemBannerMeta = function(banner) {
     let working = String(banner?.content || '');
@@ -61579,7 +61663,7 @@ async function initNotifications(userId) {
         .limit(20);
 
       if (error) throw error;
-      const data = (rawData || []).filter(n => !window.isCommDraft(n)).slice(0, 10);
+      const data = (rawData || []).filter(n => !(window.isCommUnpublished ? window.isCommUnpublished(n) : window.isCommDraft(n))).slice(0, 10);
 
       if (!data || data.length === 0) {
         list.innerHTML = '<div style="padding: 1rem; text-align: center; color: var(--color-text-muted); font-size: 0.85rem;">No tienes notificaciones.</div>';
@@ -61938,7 +62022,7 @@ async function fetchAndRenderAdminMetrics(selectedCommerce) {
         }
       });
 
-      news = (newsRes?.data || []).filter(n => !(window.isCommDraft && window.isCommDraft(n)));
+      news = (newsRes?.data || []).filter(n => !(window.isCommUnpublished ? window.isCommUnpublished(n) : (window.isCommDraft && window.isCommDraft(n))));
 
       results = [{ data: productsMap, rawInv: activeInv || [], warehouses: warehousesRes?.data || [] }, ordRes || { data: [] }, intRes || { data: [] }, decRes || { data: [] }, manualOrdersRes || { data: [] }];
 
@@ -64795,7 +64879,7 @@ window.openStoxControlTowerMessageModal = async function(orderId = null, initial
         } catch (_) {}
       }
 
-      Swal.fire({
+      await Swal.fire({
         title: '¡Correo Enviado!',
         html: `
           <div style="font-size: 0.88rem; line-height: 1.5; text-align: left;">
@@ -64811,7 +64895,7 @@ window.openStoxControlTowerMessageModal = async function(orderId = null, initial
       });
     } catch (err) {
       console.error('[Stox Contact Email Error]:', err);
-      Swal.fire({
+      await Swal.fire({
         title: 'No se pudo enviar el correo',
         text: err.message || 'Verifica la conexión con el servicio de correo Brevo.',
         icon: 'error'
@@ -64929,7 +65013,7 @@ window.openStoxControlTowerMessageModal = async function(orderId = null, initial
       } catch (_) {}
     }
 
-    Swal.fire({
+    await Swal.fire({
       title: '¡Mensaje Enviado con Stox!',
       html: `
         <div style="font-size: 0.88rem; line-height: 1.5; text-align: left;">
@@ -64944,7 +65028,7 @@ window.openStoxControlTowerMessageModal = async function(orderId = null, initial
     });
   } catch (err) {
     console.error('[Stox Control Tower Error]:', err);
-    Swal.fire({
+    await Swal.fire({
       title: 'No se pudo enviar el mensaje',
       text: err.message || 'Verifica que el servicio de WhatsApp de Stox esté conectado.',
       icon: 'error'
@@ -65154,7 +65238,12 @@ window.checkAdminNewsPopup = async function(userId) {
 
     if (newsList && newsList.length > 0) {
       const latestNews = newsList.find(n => {
-        if (window.isCommDraft && window.isCommDraft(n)) return false;
+        if (window.isCommUnpublished ? window.isCommUnpublished(n) : (window.isCommDraft && window.isCommDraft(n))) return false;
+        const hasComs = Array.isArray(n.target_comercios) && n.target_comercios.length > 0;
+        const hasUids = Array.isArray(n.target_user_ids) && n.target_user_ids.length > 0;
+        if (hasComs || hasUids) {
+          return hasUids && n.target_user_ids.includes(userId);
+        }
         const target = n.target_role || 'all';
         return target === 'all' || target === 'admin';
       });
@@ -65776,7 +65865,33 @@ window.openSendNewsEmailModal = async function(newsItem) {
 
   // State
   let currentSelectionState = new Map(); // key: email, value: boolean
-  allRecipients.forEach(r => currentSelectionState.set(r.email, true));
+  const newsTargetComs = Array.isArray(newsItem?.target_comercios)
+    ? newsItem.target_comercios.map(c => String(c || '').trim().toUpperCase()).filter(Boolean)
+    : [];
+  const newsTargetUids = new Set(
+    Array.isArray(newsItem?.target_user_ids)
+      ? newsItem.target_user_ids.map(u => String(u || '').trim()).filter(Boolean)
+      : []
+  );
+  const hasNewsSpecificTargets = newsTargetComs.length > 0 || newsTargetUids.size > 0;
+  let targetUserEmailsSet = new Set();
+  if (newsTargetUids.size > 0 && Array.isArray(window._commsAudienceDirectory?.profiles)) {
+    window._commsAudienceDirectory.profiles.forEach(p => {
+      if (p?.id && newsTargetUids.has(String(p.id)) && p.email) {
+        targetUserEmailsSet.add(String(p.email).toLowerCase().trim());
+      }
+    });
+  }
+  allRecipients.forEach(r => {
+    if (!hasNewsSpecificTargets) {
+      currentSelectionState.set(r.email, true);
+    } else {
+      const matchEmail = targetUserEmailsSet.has(String(r.email || '').toLowerCase().trim());
+      const rTokens = String(r.comercio || '').toUpperCase().split(',').map(s => s.trim()).filter(Boolean);
+      const matchCom = newsTargetComs.length > 0 && rTokens.some(t => newsTargetComs.includes(t));
+      currentSelectionState.set(r.email, matchEmail || matchCom);
+    }
+  });
 
   function updateRecipientsUI() {
     const preset = document.getElementById('email-audience-preset').value;
@@ -66057,11 +66172,14 @@ async function renderNotificationsAdmin() {
   appContent.innerHTML = `
     <div style="margin-bottom: 1.25rem;">
       <h2 style="font-size: 1.75rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--color-text-main);">Notificaciones y Comunicaciones</h2>
-      <p style="color: var(--color-text-muted); font-size: 1rem; margin: 0;">Administra el mini blog de noticias, eventos del calendario, banners, pop-ups y notificaciones — con soporte completo de borradores antes de publicar.</p>
+      <p style="color: var(--color-text-muted); font-size: 1rem; margin: 0;">Administra el mini blog de noticias, eventos del calendario, banners, pop-ups y notificaciones — con soporte completo de borradores y envíos programados.</p>
     </div>
 
     <!-- Resumen Dinámico de Borradores Pendientes -->
-    <div id="admin-comms-drafts-summary-bar" style="display: none; margin-bottom: 1.5rem; background: linear-gradient(135deg, rgba(245, 158, 11, 0.14) 0%, rgba(217, 119, 6, 0.06) 100%); border: 1.5px solid rgba(245, 158, 11, 0.5); border-radius: var(--radius-lg); padding: 0.95rem 1.25rem;"></div>
+    <div id="admin-comms-drafts-summary-bar" style="display: none; margin-bottom: 1rem; background: linear-gradient(135deg, rgba(245, 158, 11, 0.14) 0%, rgba(217, 119, 6, 0.06) 100%); border: 1.5px solid rgba(245, 158, 11, 0.5); border-radius: var(--radius-lg); padding: 0.95rem 1.25rem;"></div>
+
+    <!-- Resumen Dinámico de Publicaciones Programadas -->
+    <div id="admin-comms-scheduled-summary-bar" style="display: none; margin-bottom: 1.5rem; background: linear-gradient(135deg, rgba(99, 102, 241, 0.13) 0%, rgba(139, 92, 246, 0.06) 100%); border: 1.5px solid rgba(99, 102, 241, 0.45); border-radius: var(--radius-lg); padding: 0.95rem 1.25rem;"></div>
 
     <div class="dashboard-grid">
       <!-- Gestión de Noticias 2.0 (Mini Blog) -->
@@ -66102,9 +66220,13 @@ async function renderNotificationsAdmin() {
                     <option value="all">Todos los usuarios</option>
                     <option value="client">Solo Clientes</option>
                     <option value="admin">Solo Administradores</option>
+                    <option value="custom">🎯 Marcar destinatarios específicos (Comercios / Usuarios)...</option>
                   </select>
                 </div>
               </div>
+
+              <!-- Selector inline de destinatarios específicos para Noticias -->
+              <div id="news-custom-targets-box" style="display: none; margin-bottom: 1rem;"></div>
 
               <!-- Imagen de Portada -->
               <div class="form-group">
@@ -66150,11 +66272,105 @@ async function renderNotificationsAdmin() {
               </div>
 
               <!-- Web Push Broadcast Checkbox -->
-              <div class="form-group" style="display: flex; align-items: center; gap: 0.5rem; background: rgba(16, 185, 129, 0.06); padding: 0.65rem 0.85rem; border-radius: var(--radius-md); border: 1px solid rgba(16, 185, 129, 0.25); margin-bottom: 1rem;">
+              <div class="form-group" style="display: flex; align-items: center; gap: 0.5rem; background: rgba(16, 185, 129, 0.06); padding: 0.65rem 0.85rem; border-radius: var(--radius-md); border: 1px solid rgba(16, 185, 129, 0.25); margin-bottom: 0.75rem;">
                 <input type="checkbox" id="news-notify-push" style="cursor: pointer; width: 18px; height: 18px;">
                 <label for="news-notify-push" style="cursor: pointer; font-size: 0.875rem; font-weight: 600; color: var(--color-success, #059669); display: flex; align-items: center; gap: 0.35rem; margin: 0;">
                   <i class="ri-notification-badge-line" style="font-size: 1.05rem;"></i> Enviar también como aviso Push al dispositivo (PWA)
                 </label>
+              </div>
+
+              <!-- Inbox Notification Checkbox -->
+              <div class="form-group" style="display: flex; align-items: center; gap: 0.5rem; background: rgba(245, 158, 11, 0.07); padding: 0.65rem 0.85rem; border-radius: var(--radius-md); border: 1px solid rgba(245, 158, 11, 0.28); margin-bottom: 0.75rem;">
+                <input type="checkbox" id="news-notify-inbox" style="cursor: pointer; width: 18px; height: 18px;">
+                <label for="news-notify-inbox" style="cursor: pointer; font-size: 0.875rem; font-weight: 600; color: #b45309; display: flex; align-items: center; gap: 0.35rem; margin: 0;">
+                  <i class="ri-notification-3-line" style="font-size: 1.05rem;"></i> Enviar también notificación al Inbox (campanita del WMS) al publicar
+                </label>
+              </div>
+
+              <!-- Programación de Publicación y Envío Automático -->
+              <div id="news-schedule-box" class="form-group" style="background: linear-gradient(135deg, rgba(99, 102, 241, 0.08) 0%, rgba(139, 92, 246, 0.04) 100%); padding: 0.75rem 0.9rem; border-radius: var(--radius-md); border: 1.5px solid rgba(99, 102, 241, 0.3); margin-bottom: 1rem;">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
+                  <label for="news-schedule-enabled" style="cursor: pointer; font-size: 0.875rem; font-weight: 700; color: #4f46e5; display: flex; align-items: center; gap: 0.45rem; margin: 0;">
+                    <input type="checkbox" id="news-schedule-enabled" style="cursor: pointer; width: 18px; height: 18px;">
+                    <i class="ri-calendar-schedule-line" style="font-size: 1.1rem;"></i> Programar fecha y hora de publicación y envío automático
+                  </label>
+                  <span style="font-size: 0.7rem; background: rgba(99, 102, 241, 0.14); color: #4338ca; padding: 0.14rem 0.52rem; border-radius: 999px; font-weight: 700;">
+                    Ejecución automática 24/7
+                  </span>
+                </div>
+
+                <div id="news-schedule-details" style="display: none; margin-top: 0.8rem; padding-top: 0.8rem; border-top: 1px dashed rgba(99, 102, 241, 0.32);">
+                  <div style="display: grid; grid-template-columns: 1fr; gap: 0.65rem;">
+                    <div>
+                      <label class="form-label" style="font-weight: 600; font-size: 0.82rem; color: var(--color-text-main); margin-bottom: 0.3rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.35rem;">
+                        <span><i class="ri-time-line" style="color: #4f46e5;"></i> Fecha y hora de publicación</span>
+                        <span id="news-schedule-tz-label" style="font-size: 0.72rem; color: var(--color-text-muted); font-weight: 500;"></span>
+                      </label>
+                      <input type="datetime-local" id="news-scheduled-at" class="form-input" style="font-size: 0.875rem;">
+                      <div style="display: flex; gap: 0.35rem; flex-wrap: wrap; margin-top: 0.45rem;">
+                        <button type="button" class="btn btn-outline btn-sm news-schedule-quick-btn" data-preset="plus30m" style="font-size: 0.72rem; padding: 0.18rem 0.5rem;">+30 min</button>
+                        <button type="button" class="btn btn-outline btn-sm news-schedule-quick-btn" data-preset="plus1h" style="font-size: 0.72rem; padding: 0.18rem 0.5rem;">+1 hora</button>
+                        <button type="button" class="btn btn-outline btn-sm news-schedule-quick-btn" data-preset="tomorrow9" style="font-size: 0.72rem; padding: 0.18rem 0.5rem;">Mañana 09:00</button>
+                        <button type="button" class="btn btn-outline btn-sm news-schedule-quick-btn" data-preset="tomorrow10" style="font-size: 0.72rem; padding: 0.18rem 0.5rem;">Mañana 10:00</button>
+                        <button type="button" class="btn btn-outline btn-sm news-schedule-quick-btn" data-preset="nextMonday9" style="font-size: 0.72rem; padding: 0.18rem 0.5rem;">Lunes 09:00</button>
+                      </div>
+                    </div>
+
+                    <!-- Configuración del correo Brevo cuando el envío es programado -->
+                    <div id="news-schedule-email-config" style="display: none; background: var(--color-surface); border: 1px solid rgba(37, 99, 235, 0.25); border-radius: var(--radius-md); padding: 0.75rem;">
+                      <div style="font-size: 0.8rem; font-weight: 700; color: var(--color-primary); margin-bottom: 0.55rem; display: flex; align-items: center; gap: 0.35rem;">
+                        <i class="ri-mail-settings-line"></i> Configuración del Correo Programado (Brevo · info@stocka.cl)
+                      </div>
+                      <div class="form-group" style="margin-bottom: 0.55rem;">
+                        <label class="form-label" style="font-size: 0.78rem; font-weight: 600; margin-bottom: 0.2rem;">Asunto del Correo (opcional, vacío usa título automático)</label>
+                        <input type="text" id="news-schedule-email-subject" class="form-input" placeholder="[STOCKA WMS] Categoría: Título de la noticia" style="font-size: 0.82rem; height: 34px;">
+                      </div>
+                      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.55rem; align-items: end;">
+                        <div class="form-group" style="margin-bottom: 0;">
+                          <label class="form-label" style="font-size: 0.78rem; font-weight: 600; margin-bottom: 0.2rem;">Audiencia del Correo</label>
+                          <select id="news-schedule-email-audience" class="form-input" style="font-size: 0.8rem; height: 34px;">
+                            <option value="all" selected>🌐 Todos (Usuarios + Contactos de Comercios)</option>
+                            <option value="users_all">👤 Todos los Usuarios del WMS</option>
+                            <option value="users_clients">🛍️ Solo Usuarios Clientes</option>
+                            <option value="users_admins">🛡️ Solo Administradores</option>
+                            <option value="contacts_all">🏢 Solo Contactos de Comercios</option>
+                            <option value="by_commerce">🏪 Comercio Específico...</option>
+                          </select>
+                        </div>
+                        <div class="form-group" id="news-schedule-email-commerce-wrap" style="display: none; margin-bottom: 0;">
+                          <label class="form-label" style="font-size: 0.78rem; font-weight: 600; margin-bottom: 0.2rem;">Comercio</label>
+                          <select id="news-schedule-email-commerce" class="form-input" style="font-size: 0.8rem; height: 34px;">
+                            <option value="">Selecciona un comercio...</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.6rem; padding-top: 0.55rem; border-top: 1px dashed var(--color-border);">
+                        <div id="news-schedule-custom-recipients-badge" style="font-size: 0.76rem; color: var(--color-text-muted);">
+                          <i class="ri-group-line"></i> Se resolverá automáticamente según la audiencia elegida al momento del envío.
+                        </div>
+                        <div style="display: flex; gap: 0.35rem;">
+                          <button type="button" id="btn-pick-scheduled-recipients" class="btn btn-outline btn-sm" style="font-size: 0.74rem; padding: 0.2rem 0.55rem; color: #2563eb; border-color: #2563eb; display: inline-flex; align-items: center; gap: 0.25rem;">
+                            <i class="ri-user-search-line"></i> Elegir destinatarios
+                          </button>
+                          <button type="button" id="btn-clear-scheduled-recipients" class="btn btn-outline btn-sm" style="display: none; font-size: 0.74rem; padding: 0.2rem 0.45rem; color: var(--color-danger); border-color: var(--color-danger);" title="Volver a audiencia dinámica">
+                            <i class="ri-close-line"></i>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; background: var(--color-surface); border: 1px solid rgba(99, 102, 241, 0.24); border-radius: var(--radius-sm); padding: 0.5rem 0.7rem;">
+                      <span id="news-schedule-targets-pill" style="font-size: 0.77rem; color: var(--color-text-main); font-weight: 600;">
+                        <i class="ri-group-line" style="color: #4f46e5;"></i> Destinatarios: Todos los usuarios
+                      </span>
+                      <button type="button" id="btn-news-sched-pick-targets" class="btn btn-outline btn-sm" style="font-size: 0.73rem; padding: 0.18rem 0.55rem; color: #4f46e5; border-color: #6366f1; font-weight: 600; display: inline-flex; align-items: center; gap: 0.25rem;">
+                        <i class="ri-checkbox-multiple-line"></i> Marcar destinatarios
+                      </button>
+                    </div>
+
+                    <div id="news-schedule-summary-preview" style="font-size: 0.78rem; color: #3730a3; background: rgba(99, 102, 241, 0.09); padding: 0.55rem 0.75rem; border-radius: var(--radius-sm); line-height: 1.45;"></div>
+                  </div>
+                </div>
               </div>
 
               <!-- Cuerpo del Artículo: Quill Editor & Raw HTML Toggle -->
@@ -66215,8 +66431,8 @@ async function renderNotificationsAdmin() {
 
               <!-- Action Buttons -->
               <div style="display: flex; gap: 0.6rem; margin-top: 1.5rem; flex-wrap: wrap;">
-                <button type="submit" id="btn-save-news" class="btn btn-primary" style="flex: 1.8; min-width: 155px; display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;">
-                  <i class="ri-send-plane-fill"></i> <span id="btn-save-news-text">Publicar Noticia</span>
+                <button type="submit" id="btn-save-news" class="btn btn-primary" style="flex: 1.8; min-width: 165px; display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;">
+                  <i id="btn-save-news-icon" class="ri-send-plane-fill"></i> <span id="btn-save-news-text">Publicar Noticia</span>
                 </button>
                 <button type="button" id="btn-save-news-draft" class="btn btn-outline" style="flex: 1.4; min-width: 150px; display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; color: #b45309; border-color: #f59e0b; background: rgba(245, 158, 11, 0.08); font-weight: 600;">
                   <i class="ri-draft-line"></i> <span id="btn-save-news-draft-text">Guardar Borrador</span>
@@ -66234,19 +66450,25 @@ async function renderNotificationsAdmin() {
             </form>
           </div>
 
-          <!-- Columna Derecha: Lista de Noticias (Borradores + Publicadas) con Buscador -->
+          <!-- Columna Derecha: Lista de Noticias (Programadas + Borradores + Publicadas) con Buscador -->
           <div style="border-left: 1px solid var(--color-border); padding-left: 1.5rem; display: flex; flex-direction: column;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.65rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.65rem; gap: 0.5rem;">
               <h4 style="margin: 0; font-size: 1.05rem; font-weight: 700; color: var(--color-text-main);">
-                Artículos y Borradores
+                Artículos, Programadas y Borradores
               </h4>
-              <button type="button" id="btn-new-news-quick" class="btn btn-outline btn-sm" style="font-size: 0.75rem; padding: 0.25rem 0.5rem; display: inline-flex; align-items: center; gap: 0.25rem;">
-                <i class="ri-add-line"></i> Nueva
-              </button>
+              <div style="display: flex; gap: 0.35rem; align-items: center;">
+                <button type="button" id="btn-refresh-news-list" class="btn btn-outline btn-sm" title="Actualizar estado de publicaciones" style="font-size: 0.78rem; padding: 0.25rem 0.45rem; display: inline-flex; align-items: center;">
+                  <i class="ri-refresh-line"></i>
+                </button>
+                <button type="button" id="btn-new-news-quick" class="btn btn-outline btn-sm" style="font-size: 0.75rem; padding: 0.25rem 0.5rem; display: inline-flex; align-items: center; gap: 0.25rem;">
+                  <i class="ri-add-line"></i> Nueva
+                </button>
+              </div>
             </div>
 
             <div id="admin-news-filter-tabs" style="display: flex; gap: 0.35rem; margin-bottom: 0.65rem; flex-wrap: wrap;">
               <button type="button" class="btn btn-sm admin-news-filter-pill active" data-filter="all" style="font-size: 0.75rem; padding: 0.25rem 0.65rem; border-radius: 999px; background: var(--color-primary); color: #fff; border: 1px solid var(--color-primary); font-weight: 600;">Todos (<span id="news-count-all">0</span>)</button>
+              <button type="button" class="btn btn-sm admin-news-filter-pill" data-filter="scheduled" style="font-size: 0.75rem; padding: 0.25rem 0.65rem; border-radius: 999px; background: rgba(99, 102, 241, 0.12); color: #4338ca; border: 1px solid rgba(99, 102, 241, 0.45); font-weight: 600;">Programadas (<span id="news-count-scheduled">0</span>)</button>
               <button type="button" class="btn btn-sm admin-news-filter-pill" data-filter="draft" style="font-size: 0.75rem; padding: 0.25rem 0.65rem; border-radius: 999px; background: rgba(245, 158, 11, 0.12); color: #b45309; border: 1px solid rgba(245, 158, 11, 0.45); font-weight: 600;">Borradores (<span id="news-count-draft">0</span>)</button>
               <button type="button" class="btn btn-sm admin-news-filter-pill" data-filter="published" style="font-size: 0.75rem; padding: 0.25rem 0.65rem; border-radius: 999px; background: var(--color-surface); color: var(--color-text-muted); border: 1px solid var(--color-border); font-weight: 600;">Publicados (<span id="news-count-published">0</span>)</button>
             </div>
@@ -66352,8 +66574,11 @@ async function renderNotificationsAdmin() {
                     <option value="all">Todos los usuarios</option>
                     <option value="client">Solo Clientes</option>
                     <option value="admin">Solo Administradores</option>
+                    <option value="custom">🎯 Marcar destinatarios específicos (Comercios / Usuarios)...</option>
                   </select>
                 </div>
+                <!-- Selector inline de destinatarios específicos para Barra Superior -->
+                <div id="banner-custom-targets-box" style="display: none; margin-bottom: 1rem;"></div>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
                   <div class="form-group">
                     <label class="form-label">Preset de Estilo</label>
@@ -66362,6 +66587,7 @@ async function renderNotificationsAdmin() {
                       <option value="success">Éxito (Verde)</option>
                       <option value="warning">Alerta (Amarillo)</option>
                       <option value="danger">Peligro (Rojo)</option>
+                      <option value="navidad">Navidad 2026 (Carmesí & Dorado Elegante)</option>
                       <option value="blackfriday">Black Friday Chile (Morado Oficial)</option>
                       <option value="custom">Personalizado...</option>
                     </select>
@@ -66382,6 +66608,7 @@ async function renderNotificationsAdmin() {
                   <label class="form-label">Logo del Banner (Opcional — reemplaza al icono)</label>
                   <select id="banner-logo-url" class="form-input">
                     <option value="">-- Sin logo (usar icono) --</option>
+                    <option value="/img/navidad_2026_badge.png">Badge Oficial Navidad 2026 (Carmesí & Dorado)</option>
                     <option value="/img/blackfriday_chile_badge.png">Logo Oficial Black Friday Chile</option>
                   </select>
                 </div>
@@ -66399,18 +66626,61 @@ async function renderNotificationsAdmin() {
                   <input type="checkbox" id="banner-dismissible" checked style="width: 1.2rem; height: 1.2rem;">
                   <label for="banner-dismissible" style="font-weight: 600; cursor: pointer; margin: 0;">Permitir cerrar (ocultar)</label>
                 </div>
-                <div class="form-group" style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 1.5rem;">
-                  <input type="checkbox" id="banner-active" style="width: 1.2rem; height: 1.2rem;">
-                  <label for="banner-active" style="font-weight: 600; cursor: pointer; margin: 0;">Activar este Banner</label>
+                <div class="form-group" style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.85rem;">
+                  <input type="checkbox" id="banner-active" style="width: 1.2rem; height: 1.2rem; cursor: pointer;">
+                  <label for="banner-active" style="font-weight: 600; cursor: pointer; margin: 0;">Activar este Banner ahora</label>
                 </div>
+
+                <!-- Programación de Banner -->
+                <div id="banner-schedule-box" class="form-group" style="background: linear-gradient(135deg, rgba(99, 102, 241, 0.08) 0%, rgba(139, 92, 246, 0.04) 100%); padding: 0.7rem 0.85rem; border-radius: var(--radius-md); border: 1.5px solid rgba(99, 102, 241, 0.3); margin-bottom: 1.1rem;">
+                  <label for="banner-schedule-enabled" style="cursor: pointer; font-size: 0.84rem; font-weight: 700; color: #4f46e5; display: flex; align-items: center; gap: 0.45rem; margin: 0;">
+                    <input type="checkbox" id="banner-schedule-enabled" style="cursor: pointer; width: 17px; height: 17px;">
+                    <i class="ri-calendar-schedule-line" style="font-size: 1.05rem;"></i> Programar activación automática
+                  </label>
+
+                  <div id="banner-schedule-details" style="display: none; margin-top: 0.7rem; padding-top: 0.7rem; border-top: 1px dashed rgba(99, 102, 241, 0.32);">
+                    <div class="form-group" style="margin-bottom: 0.55rem;">
+                      <label class="form-label" style="font-size: 0.78rem; font-weight: 600; margin-bottom: 0.25rem;">
+                        <i class="ri-time-line" style="color: #4f46e5;"></i> Fecha y hora de activación (Hora local)
+                      </label>
+                      <input type="datetime-local" id="banner-scheduled-at" class="form-input" style="font-size: 0.83rem;">
+                      <div style="display: flex; gap: 0.3rem; flex-wrap: wrap; margin-top: 0.4rem;">
+                        <button type="button" class="btn btn-outline btn-sm banner-schedule-quick-btn" data-preset="plus30m" style="font-size: 0.7rem; padding: 0.15rem 0.45rem;">+30 min</button>
+                        <button type="button" class="btn btn-outline btn-sm banner-schedule-quick-btn" data-preset="plus1h" style="font-size: 0.7rem; padding: 0.15rem 0.45rem;">+1 hora</button>
+                        <button type="button" class="btn btn-outline btn-sm banner-schedule-quick-btn" data-preset="tomorrow9" style="font-size: 0.7rem; padding: 0.15rem 0.45rem;">Mañana 09:00</button>
+                        <button type="button" class="btn btn-outline btn-sm banner-schedule-quick-btn" data-preset="nextMonday9" style="font-size: 0.7rem; padding: 0.15rem 0.45rem;">Lunes 09:00</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div id="banner-expires-wrap" style="display: none; margin-top: 0.55rem; padding-top: 0.55rem; border-top: 1px dashed rgba(99, 102, 241, 0.22);">
+                    <label class="form-label" style="font-size: 0.78rem; font-weight: 600; margin-bottom: 0.25rem;">
+                      <i class="ri-timer-flash-line" style="color: #6366f1;"></i> Desactivar automáticamente el (Opcional)
+                    </label>
+                    <input type="datetime-local" id="banner-expires-at" class="form-input" style="font-size: 0.83rem;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.45rem; flex-wrap: wrap; margin-top: 0.55rem; padding: 0.42rem 0.6rem; background: var(--color-surface); border: 1px solid rgba(99, 102, 241, 0.22); border-radius: var(--radius-sm);">
+                      <span id="banner-schedule-targets-pill" style="font-size: 0.73rem; color: var(--color-text-main); font-weight: 600;">
+                        <i class="ri-group-line" style="color: #4f46e5;"></i> Destinatarios: Todos
+                      </span>
+                      <button type="button" id="btn-banner-sched-pick-targets" class="btn btn-outline btn-sm" style="font-size: 0.7rem; padding: 0.15rem 0.48rem; color: #4f46e5; border-color: #6366f1; font-weight: 600; display: inline-flex; align-items: center; gap: 0.2rem;">
+                        <i class="ri-checkbox-multiple-line"></i> Marcar destinatarios
+                      </button>
+                    </div>
+                  </div>
+
+                  <div id="banner-schedule-preview" style="display: none; margin-top: 0.55rem; font-size: 0.74rem; color: #3730a3; background: rgba(99, 102, 241, 0.09); padding: 0.45rem 0.65rem; border-radius: var(--radius-sm); line-height: 1.4;"></div>
+                </div>
+
                 <div style="display: flex; gap: 0.5rem;">
-                  <button type="submit" class="btn btn-primary" style="flex: 1.2;">Guardar Barra</button>
-                  <button type="button" id="btn-save-banner-draft" class="btn btn-outline" style="flex: 1; color: #b45309; border-color: #f59e0b; background: rgba(245, 158, 11, 0.08); font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem;" title="Guardar desactivado como borrador"><i class="ri-draft-line"></i> Borrador</button>
+                  <button type="submit" id="btn-save-banner" class="btn btn-primary" style="flex: 1.3; display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem;">
+                    <i id="btn-save-banner-icon" class="ri-save-line"></i> <span id="btn-save-banner-text">Guardar Barra</span>
+                  </button>
+                  <button type="button" id="btn-save-banner-draft" class="btn btn-outline" style="flex: 0.95; color: #b45309; border-color: #f59e0b; background: rgba(245, 158, 11, 0.08); font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem;" title="Guardar desactivado como borrador"><i class="ri-draft-line"></i> Borrador</button>
                 </div>
               </form>
               <div style="margin-top: 1rem; padding-top: 0.85rem; border-top: 1px dashed var(--color-border);">
-                <div style="font-size: 0.78rem; font-weight: 700; color: var(--color-text-muted); margin-bottom: 0.5rem; text-transform: uppercase; letter-spacing: 0.04em;">Banners Guardados / Borradores</div>
-                <div id="admin-banners-list" style="max-height: 210px; overflow-y: auto; display: flex; flex-direction: column; gap: 0.45rem;"></div>
+                <div style="font-size: 0.78rem; font-weight: 700; color: var(--color-text-muted); margin-bottom: 0.5rem; text-transform: uppercase; letter-spacing: 0.04em;">Banners Guardados / Programados / Borradores</div>
+                <div id="admin-banners-list" style="max-height: 230px; overflow-y: auto; display: flex; flex-direction: column; gap: 0.45rem;"></div>
               </div>
             </div>
 
@@ -66922,6 +67192,7 @@ async function renderNotificationsAdmin() {
         bodyContent = quillInstance.root.innerHTML;
       }
 
+      const selTargets = newsAudiencePicker ? newsAudiencePicker.getSelection() : { target_comercios: null, target_user_ids: null };
       const previewItem = {
         title: document.getElementById('news-title').value.trim() || 'Título del Comunicado de Ejemplo',
         subtitle: document.getElementById('news-subtitle').value.trim() || '',
@@ -66930,6 +67201,8 @@ async function renderNotificationsAdmin() {
         category: document.getElementById('news-category').value,
         is_pinned: document.getElementById('news-is-pinned').checked,
         target_role: document.getElementById('news-target-role').value,
+        target_comercios: selTargets.target_comercios,
+        target_user_ids: selTargets.target_user_ids,
         created_at: new Date().toISOString()
       };
 
@@ -66937,8 +67210,765 @@ async function renderNotificationsAdmin() {
     });
   }
 
-  let adminNewsFilterMode = 'all'; // 'all' | 'draft' | 'published'
+  let adminNewsFilterMode = 'all'; // 'all' | 'scheduled' | 'draft' | 'published'
   let adminNotifFilterMode = 'all'; // 'all' | 'draft' | 'published'
+  let scheduledCustomRecipients = null; // Array<{email, name}> | null
+  window._commsAudienceDirectory = window._commsAudienceDirectory || { comercios: [], profiles: [] };
+
+  function formatCommTargetsLabel(row) {
+    const coms = Array.isArray(row?.target_comercios) ? row.target_comercios.filter(Boolean) : [];
+    const uids = Array.isArray(row?.target_user_ids) ? row.target_user_ids.filter(Boolean) : [];
+    if (coms.length > 0 || uids.length > 0) {
+      const parts = [];
+      if (coms.length > 0) {
+        parts.push(coms.length <= 2 ? coms.join(', ') : `${coms.length} comercios`);
+      }
+      if (uids.length > 0) {
+        parts.push(`${uids.length} usuario${uids.length === 1 ? '' : 's'}`);
+      }
+      return `🎯 ${parts.join(' · ')}`;
+    }
+    const realRole = window.getCommRealTargetRole ? window.getCommRealTargetRole(row) : (row?.target_role || 'all');
+    if (realRole === 'client') return 'Clientes';
+    if (realRole === 'admin') return 'Admins';
+    return 'Todos';
+  }
+
+  function resolveLocalTargetedUserIds(targetComercios, targetUserIds) {
+    const idSet = new Set((Array.isArray(targetUserIds) ? targetUserIds : []).map(u => String(u || '').trim()).filter(Boolean));
+    const comSet = new Set((Array.isArray(targetComercios) ? targetComercios : []).map(c => String(c || '').trim().toLowerCase()).filter(Boolean));
+    if (comSet.size > 0 && Array.isArray(window._commsAudienceDirectory?.profiles)) {
+      window._commsAudienceDirectory.profiles.forEach(p => {
+        if (!p?.id || !p?.comercio || p.role === 'admin') return;
+        const tokens = String(p.comercio).split(',').map(t => t.trim().toLowerCase()).filter(Boolean);
+        if (tokens.some(t => comSet.has(t))) idSet.add(p.id);
+      });
+    }
+    return Array.from(idSet);
+  }
+
+  function createAudiencePickerController({ selectEl, containerEl, prefix, onChange }) {
+    const selectedComercios = new Set();
+    const selectedUserIds = new Set();
+    let activeTab = 'comercios'; // 'comercios' | 'usuarios'
+    let searchQuery = '';
+
+    const esc = window.escapeHtml || (s => String(s || ''));
+
+    function getCounts() {
+      return { comCount: selectedComercios.size, usrCount: selectedUserIds.size, total: selectedComercios.size + selectedUserIds.size };
+    }
+
+    function getSummaryText() {
+      if (!selectEl) return 'Todos los usuarios';
+      const val = selectEl.value;
+      if (val === 'client') return 'Solo Clientes';
+      if (val === 'admin') return 'Solo Administradores';
+      if (val !== 'custom') return 'Todos los usuarios';
+      const { comCount, usrCount } = getCounts();
+      if (comCount === 0 && usrCount === 0) return '🎯 Sin destinatarios marcados';
+      const parts = [];
+      if (comCount > 0) {
+        const list = Array.from(selectedComercios);
+        parts.push(comCount <= 2 ? list.join(', ') : `${comCount} comercios`);
+      }
+      if (usrCount > 0) {
+        parts.push(`${usrCount} usuario${usrCount === 1 ? '' : 's'}`);
+      }
+      return `🎯 ${parts.join(' · ')}`;
+    }
+
+    function render() {
+      if (!containerEl || !selectEl) return;
+      const isCustom = selectEl.value === 'custom';
+      containerEl.style.display = isCustom ? 'block' : 'none';
+      if (!isCustom) return;
+
+      const dir = window._commsAudienceDirectory || { comercios: [], profiles: [] };
+      const allComs = Array.isArray(dir.comercios) ? dir.comercios : [];
+      const allProfiles = Array.isArray(dir.profiles) ? dir.profiles : [];
+      const q = searchQuery.toLowerCase().trim();
+
+      const filteredComs = allComs.filter(c => !q || c.name.toLowerCase().includes(q));
+      const filteredUsers = allProfiles.filter(p => {
+        if (!q) return true;
+        return (p.full_name || '').toLowerCase().includes(q)
+          || (p.email || '').toLowerCase().includes(q)
+          || (p.comercio || '').toLowerCase().includes(q)
+          || (p.company_name || '').toLowerCase().includes(q);
+      });
+
+      const listHtml = activeTab === 'comercios'
+        ? (filteredComs.length === 0
+            ? '<div style="text-align:center;color:var(--color-text-muted);padding:1rem 0;font-size:0.78rem;">No se encontraron comercios.</div>'
+            : filteredComs.map(c => {
+                const checked = selectedComercios.has(c.name);
+                return `
+                  <label style="display:flex;align-items:center;gap:0.5rem;padding:0.35rem 0.5rem;border-radius:6px;cursor:pointer;background:${checked ? 'rgba(99,102,241,0.1)' : 'var(--color-surface)'};border:1px solid ${checked ? 'rgba(99,102,241,0.45)' : 'var(--color-border)'};margin:0;">
+                    <input type="checkbox" class="${prefix}-com-cb" data-comercio="${esc(c.name)}" ${checked ? 'checked' : ''} style="width:15px;height:15px;cursor:pointer;flex-shrink:0;">
+                    <span style="flex:1;font-size:0.79rem;font-weight:600;color:var(--color-text-main);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(c.name)}</span>
+                    <span style="font-size:0.68rem;color:var(--color-text-muted);background:var(--color-bg);padding:1px 6px;border-radius:999px;border:1px solid var(--color-border);white-space:nowrap;">${c.userCount} usr</span>
+                  </label>
+                `;
+              }).join(''))
+        : (filteredUsers.length === 0
+            ? '<div style="text-align:center;color:var(--color-text-muted);padding:1rem 0;font-size:0.78rem;">No se encontraron usuarios.</div>'
+            : filteredUsers.map(p => {
+                const checked = selectedUserIds.has(p.id);
+                const roleTag = p.role === 'admin' ? '🛡️ Admin' : '👤 Cliente';
+                return `
+                  <label style="display:flex;align-items:center;gap:0.5rem;padding:0.35rem 0.5rem;border-radius:6px;cursor:pointer;background:${checked ? 'rgba(99,102,241,0.1)' : 'var(--color-surface)'};border:1px solid ${checked ? 'rgba(99,102,241,0.45)' : 'var(--color-border)'};margin:0;">
+                    <input type="checkbox" class="${prefix}-usr-cb" data-uid="${esc(p.id)}" ${checked ? 'checked' : ''} style="width:15px;height:15px;cursor:pointer;flex-shrink:0;">
+                    <div style="flex:1;min-width:0;">
+                      <div style="font-size:0.78rem;font-weight:600;color:var(--color-text-main);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.full_name || p.company_name || 'Sin nombre')}</div>
+                      <div style="font-size:0.69rem;color:var(--color-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.email || '')}${p.comercio && p.comercio !== 'no asignado' ? ` · ${esc(p.comercio)}` : ''}</div>
+                    </div>
+                    <span style="font-size:0.66rem;padding:1px 6px;border-radius:999px;background:var(--color-bg);border:1px solid var(--color-border);color:var(--color-text-muted);white-space:nowrap;">${roleTag}</span>
+                  </label>
+                `;
+              }).join(''));
+
+      const { comCount, usrCount, total } = getCounts();
+      const footerSummary = total > 0
+        ? `<span style="color:#4338ca;font-weight:700;"><i class="ri-checkbox-circle-fill"></i> ${getSummaryText()}</span>`
+        : `<span style="color:#b45309;font-weight:600;"><i class="ri-alert-line"></i> Marca al menos un comercio o usuario destinatario.</span>`;
+
+      containerEl.innerHTML = `
+        <div style="background:rgba(99,102,241,0.05);border:1.5px solid rgba(99,102,241,0.32);border-radius:var(--radius-md);padding:0.7rem 0.8rem;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.55rem;">
+            <div style="display:flex;gap:0.35rem;">
+              <button type="button" class="btn btn-sm ${prefix}-tab-btn" data-tab="comercios" style="font-size:0.73rem;padding:0.2rem 0.6rem;border-radius:999px;font-weight:700;background:${activeTab === 'comercios' ? '#4f46e5' : 'var(--color-surface)'};color:${activeTab === 'comercios' ? '#fff' : 'var(--color-text-main)'};border:1px solid ${activeTab === 'comercios' ? '#4f46e5' : 'var(--color-border)'};">🏪 Comercios (${comCount}/${allComs.length})</button>
+              <button type="button" class="btn btn-sm ${prefix}-tab-btn" data-tab="usuarios" style="font-size:0.73rem;padding:0.2rem 0.6rem;border-radius:999px;font-weight:700;background:${activeTab === 'usuarios' ? '#4f46e5' : 'var(--color-surface)'};color:${activeTab === 'usuarios' ? '#fff' : 'var(--color-text-main)'};border:1px solid ${activeTab === 'usuarios' ? '#4f46e5' : 'var(--color-border)'};">👤 Usuarios (${usrCount}/${allProfiles.length})</button>
+            </div>
+            <div style="display:flex;gap:0.3rem;">
+              <button type="button" id="${prefix}-mark-visible" class="btn btn-outline btn-sm" style="font-size:0.69rem;padding:0.15rem 0.45rem;">Marcar visibles</button>
+              <button type="button" id="${prefix}-clear-all" class="btn btn-outline btn-sm" style="font-size:0.69rem;padding:0.15rem 0.45rem;color:var(--color-danger);border-color:var(--color-danger);">Limpiar</button>
+            </div>
+          </div>
+
+          <div style="position:relative;margin-bottom:0.45rem;">
+            <i class="ri-search-line" style="position:absolute;left:0.55rem;top:50%;transform:translateY(-50%);color:var(--color-text-muted);font-size:0.8rem;"></i>
+            <input type="text" id="${prefix}-search-input" class="form-input" value="${esc(searchQuery)}" placeholder="Buscar ${activeTab === 'comercios' ? 'comercio' : 'nombre, correo o comercio'}..." style="padding-left:1.75rem;font-size:0.78rem;height:32px;">
+          </div>
+
+          <div style="max-height:175px;overflow-y:auto;display:flex;flex-direction:column;gap:0.28rem;padding-right:0.15rem;">
+            ${listHtml}
+          </div>
+
+          <div style="margin-top:0.5rem;padding-top:0.45rem;border-top:1px dashed rgba(99,102,241,0.28);font-size:0.74rem;display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+            ${footerSummary}
+          </div>
+        </div>
+      `;
+
+      containerEl.querySelectorAll(`.${prefix}-tab-btn`).forEach(b => {
+        b.addEventListener('click', () => {
+          activeTab = b.getAttribute('data-tab') || 'comercios';
+          render();
+        });
+      });
+
+      const sInp = containerEl.querySelector(`#${prefix}-search-input`);
+      if (sInp) {
+        sInp.addEventListener('input', (ev) => {
+          searchQuery = ev.target.value || '';
+          const pos = ev.target.selectionStart || searchQuery.length;
+          render();
+          const refreshedInp = containerEl.querySelector(`#${prefix}-search-input`);
+          if (refreshedInp) {
+            refreshedInp.focus();
+            try { refreshedInp.setSelectionRange(pos, pos); } catch (_) {}
+          }
+        });
+      }
+
+      containerEl.querySelector(`#${prefix}-mark-visible`)?.addEventListener('click', () => {
+        if (activeTab === 'comercios') {
+          filteredComs.forEach(c => selectedComercios.add(c.name));
+        } else {
+          filteredUsers.forEach(p => selectedUserIds.add(p.id));
+        }
+        render();
+        if (onChange) onChange();
+      });
+
+      containerEl.querySelector(`#${prefix}-clear-all`)?.addEventListener('click', () => {
+        selectedComercios.clear();
+        selectedUserIds.clear();
+        render();
+        if (onChange) onChange();
+      });
+
+      containerEl.querySelectorAll(`.${prefix}-com-cb`).forEach(cb => {
+        cb.addEventListener('change', (ev) => {
+          const name = ev.target.getAttribute('data-comercio');
+          if (ev.target.checked) selectedComercios.add(name);
+          else selectedComercios.delete(name);
+          render();
+          if (onChange) onChange();
+        });
+      });
+
+      containerEl.querySelectorAll(`.${prefix}-usr-cb`).forEach(cb => {
+        cb.addEventListener('change', (ev) => {
+          const uid = ev.target.getAttribute('data-uid');
+          if (ev.target.checked) selectedUserIds.add(uid);
+          else selectedUserIds.delete(uid);
+          render();
+          if (onChange) onChange();
+        });
+      });
+    }
+
+    selectEl?.addEventListener('change', () => {
+      render();
+      if (onChange) onChange();
+    });
+
+    return {
+      refresh: render,
+      isCustom: () => Boolean(selectEl && selectEl.value === 'custom'),
+      getSelection: () => {
+        if (!selectEl || selectEl.value !== 'custom') {
+          return { target_comercios: null, target_user_ids: null };
+        }
+        return {
+          target_comercios: selectedComercios.size > 0 ? Array.from(selectedComercios) : null,
+          target_user_ids: selectedUserIds.size > 0 ? Array.from(selectedUserIds) : null
+        };
+      },
+      setFromRow: (row) => {
+        selectedComercios.clear();
+        selectedUserIds.clear();
+        const coms = Array.isArray(row?.target_comercios) ? row.target_comercios.filter(Boolean) : [];
+        const uids = Array.isArray(row?.target_user_ids) ? row.target_user_ids.filter(Boolean) : [];
+        coms.forEach(c => selectedComercios.add(String(c).trim()));
+        uids.forEach(u => selectedUserIds.add(String(u).trim()));
+        if (selectEl) {
+          if (coms.length > 0 || uids.length > 0) {
+            selectEl.value = 'custom';
+            activeTab = coms.length > 0 ? 'comercios' : 'usuarios';
+          } else {
+            selectEl.value = window.getCommRealTargetRole ? window.getCommRealTargetRole(row) : (row?.target_role || 'all');
+          }
+        }
+        render();
+      },
+      reset: () => {
+        selectedComercios.clear();
+        selectedUserIds.clear();
+        searchQuery = '';
+        activeTab = 'comercios';
+        if (selectEl) selectEl.value = 'all';
+        render();
+      },
+      openCustom: () => {
+        if (selectEl) selectEl.value = 'custom';
+        render();
+        containerEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (onChange) onChange();
+      },
+      getSummaryText
+    };
+  }
+
+  const newsAudiencePicker = createAudiencePickerController({
+    selectEl: document.getElementById('news-target-role'),
+    containerEl: document.getElementById('news-custom-targets-box'),
+    prefix: 'news-aud',
+    onChange: () => updateScheduleUI()
+  });
+
+  const bannerAudiencePicker = createAudiencePickerController({
+    selectEl: document.getElementById('banner-target'),
+    containerEl: document.getElementById('banner-custom-targets-box'),
+    prefix: 'banner-aud',
+    onChange: () => updateBannerScheduleUI()
+  });
+
+  document.getElementById('btn-news-sched-pick-targets')?.addEventListener('click', () => {
+    newsAudiencePicker.openCustom();
+  });
+  document.getElementById('btn-banner-sched-pick-targets')?.addEventListener('click', () => {
+    bannerAudiencePicker.openCustom();
+  });
+
+  function toLocalDatetimeInputValue(dateObj) {
+    if (!dateObj || isNaN(dateObj.getTime())) return '';
+    const local = new Date(dateObj.getTime() - (dateObj.getTimezoneOffset() * 60000));
+    return local.toISOString().slice(0, 16);
+  }
+
+  function formatRelativeScheduleCountdown(isoStr) {
+    if (!isoStr) return '';
+    const diffMs = new Date(isoStr).getTime() - Date.now();
+    if (isNaN(diffMs)) return '';
+    if (diffMs <= 0) return 'en proceso / próximo minuto';
+    const totalMin = Math.ceil(diffMs / 60000);
+    if (totalMin < 60) return `en ${totalMin} min`;
+    const hours = Math.floor(totalMin / 60);
+    const mins = totalMin % 60;
+    if (hours < 24) return mins > 0 ? `en ${hours}h ${mins}m` : `en ${hours}h`;
+    const days = Math.floor(hours / 24);
+    const remHours = hours % 24;
+    return remHours > 0 ? `en ${days}d ${remHours}h` : `en ${days}d`;
+  }
+
+  function getAudiencePresetLabel(preset, commerce) {
+    if (preset === 'users_all') return 'Todos los usuarios WMS';
+    if (preset === 'users_clients') return 'Solo usuarios clientes';
+    if (preset === 'users_admins') return 'Solo administradores';
+    if (preset === 'contacts_all') return 'Solo contactos de comercios';
+    if (preset === 'by_commerce') return commerce ? `Comercio: ${commerce}` : 'Por comercio específico';
+    return 'Todos (usuarios + contactos)';
+  }
+
+  async function populateScheduledEmailCommerces(preselectCommerce = '') {
+    const sel = document.getElementById('news-schedule-email-commerce');
+    if (!sel) return;
+    const prevVal = preselectCommerce || sel.value || '';
+    const commerceSet = new Set();
+    if (Array.isArray(window.cachedAdminMerchants)) {
+      window.cachedAdminMerchants.forEach(m => {
+        if (m && m.nombre && m.activo !== false) commerceSet.add(m.nombre.trim());
+      });
+    }
+    try {
+      const { data: cfgs } = await supabase
+        .from('comercios_adicional_config')
+        .select('comercio, activo, onboarding_checklist');
+      (cfgs || []).forEach(c => {
+        if (c && c.comercio && (typeof window.isMerchantConfigActive !== 'function' || window.isMerchantConfigActive(c))) {
+          commerceSet.add(c.comercio.trim());
+        }
+      });
+    } catch (_) {}
+    const list = Array.from(commerceSet).filter(Boolean).sort((a, b) => a.localeCompare(b));
+    const esc = window.escapeHtml || (s => String(s || ''));
+    sel.innerHTML = '<option value="">Selecciona un comercio...</option>' + list.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+    if (prevVal && list.includes(prevVal)) {
+      sel.value = prevVal;
+    }
+  }
+
+  function updateScheduleCustomRecipientsBadge() {
+    const badge = document.getElementById('news-schedule-custom-recipients-badge');
+    const clearBtn = document.getElementById('btn-clear-scheduled-recipients');
+    if (!badge) return;
+    if (Array.isArray(scheduledCustomRecipients) && scheduledCustomRecipients.length > 0) {
+      badge.innerHTML = `<span style="color:#1d4ed8;font-weight:700;"><i class="ri-user-follow-line"></i> ${scheduledCustomRecipients.length} destinatario${scheduledCustomRecipients.length === 1 ? '' : 's'} específico${scheduledCustomRecipients.length === 1 ? '' : 's'} seleccionado${scheduledCustomRecipients.length === 1 ? '' : 's'}</span>`;
+      if (clearBtn) clearBtn.style.display = 'inline-flex';
+    } else {
+      badge.innerHTML = `<i class="ri-group-line"></i> Se resolverá automáticamente según la audiencia elegida al momento del envío.`;
+      if (clearBtn) clearBtn.style.display = 'none';
+    }
+  }
+
+  function updateScheduleUI() {
+    const enabled = Boolean(document.getElementById('news-schedule-enabled')?.checked);
+    const details = document.getElementById('news-schedule-details');
+    const emailChecked = Boolean(document.getElementById('news-notify-email')?.checked);
+    const pushChecked = Boolean(document.getElementById('news-notify-push')?.checked);
+    const inboxChecked = Boolean(document.getElementById('news-notify-inbox')?.checked);
+    const emailCfgBox = document.getElementById('news-schedule-email-config');
+    const audienceSel = document.getElementById('news-schedule-email-audience');
+    const commerceWrap = document.getElementById('news-schedule-email-commerce-wrap');
+    const scheduledInput = document.getElementById('news-scheduled-at');
+    const tzLabel = document.getElementById('news-schedule-tz-label');
+    const summaryEl = document.getElementById('news-schedule-summary-preview');
+    const saveBtn = document.getElementById('btn-save-news');
+    const saveBtnIcon = document.getElementById('btn-save-news-icon');
+    const saveBtnText = document.getElementById('btn-save-news-text');
+    const editingId = document.getElementById('news-id')?.value || '';
+    const editingObj = editingId ? (window.adminNewsData || []).find(x => x.id === editingId) : null;
+    const editingWasDraft = editingObj ? window.isCommDraft(editingObj) : false;
+    const editingWasScheduled = editingObj ? window.isCommScheduled(editingObj) : false;
+
+    if (details) details.style.display = enabled ? 'block' : 'none';
+    if (emailCfgBox) emailCfgBox.style.display = (enabled && emailChecked) ? 'block' : 'none';
+    if (commerceWrap && audienceSel) {
+      commerceWrap.style.display = audienceSel.value === 'by_commerce' ? 'block' : 'none';
+    }
+    if (tzLabel) {
+      try {
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Hora local';
+        tzLabel.textContent = `Zona horaria: ${tz}`;
+      } catch (_) {
+        tzLabel.textContent = 'Hora local del equipo';
+      }
+    }
+    if (enabled && scheduledInput && !scheduledInput.value) {
+      const defDate = new Date(Date.now() + 60 * 60 * 1000);
+      defDate.setSeconds(0, 0);
+      scheduledInput.value = toLocalDatetimeInputValue(defDate);
+    }
+
+    updateScheduleCustomRecipientsBadge();
+
+    if (saveBtn && saveBtnText) {
+      if (enabled) {
+        saveBtn.style.background = 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)';
+        saveBtn.style.borderColor = '#4f46e5';
+        if (saveBtnIcon) saveBtnIcon.className = 'ri-calendar-schedule-line';
+        saveBtnText.textContent = editingWasScheduled ? 'Actualizar Programación' : 'Programar Publicación';
+      } else {
+        saveBtn.style.background = '';
+        saveBtn.style.borderColor = '';
+        if (saveBtnIcon) saveBtnIcon.className = 'ri-send-plane-fill';
+        if (editingId) {
+          saveBtnText.textContent = (editingWasDraft || editingWasScheduled) ? 'Publicar Ahora' : 'Guardar Cambios';
+        } else {
+          saveBtnText.textContent = 'Publicar Noticia';
+        }
+      }
+    }
+
+    const schedTargetsPill = document.getElementById('news-schedule-targets-pill');
+    const currentAudienceSummary = newsAudiencePicker ? newsAudiencePicker.getSummaryText() : 'Todos los usuarios';
+    if (schedTargetsPill) {
+      schedTargetsPill.innerHTML = `<i class="ri-group-line" style="color: #4f46e5;"></i> Destinatarios: <strong>${window.escapeHtml ? window.escapeHtml(currentAudienceSummary) : currentAudienceSummary}</strong>`;
+    }
+
+    if (enabled && summaryEl) {
+      const channels = [`<strong>📰 Noticias</strong> (${window.escapeHtml ? window.escapeHtml(currentAudienceSummary) : currentAudienceSummary})`];
+      if (inboxChecked) channels.push('<strong>🔔 Inbox (campanita)</strong>');
+      if (pushChecked) channels.push('<strong>📲 Aviso Push (PWA)</strong>');
+      if (emailChecked) {
+        const emailLabel = Array.isArray(scheduledCustomRecipients) && scheduledCustomRecipients.length > 0
+          ? `${scheduledCustomRecipients.length} destinatarios específicos`
+          : (newsAudiencePicker && newsAudiencePicker.isCustom()
+              ? currentAudienceSummary
+              : getAudiencePresetLabel(audienceSel?.value || 'all', document.getElementById('news-schedule-email-commerce')?.value || ''));
+        channels.push(`<strong>✉️ Correo Brevo</strong> (${window.escapeHtml ? window.escapeHtml(emailLabel) : emailLabel})`);
+      }
+      const dateStr = scheduledInput?.value
+        ? new Date(scheduledInput.value).toLocaleString('es-CL', { dateStyle: 'medium', timeStyle: 'short' })
+        : 'fecha por definir';
+      summaryEl.innerHTML = `<i class="ri-magic-line"></i> El <strong>${dateStr}</strong> se ejecutará automáticamente en servidor (aunque cierres el navegador): ${channels.join(' + ')}.`;
+    }
+  }
+
+  async function openScheduledRecipientsPickerModal() {
+    const existingOverlay = document.getElementById('scheduled-recipients-picker-overlay');
+    if (existingOverlay) existingOverlay.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'scheduled-recipients-picker-overlay';
+    overlay.className = 'modal-overlay active';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.62);backdrop-filter:blur(4px);z-index:999999;display:flex;align-items:center;justify-content:center;padding:1rem;';
+    overlay.innerHTML = `
+      <div class="modal-content" style="max-width:640px;width:100%;max-height:86vh;display:flex;flex-direction:column;background:var(--color-surface);border-radius:14px;overflow:hidden;box-shadow:var(--shadow-xl);">
+        <div style="padding:1rem 1.25rem;border-bottom:1px solid var(--color-border);display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <h4 style="margin:0;font-size:1.05rem;display:flex;align-items:center;gap:0.45rem;"><i class="ri-user-search-line" style="color:#4f46e5;"></i> Destinatarios del Correo Programado</h4>
+            <p style="margin:0.15rem 0 0 0;font-size:0.78rem;color:var(--color-text-muted);">Selecciona exactamente quiénes recibirán el correo Brevo cuando se publique la noticia.</p>
+          </div>
+          <button type="button" id="close-sched-picker-x" style="background:none;border:none;font-size:1.35rem;cursor:pointer;color:var(--color-text-muted);"><i class="ri-close-line"></i></button>
+        </div>
+        <div style="padding:0.9rem 1.25rem;display:flex;flex-direction:column;gap:0.65rem;flex:1;overflow:hidden;">
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+            <select id="sched-picker-preset" class="form-input" style="flex:1;min-width:190px;font-size:0.82rem;height:36px;">
+              <option value="all">🌐 Todos (Usuarios + Contactos)</option>
+              <option value="users_all">👤 Solo Usuarios WMS</option>
+              <option value="users_clients">🛍️ Solo Usuarios Clientes</option>
+              <option value="users_admins">🛡️ Solo Administradores</option>
+              <option value="contacts_all">🏢 Solo Contactos de Comercios</option>
+            </select>
+            <input type="text" id="sched-picker-search" class="form-input" placeholder="Buscar por nombre, correo o comercio..." style="flex:1.2;min-width:190px;font-size:0.82rem;height:36px;">
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.8rem;">
+            <span>Seleccionados: <strong id="sched-picker-count">0</strong></span>
+            <div style="display:flex;gap:0.4rem;">
+              <button type="button" id="sched-picker-select-all" class="btn btn-outline btn-sm" style="font-size:0.74rem;padding:0.18rem 0.5rem;">Marcar visibles</button>
+              <button type="button" id="sched-picker-deselect-all" class="btn btn-outline btn-sm" style="font-size:0.74rem;padding:0.18rem 0.5rem;">Desmarcar visibles</button>
+            </div>
+          </div>
+          <div id="sched-picker-list" style="flex:1;overflow-y:auto;border:1px solid var(--color-border);border-radius:8px;padding:0.4rem;min-height:220px;max-height:46vh;display:flex;flex-direction:column;gap:0.25rem;">
+            <div style="text-align:center;color:var(--color-text-muted);padding:2rem 0;font-size:0.82rem;"><i class="ri-loader-4-line ri-spin"></i> Cargando destinatarios...</div>
+          </div>
+        </div>
+        <div style="padding:0.9rem 1.25rem;border-top:1px solid var(--color-border);display:flex;justify-content:flex-end;gap:0.6rem;">
+          <button type="button" id="sched-picker-cancel" class="btn btn-outline btn-sm">Cancelar</button>
+          <button type="button" id="sched-picker-confirm" class="btn btn-primary btn-sm" style="background:#4f46e5;border-color:#4f46e5;">Guardar Selección</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+
+    const close = () => overlay.remove();
+    overlay.querySelector('#close-sched-picker-x').onclick = close;
+    overlay.querySelector('#sched-picker-cancel').onclick = close;
+    overlay.onclick = (ev) => { if (ev.target === overlay) close(); };
+
+    const allRecipients = await fetchNewsRecipients();
+    const selectedMap = new Map();
+    const preselectedSet = Array.isArray(scheduledCustomRecipients)
+      ? new Set(scheduledCustomRecipients.map(r => String(r.email || '').toLowerCase().trim()))
+      : null;
+
+    const initialPreset = document.getElementById('news-schedule-email-audience')?.value || 'all';
+    const presetSel = overlay.querySelector('#sched-picker-preset');
+    if (presetSel && ['all', 'users_all', 'users_clients', 'users_admins', 'contacts_all'].includes(initialPreset)) {
+      presetSel.value = initialPreset;
+    }
+
+    const matchesPreset = (r, preset) => {
+      if (preset === 'users_all') return r.type === 'user';
+      if (preset === 'users_clients') return r.type === 'user' && r.role === 'client';
+      if (preset === 'users_admins') return r.type === 'user' && r.role === 'admin';
+      if (preset === 'contacts_all') return r.type === 'contact';
+      return true;
+    };
+
+    allRecipients.forEach(r => {
+      if (preselectedSet) {
+        selectedMap.set(r.email, preselectedSet.has(r.email));
+      } else {
+        selectedMap.set(r.email, matchesPreset(r, presetSel ? presetSel.value : 'all'));
+      }
+    });
+
+    const esc = window.escapeHtml || (s => String(s || ''));
+
+    function updatePickerCount() {
+      let count = 0;
+      selectedMap.forEach(v => { if (v) count++; });
+      const el = overlay.querySelector('#sched-picker-count');
+      if (el) el.textContent = count;
+      const confirmBtn = overlay.querySelector('#sched-picker-confirm');
+      if (confirmBtn) confirmBtn.textContent = `Confirmar (${count}) destinatarios`;
+    }
+
+    function renderPickerList() {
+      const preset = presetSel ? presetSel.value : 'all';
+      const q = (overlay.querySelector('#sched-picker-search')?.value || '').toLowerCase().trim();
+      const box = overlay.querySelector('#sched-picker-list');
+      const filtered = allRecipients.filter(r => {
+        if (!matchesPreset(r, preset)) return false;
+        if (q) {
+          const hit = (r.name || '').toLowerCase().includes(q) || (r.email || '').toLowerCase().includes(q) || (r.comercio || '').toLowerCase().includes(q);
+          if (!hit) return false;
+        }
+        return true;
+      });
+      if (filtered.length === 0) {
+        box.innerHTML = '<div style="text-align:center;color:var(--color-text-muted);padding:1.5rem 0;font-size:0.8rem;">No hay destinatarios con este filtro.</div>';
+      } else {
+        box.innerHTML = filtered.map(r => `
+          <label style="display:flex;align-items:center;gap:0.55rem;padding:0.4rem 0.55rem;border-radius:6px;cursor:pointer;border:1px solid var(--color-border);background:var(--color-bg);margin:0;">
+            <input type="checkbox" class="sched-picker-cb" data-email="${esc(r.email)}" ${selectedMap.get(r.email) ? 'checked' : ''} style="width:15px;height:15px;cursor:pointer;">
+            <div style="flex:1;min-width:0;">
+              <div style="font-size:0.8rem;font-weight:600;color:var(--color-text-main);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(r.name)}</div>
+              <div style="font-size:0.72rem;color:var(--color-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(r.email)}</div>
+            </div>
+            ${r.comercio && r.comercio !== '-' ? `<span style="font-size:0.68rem;padding:0.1rem 0.35rem;border-radius:4px;background:var(--color-surface);border:1px solid var(--color-border);color:var(--color-text-muted);">${esc(r.comercio)}</span>` : ''}
+          </label>
+        `).join('');
+        box.querySelectorAll('.sched-picker-cb').forEach(cb => {
+          cb.addEventListener('change', (ev) => {
+            selectedMap.set(ev.target.getAttribute('data-email'), ev.target.checked);
+            updatePickerCount();
+          });
+        });
+      }
+      updatePickerCount();
+    }
+
+    presetSel?.addEventListener('change', renderPickerList);
+    overlay.querySelector('#sched-picker-search')?.addEventListener('input', renderPickerList);
+    overlay.querySelector('#sched-picker-select-all')?.addEventListener('click', () => {
+      overlay.querySelectorAll('.sched-picker-cb').forEach(cb => {
+        cb.checked = true;
+        selectedMap.set(cb.getAttribute('data-email'), true);
+      });
+      updatePickerCount();
+    });
+    overlay.querySelector('#sched-picker-deselect-all')?.addEventListener('click', () => {
+      overlay.querySelectorAll('.sched-picker-cb').forEach(cb => {
+        cb.checked = false;
+        selectedMap.set(cb.getAttribute('data-email'), false);
+      });
+      updatePickerCount();
+    });
+    overlay.querySelector('#sched-picker-confirm')?.addEventListener('click', () => {
+      const picked = allRecipients
+        .filter(r => selectedMap.get(r.email))
+        .map(r => ({ email: r.email, name: r.name }));
+      if (picked.length === 0) {
+        alert('Debes seleccionar al menos un destinatario (o cierra el modal para usar la audiencia dinámica).');
+        return;
+      }
+      scheduledCustomRecipients = picked;
+      updateScheduleUI();
+      close();
+    });
+
+    renderPickerList();
+  }
+
+  document.getElementById('news-schedule-enabled')?.addEventListener('change', updateScheduleUI);
+  document.getElementById('news-scheduled-at')?.addEventListener('input', updateScheduleUI);
+  document.getElementById('news-notify-email')?.addEventListener('change', updateScheduleUI);
+  document.getElementById('news-notify-push')?.addEventListener('change', updateScheduleUI);
+  document.getElementById('news-notify-inbox')?.addEventListener('change', updateScheduleUI);
+  document.getElementById('news-target-role')?.addEventListener('change', updateScheduleUI);
+  document.getElementById('news-schedule-email-audience')?.addEventListener('change', () => {
+    if (document.getElementById('news-schedule-email-audience')?.value === 'by_commerce') {
+      populateScheduledEmailCommerces();
+    }
+    updateScheduleUI();
+  });
+  document.getElementById('news-schedule-email-commerce')?.addEventListener('change', updateScheduleUI);
+
+  document.querySelectorAll('.news-schedule-quick-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const preset = btn.getAttribute('data-preset');
+      const target = new Date();
+      if (preset === 'plus30m') {
+        target.setMinutes(target.getMinutes() + 30, 0, 0);
+      } else if (preset === 'plus1h') {
+        target.setHours(target.getHours() + 1, target.getMinutes(), 0, 0);
+      } else if (preset === 'tomorrow9') {
+        target.setDate(target.getDate() + 1);
+        target.setHours(9, 0, 0, 0);
+      } else if (preset === 'tomorrow10') {
+        target.setDate(target.getDate() + 1);
+        target.setHours(10, 0, 0, 0);
+      } else if (preset === 'nextMonday9') {
+        const day = target.getDay();
+        const daysUntilMon = ((8 - day) % 7) || 7;
+        target.setDate(target.getDate() + daysUntilMon);
+        target.setHours(9, 0, 0, 0);
+      }
+      const inp = document.getElementById('news-scheduled-at');
+      if (inp) inp.value = toLocalDatetimeInputValue(target);
+      const cb = document.getElementById('news-schedule-enabled');
+      if (cb && !cb.checked) cb.checked = true;
+      updateScheduleUI();
+    });
+  });
+
+  document.getElementById('btn-pick-scheduled-recipients')?.addEventListener('click', openScheduledRecipientsPickerModal);
+  document.getElementById('btn-clear-scheduled-recipients')?.addEventListener('click', () => {
+    scheduledCustomRecipients = null;
+    updateScheduleUI();
+  });
+  document.getElementById('btn-refresh-news-list')?.addEventListener('click', () => {
+    loadAdminData();
+  });
+
+  function isBannerScheduled(b) {
+    if (!b) return false;
+    return !b.is_active && b.schedule_status === 'scheduled' && Boolean(b.scheduled_at);
+  }
+
+  function updateBannerScheduleUI() {
+    const schedCb = document.getElementById('banner-schedule-enabled');
+    const activeCb = document.getElementById('banner-active');
+    const details = document.getElementById('banner-schedule-details');
+    const expiresWrap = document.getElementById('banner-expires-wrap');
+    const previewEl = document.getElementById('banner-schedule-preview');
+    const schedInput = document.getElementById('banner-scheduled-at');
+    const expInput = document.getElementById('banner-expires-at');
+    const saveBtn = document.getElementById('btn-save-banner');
+    const saveIcon = document.getElementById('btn-save-banner-icon');
+    const saveText = document.getElementById('btn-save-banner-text');
+
+    const isSched = Boolean(schedCb?.checked);
+    const isAct = Boolean(activeCb?.checked);
+
+    if (details) details.style.display = isSched ? 'block' : 'none';
+    if (expiresWrap) expiresWrap.style.display = (isSched || isAct) ? 'block' : 'none';
+
+    if (isSched && schedInput && !schedInput.value) {
+      const defDate = new Date(Date.now() + 60 * 60 * 1000);
+      defDate.setSeconds(0, 0);
+      schedInput.value = toLocalDatetimeInputValue(defDate);
+    }
+
+    if (saveBtn && saveText) {
+      if (isSched) {
+        saveBtn.style.background = 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)';
+        saveBtn.style.borderColor = '#4f46e5';
+        if (saveIcon) saveIcon.className = 'ri-calendar-schedule-line';
+        saveText.textContent = 'Programar Banner';
+      } else if (isAct) {
+        saveBtn.style.background = '';
+        saveBtn.style.borderColor = '';
+        if (saveIcon) saveIcon.className = 'ri-broadcast-line';
+        saveText.textContent = 'Guardar y Activar';
+      } else {
+        saveBtn.style.background = '';
+        saveBtn.style.borderColor = '';
+        if (saveIcon) saveIcon.className = 'ri-save-line';
+        saveText.textContent = 'Guardar Barra';
+      }
+    }
+
+    const bannerTargetsPill = document.getElementById('banner-schedule-targets-pill');
+    const bannerAudienceSummary = bannerAudiencePicker ? bannerAudiencePicker.getSummaryText() : 'Todos los usuarios';
+    if (bannerTargetsPill) {
+      bannerTargetsPill.innerHTML = `<i class="ri-group-line" style="color: #4f46e5;"></i> Destinatarios: <strong>${window.escapeHtml ? window.escapeHtml(bannerAudienceSummary) : bannerAudienceSummary}</strong>`;
+    }
+
+    if (previewEl) {
+      const safeAud = window.escapeHtml ? window.escapeHtml(bannerAudienceSummary) : bannerAudienceSummary;
+      if (isSched) {
+        const startStr = schedInput?.value
+          ? new Date(schedInput.value).toLocaleString('es-CL', { dateStyle: 'medium', timeStyle: 'short' })
+          : 'fecha por definir';
+        const endStr = expInput?.value
+          ? ` y se desactivará automáticamente el <strong>${new Date(expInput.value).toLocaleString('es-CL', { dateStyle: 'medium', timeStyle: 'short' })}</strong>`
+          : '';
+        previewEl.style.display = 'block';
+        previewEl.innerHTML = `<i class="ri-magic-line"></i> Se activará automáticamente el <strong>${startStr}</strong>${endStr} para <strong>${safeAud}</strong>.`;
+      } else if (isAct && expInput?.value) {
+        const endStr = new Date(expInput.value).toLocaleString('es-CL', { dateStyle: 'medium', timeStyle: 'short' });
+        previewEl.style.display = 'block';
+        previewEl.innerHTML = `<i class="ri-timer-flash-line"></i> Se activará ahora para <strong>${safeAud}</strong> y se desactivará el <strong>${endStr}</strong>.`;
+      } else {
+        previewEl.style.display = 'none';
+      }
+    }
+  }
+
+  document.getElementById('banner-schedule-enabled')?.addEventListener('change', (e) => {
+    if (e.target.checked) {
+      const act = document.getElementById('banner-active');
+      if (act) act.checked = false;
+    }
+    updateBannerScheduleUI();
+  });
+  document.getElementById('banner-active')?.addEventListener('change', (e) => {
+    if (e.target.checked) {
+      const sched = document.getElementById('banner-schedule-enabled');
+      if (sched) sched.checked = false;
+    }
+    updateBannerScheduleUI();
+  });
+  document.getElementById('banner-scheduled-at')?.addEventListener('input', updateBannerScheduleUI);
+  document.getElementById('banner-expires-at')?.addEventListener('input', updateBannerScheduleUI);
+  document.querySelectorAll('.banner-schedule-quick-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const preset = btn.getAttribute('data-preset');
+      const target = new Date();
+      if (preset === 'plus30m') target.setMinutes(target.getMinutes() + 30, 0, 0);
+      else if (preset === 'plus1h') target.setHours(target.getHours() + 1, target.getMinutes(), 0, 0);
+      else if (preset === 'tomorrow9') { target.setDate(target.getDate() + 1); target.setHours(9, 0, 0, 0); }
+      else if (preset === 'nextMonday9') {
+        const day = target.getDay();
+        target.setDate(target.getDate() + (((8 - day) % 7) || 7));
+        target.setHours(9, 0, 0, 0);
+      }
+      const inp = document.getElementById('banner-scheduled-at');
+      if (inp) inp.value = toLocalDatetimeInputValue(target);
+      const schedCb = document.getElementById('banner-schedule-enabled');
+      if (schedCb && !schedCb.checked) schedCb.checked = true;
+      const actCb = document.getElementById('banner-active');
+      if (actCb) actCb.checked = false;
+      updateBannerScheduleUI();
+    });
+  });
 
   function previewBannerModal(banner) {
     const meta = window.parseSystemBannerMeta(banner);
@@ -66947,7 +67977,12 @@ async function renderNotificationsAdmin() {
     let textColor = banner.text_color || '#ffffff';
     let borderStyle = 'border: 1px solid rgba(0,0,0,0.08);';
     let isBf = preset === 'blackfriday' || (meta.logoUrl && meta.logoUrl.includes('blackfriday'));
-    if (isBf) {
+    let isNavidad = preset === 'navidad' || (meta.logoUrl && meta.logoUrl.includes('navidad'));
+    if (isNavidad) {
+      bgStyle = 'background: linear-gradient(105deg, #881337 0%, #7f1d1d 42%, #450a18 80%, #1c050a 100%);';
+      textColor = '#ffffff';
+      borderStyle = 'border: 1px solid rgba(251, 191, 36, 0.45);';
+    } else if (isBf) {
       bgStyle = 'background: linear-gradient(105deg, #5D11A9 0%, #48108B 44%, #241254 82%, #151236 100%);';
       textColor = '#ffffff';
       borderStyle = 'border: 1px solid rgba(196, 181, 253, 0.35);';
@@ -66957,11 +67992,19 @@ async function renderNotificationsAdmin() {
     else if (preset === 'danger') { bgStyle = 'background-color: #ef4444;'; textColor = '#ffffff'; }
 
     const esc = window.escapeHtml || (s => String(s || ''));
+    const logoBoxStyle = isNavidad
+      ? 'background:linear-gradient(125deg,#9f1239 0%,#6b0f26 100%);border:1px solid rgba(251,191,36,0.48);box-shadow:0 3px 10px rgba(0,0,0,0.28);'
+      : 'background:#5D11A9;border:1px solid rgba(255,255,255,0.24);';
     const leadingHtml = meta.logoUrl
-      ? `<div style="display:flex;align-items:center;gap:0.9rem;flex-shrink:0;"><div style="background:#5D11A9;padding:0.36rem 0.72rem;border-radius:9px;border:1px solid rgba(255,255,255,0.24);display:inline-flex;align-items:center;"><img src="${esc(meta.logoUrl)}" alt="Logo" style="height:28px;width:auto;display:block;"></div><div style="width:1px;height:30px;background:rgba(255,255,255,0.22);"></div></div>`
+      ? `<div style="display:flex;align-items:center;gap:0.9rem;flex-shrink:0;"><div style="${logoBoxStyle}padding:0.36rem 0.72rem;border-radius:9px;display:inline-flex;align-items:center;"><img src="${esc(meta.logoUrl)}" alt="Logo" style="height:28px;width:auto;display:block;"></div><div style="width:1px;height:30px;background:${isNavidad ? 'rgba(251,191,36,0.3)' : 'rgba(255,255,255,0.22)'};"></div></div>`
       : `<i class="${esc(banner.icon || 'ri-information-fill')}" style="font-size:1.2rem;flex-shrink:0;"></i>`;
+    const ctaBtnStyle = isNavidad
+      ? 'background:linear-gradient(135deg,#fef3c7 0%,#fde68a 100%);border:1px solid rgba(251,191,36,0.85);color:#7f1d1d;'
+      : (isBf
+          ? 'background:#ffffff;border:1px solid rgba(255,255,255,0.5);color:#4c1d95;'
+          : 'background:rgba(255,255,255,0.18);border:1px solid rgba(255,255,255,0.5);color:inherit;');
     const ctaHtml = meta.linkNewsId
-      ? `<button type="button" id="btn-preview-banner-open-news" style="background:${isBf ? '#ffffff' : 'rgba(255,255,255,0.18)'};border:1px solid rgba(255,255,255,0.5);color:${isBf ? '#4c1d95' : 'inherit'};padding:0.45rem 1rem;border-radius:999px;font-size:0.82rem;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:0.35rem;white-space:nowrap;"><i class="ri-article-line"></i> ${esc(meta.linkLabel)} <i class="ri-arrow-right-line"></i></button>`
+      ? `<button type="button" id="btn-preview-banner-open-news" style="${ctaBtnStyle}padding:0.45rem 1rem;border-radius:999px;font-size:0.82rem;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:0.35rem;white-space:nowrap;"><i class="ri-article-line"></i> ${esc(meta.linkLabel)} <i class="ri-arrow-right-line"></i></button>`
       : '';
 
     const overlay = document.createElement('div');
@@ -66984,7 +68027,7 @@ async function renderNotificationsAdmin() {
           </div>
         </div>
         <div style="margin-top:1rem;font-size:0.8rem;color:var(--color-text-muted);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;">
-          <span>Estado: <strong>${banner.is_active ? 'ACTIVO (visible a clientes)' : 'BORRADOR (oculto a clientes)'}</strong> · Destinatarios: <strong>${esc(banner.target_role || 'all')}</strong></span>
+          <span>Estado: <strong>${banner.is_active ? 'ACTIVO (visible a clientes)' : (isBannerScheduled(banner) ? `PROGRAMADO (se activa el ${new Date(banner.scheduled_at).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })})` : 'BORRADOR (oculto a clientes)')}</strong> · Destinatarios: <strong>${esc(formatCommTargetsLabel(banner))}</strong></span>
           <button type="button" class="btn btn-primary btn-sm" id="close-banner-preview-footer">Cerrar Vista Previa</button>
         </div>
       </div>
@@ -67016,7 +68059,11 @@ async function renderNotificationsAdmin() {
     document.getElementById('banner-active').checked = !!b.is_active;
     document.getElementById('banner-preset').value = b.style_preset || 'custom';
     document.getElementById('banner-icon').value = b.icon || 'ri-information-fill';
-    document.getElementById('banner-target').value = window.getCommRealTargetRole(b);
+    if (bannerAudiencePicker) {
+      bannerAudiencePicker.setFromRow(b);
+    } else {
+      document.getElementById('banner-target').value = window.getCommRealTargetRole(b);
+    }
     document.getElementById('banner-dismissible').checked = b.is_dismissible !== false;
 
     const bannerLogoSelect = document.getElementById('banner-logo-url');
@@ -67036,6 +68083,15 @@ async function renderNotificationsAdmin() {
     if (labelContainer) labelContainer.style.display = meta.linkNewsId ? 'block' : 'none';
     const colorsContainer = document.getElementById('banner-colors-container');
     if (colorsContainer) colorsContainer.style.display = (b.style_preset === 'custom' || !b.style_preset) ? 'grid' : 'none';
+
+    const bannerSched = isBannerScheduled(b);
+    const schedCb = document.getElementById('banner-schedule-enabled');
+    const schedInp = document.getElementById('banner-scheduled-at');
+    const expInp = document.getElementById('banner-expires-at');
+    if (schedCb) schedCb.checked = bannerSched;
+    if (schedInp) schedInp.value = bannerSched && b.scheduled_at ? toLocalDatetimeInputValue(new Date(b.scheduled_at)) : '';
+    if (expInp) expInp.value = b.expires_at ? toLocalDatetimeInputValue(new Date(b.expires_at)) : '';
+    updateBannerScheduleUI();
   }
 
   function loadPopupIntoForm(p) {
@@ -67055,39 +68111,97 @@ async function renderNotificationsAdmin() {
     if (!bar) return;
     const draftNews = (window.adminNewsData || []).filter(n => window.isCommDraft(n)).length;
     const draftEvents = (window.adminCalendarState?.events || []).filter(e => window.isCommDraft(e)).length;
-    const draftBanners = (window.adminBannersData || []).filter(b => !b.is_active).length;
+    const draftBanners = (window.adminBannersData || []).filter(b => !b.is_active && !isBannerScheduled(b)).length;
     const draftPopups = (window.adminPopupsData || []).filter(p => !p.is_active).length;
     const draftNotifs = (window.adminNotifsData || []).filter(n => window.isCommDraft(n)).length;
     const total = draftNews + draftEvents + draftBanners + draftPopups + draftNotifs;
 
     if (total === 0) {
       bar.style.display = 'none';
-      return;
+    } else {
+      const parts = [];
+      if (draftNews) parts.push(`<a href="#form-create-news" style="color:#92400e;font-weight:700;text-decoration:underline;">${draftNews} noticia${draftNews > 1 ? 's' : ''}</a>`);
+      if (draftEvents) parts.push(`<a href="#form-create-event" style="color:#92400e;font-weight:700;text-decoration:underline;">${draftEvents} evento${draftEvents > 1 ? 's' : ''}</a>`);
+      if (draftBanners) parts.push(`<a href="#admin-section-banners" style="color:#92400e;font-weight:700;text-decoration:underline;">${draftBanners} banner${draftBanners > 1 ? 's' : ''}</a>`);
+      if (draftPopups) parts.push(`<a href="#admin-section-popups" style="color:#92400e;font-weight:700;text-decoration:underline;">${draftPopups} pop-up${draftPopups > 1 ? 's' : ''}</a>`);
+      if (draftNotifs) parts.push(`<a href="#admin-section-inbox" style="color:#92400e;font-weight:700;text-decoration:underline;">${draftNotifs} notificación${draftNotifs > 1 ? 'es' : ''} Inbox</a>`);
+
+      bar.style.display = 'flex';
+      bar.style.alignItems = 'center';
+      bar.style.justifyContent = 'space-between';
+      bar.style.flexWrap = 'wrap';
+      bar.style.gap = '0.75rem';
+      bar.innerHTML = `
+        <div style="display:flex;align-items:center;gap:0.75rem;flex:1;min-width:260px;">
+          <div style="width:36px;height:36px;border-radius:9px;background:#f59e0b;color:#fff;display:flex;align-items:center;justify-content:center;font-size:1.15rem;flex-shrink:0;">
+            <i class="ri-draft-line"></i>
+          </div>
+          <div style="font-size:0.86rem;line-height:1.45;color:var(--color-text-main);">
+            <strong>Borradores pendientes de revisión (${total}):</strong> ${parts.join(' · ')}.
+            <span style="color:var(--color-text-muted);display:block;font-size:0.78rem;">Los borradores están ocultos para clientes hasta que los revises y confirmes con <strong>Publicar / Activar</strong>.</span>
+          </div>
+        </div>
+      `;
     }
 
-    const parts = [];
-    if (draftNews) parts.push(`<a href="#form-create-news" style="color:#92400e;font-weight:700;text-decoration:underline;">${draftNews} noticia${draftNews > 1 ? 's' : ''}</a>`);
-    if (draftEvents) parts.push(`<a href="#form-create-event" style="color:#92400e;font-weight:700;text-decoration:underline;">${draftEvents} evento${draftEvents > 1 ? 's' : ''}</a>`);
-    if (draftBanners) parts.push(`<a href="#admin-section-banners" style="color:#92400e;font-weight:700;text-decoration:underline;">${draftBanners} banner${draftBanners > 1 ? 's' : ''}</a>`);
-    if (draftPopups) parts.push(`<a href="#admin-section-popups" style="color:#92400e;font-weight:700;text-decoration:underline;">${draftPopups} pop-up${draftPopups > 1 ? 's' : ''}</a>`);
-    if (draftNotifs) parts.push(`<a href="#admin-section-inbox" style="color:#92400e;font-weight:700;text-decoration:underline;">${draftNotifs} notificación${draftNotifs > 1 ? 'es' : ''} Inbox</a>`);
+    // Resumen de publicaciones y banners programados
+    const schedBar = document.getElementById('admin-comms-scheduled-summary-bar');
+    if (schedBar) {
+      const scheduledNews = (window.adminNewsData || [])
+        .filter(n => window.isCommScheduled(n))
+        .map(n => ({ kind: 'news', title: n.title, scheduled_at: n.scheduled_at }));
+      const scheduledBanners = (window.adminBannersData || [])
+        .filter(b => isBannerScheduled(b))
+        .map(b => {
+          const cleanTxt = window.parseSystemBannerMeta(b).cleanContent.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+          return { kind: 'banner', title: cleanTxt.slice(0, 55) + (cleanTxt.length > 55 ? '…' : ''), scheduled_at: b.scheduled_at };
+        });
+      const allScheduled = [...scheduledNews, ...scheduledBanners]
+        .sort((a, b) => new Date(a.scheduled_at || 0) - new Date(b.scheduled_at || 0));
 
-    bar.style.display = 'flex';
-    bar.style.alignItems = 'center';
-    bar.style.justifyContent = 'space-between';
-    bar.style.flexWrap = 'wrap';
-    bar.style.gap = '0.75rem';
-    bar.innerHTML = `
-      <div style="display:flex;align-items:center;gap:0.75rem;flex:1;min-width:260px;">
-        <div style="width:36px;height:36px;border-radius:9px;background:#f59e0b;color:#fff;display:flex;align-items:center;justify-content:center;font-size:1.15rem;flex-shrink:0;">
-          <i class="ri-draft-line"></i>
-        </div>
-        <div style="font-size:0.86rem;line-height:1.45;color:var(--color-text-main);">
-          <strong>Borradores pendientes de revisión (${total}):</strong> ${parts.join(' · ')}.
-          <span style="color:var(--color-text-muted);display:block;font-size:0.78rem;">Los borradores están ocultos para clientes hasta que los revises y confirmes con <strong>Publicar / Activar</strong>.</span>
-        </div>
-      </div>
-    `;
+      if (allScheduled.length === 0) {
+        schedBar.style.display = 'none';
+      } else {
+        const nextItem = allScheduled[0];
+        const nextTimeStr = nextItem.scheduled_at
+          ? new Date(nextItem.scheduled_at).toLocaleString('es-CL', { dateStyle: 'medium', timeStyle: 'short' })
+          : 'pendiente';
+        const esc = window.escapeHtml || (s => String(s || ''));
+        const summaryTags = [];
+        if (scheduledNews.length > 0) summaryTags.push(`${scheduledNews.length} noticia${scheduledNews.length > 1 ? 's' : ''}`);
+        if (scheduledBanners.length > 0) summaryTags.push(`${scheduledBanners.length} banner${scheduledBanners.length > 1 ? 's' : ''}`);
+        const nextKindLabel = nextItem.kind === 'banner' ? 'Banner' : 'Noticia';
+
+        schedBar.style.display = 'flex';
+        schedBar.style.alignItems = 'center';
+        schedBar.style.justifyContent = 'space-between';
+        schedBar.style.flexWrap = 'wrap';
+        schedBar.style.gap = '0.75rem';
+        schedBar.innerHTML = `
+          <div style="display:flex;align-items:center;gap:0.75rem;flex:1;min-width:260px;">
+            <div style="width:36px;height:36px;border-radius:9px;background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;display:flex;align-items:center;justify-content:center;font-size:1.15rem;flex-shrink:0;">
+              <i class="ri-calendar-schedule-line"></i>
+            </div>
+            <div style="font-size:0.86rem;line-height:1.45;color:var(--color-text-main);">
+              <strong>Programaciones activas (${summaryTags.join(' · ')}):</strong> Próximo (${nextKindLabel}): <strong>${esc(nextItem.title)}</strong> el <strong>${nextTimeStr}</strong> (${formatRelativeScheduleCountdown(nextItem.scheduled_at)}).
+              <span style="color:var(--color-text-muted);display:block;font-size:0.78rem;">Permanecen ocultos para clientes hasta la fecha indicada y se activan automáticamente 24/7.</span>
+            </div>
+          </div>
+          <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+            ${scheduledNews.length > 0 ? `<button type="button" id="btn-jump-scheduled-news" class="btn btn-sm" style="background:#4f46e5;color:#fff;border:none;padding:0.35rem 0.7rem;font-size:0.76rem;font-weight:700;border-radius:8px;cursor:pointer;display:inline-flex;align-items:center;gap:0.25rem;"><i class="ri-newspaper-line"></i> Ver noticias</button>` : ''}
+            ${scheduledBanners.length > 0 ? `<button type="button" id="btn-jump-scheduled-banner" class="btn btn-sm" style="background:#7c3aed;color:#fff;border:none;padding:0.35rem 0.7rem;font-size:0.76rem;font-weight:700;border-radius:8px;cursor:pointer;display:inline-flex;align-items:center;gap:0.25rem;"><i class="ri-layout-top-line"></i> Ver banner</button>` : ''}
+          </div>
+        `;
+        schedBar.querySelector('#btn-jump-scheduled-news')?.addEventListener('click', () => {
+          const pill = document.querySelector('.admin-news-filter-pill[data-filter="scheduled"]');
+          if (pill) pill.click();
+          document.getElementById('admin-news-list')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+        schedBar.querySelector('#btn-jump-scheduled-banner')?.addEventListener('click', () => {
+          document.getElementById('admin-section-banners')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      }
+    }
   }
 
   function renderAdminNotifsList(notifsToRender) {
@@ -67151,19 +68265,43 @@ async function renderNotificationsAdmin() {
       container.innerHTML = '<div style="font-size:0.78rem;color:var(--color-text-muted);">Sin banners guardados.</div>';
       return;
     }
+    const sorted = [...banners].sort((a, b) => {
+      const rank = (x) => x.is_active ? 0 : (isBannerScheduled(x) ? 1 : 2);
+      const rA = rank(a), rB = rank(b);
+      if (rA !== rB) return rA - rB;
+      if (rA === 1) return new Date(a.scheduled_at || 0) - new Date(b.scheduled_at || 0);
+      return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+    });
     const esc = window.escapeHtml || (s => String(s || ''));
-    container.innerHTML = banners.map(b => {
+    container.innerHTML = sorted.map(b => {
       const meta = window.parseSystemBannerMeta(b);
+      const isSched = isBannerScheduled(b);
+      const isExp = !b.is_active && b.schedule_status === 'expired';
       const plainPreview = meta.cleanContent.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      const borderSt = b.is_active
+        ? '1.5px solid #10b981'
+        : (isSched ? '1.5px dashed #6366f1' : '1px dashed #f59e0b');
+      const bgSt = b.is_active
+        ? 'rgba(16,185,129,0.06)'
+        : (isSched ? 'rgba(99,102,241,0.07)' : 'rgba(245,158,11,0.06)');
+      const statusBadgeBg = b.is_active ? '#10b981' : (isSched ? '#4f46e5' : (isExp ? '#64748b' : '#f59e0b'));
+      const statusBadgeTxt = b.is_active ? 'ACTIVO' : (isSched ? '⏰ PROGRAMADO' : (isExp ? 'FINALIZADO' : 'BORRADOR'));
+      const schedInfoLine = isSched && b.scheduled_at
+        ? `<div style="font-size:0.7rem;color:#4338ca;font-weight:700;margin-top:2px;"><i class="ri-time-line"></i> Activa: ${new Date(b.scheduled_at).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })} (${formatRelativeScheduleCountdown(b.scheduled_at)})${b.expires_at ? ` · Fin: ${new Date(b.expires_at).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })}` : ''}</div>`
+        : (b.is_active && b.expires_at
+            ? `<div style="font-size:0.7rem;color:#047857;font-weight:600;margin-top:2px;"><i class="ri-timer-flash-line"></i> Auto-desactiva: ${new Date(b.expires_at).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })}</div>`
+            : '');
       return `
-        <div style="padding:0.55rem 0.7rem;border:${b.is_active ? '1.5px solid #10b981' : '1px dashed #f59e0b'};border-radius:8px;background:${b.is_active ? 'rgba(16,185,129,0.06)' : 'rgba(245,158,11,0.06)'};display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">
+        <div style="padding:0.55rem 0.7rem;border:${borderSt};border-radius:8px;background:${bgSt};display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">
           <div style="flex:1;min-width:0;">
-            <div style="display:flex;align-items:center;gap:0.35rem;margin-bottom:2px;">
-              <span style="font-size:0.62rem;padding:1px 6px;border-radius:999px;font-weight:800;background:${b.is_active ? '#10b981' : '#f59e0b'};color:#fff;">${b.is_active ? 'ACTIVO' : 'BORRADOR'}</span>
-              ${meta.logoUrl ? '<span style="font-size:0.62rem;padding:1px 5px;border-radius:4px;background:#5D11A9;color:#fff;font-weight:700;">LOGO</span>' : ''}
+            <div style="display:flex;align-items:center;gap:0.35rem;margin-bottom:2px;flex-wrap:wrap;">
+              <span style="font-size:0.62rem;padding:1px 6px;border-radius:999px;font-weight:800;background:${statusBadgeBg};color:#fff;">${statusBadgeTxt}</span>
+              ${meta.logoUrl ? `<span style="font-size:0.62rem;padding:1px 5px;border-radius:4px;background:${meta.logoUrl.includes('navidad') || b.style_preset === 'navidad' ? '#9f1239' : '#5D11A9'};color:#fff;font-weight:700;">${meta.logoUrl.includes('navidad') || b.style_preset === 'navidad' ? 'NAVIDAD' : 'LOGO'}</span>` : ''}
               ${meta.linkNewsId ? '<span style="font-size:0.62rem;color:var(--color-primary);font-weight:700;"><i class="ri-link"></i> Noticia</span>' : ''}
+              ${(Array.isArray(b.target_comercios) && b.target_comercios.length > 0) || (Array.isArray(b.target_user_ids) && b.target_user_ids.length > 0) ? `<span style="font-size:0.62rem;padding:1px 6px;border-radius:999px;background:rgba(99,102,241,0.14);color:#4338ca;font-weight:700;">${esc(formatCommTargetsLabel(b))}</span>` : ''}
             </div>
             <div style="font-size:0.76rem;color:var(--color-text-main);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(plainPreview)}">${esc(plainPreview)}</div>
+            ${schedInfoLine}
           </div>
           <div style="display:flex;gap:0.25rem;flex-shrink:0;">
             <button type="button" class="btn btn-outline preview-banner-item-btn" data-id="${b.id}" title="Vista Previa" style="padding:0.2rem 0.42rem;font-size:0.78rem;"><i class="ri-eye-line"></i></button>
@@ -67233,15 +68371,16 @@ async function renderNotificationsAdmin() {
     window.adminNotifsData = notifs || [];
     renderAdminNotifsList(window.adminNotifsData);
 
-    // Poblar selector de noticia enlazada para la Barra Superior (incluye borradores para enlazar antes de publicar)
+    // Poblar selector de noticia enlazada para la Barra Superior (incluye borradores y programadas para enlazar antes de publicar)
     const bannerNewsSelect = document.getElementById('banner-link-news-id');
     if (bannerNewsSelect) {
       bannerNewsSelect.innerHTML = '<option value="">-- Sin enlace a noticia --</option>' + (window.adminNewsData || []).map(n => {
         const dStr = n.created_at ? new Date(n.created_at).toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
-        const prefix = window.isCommDraft(n) ? '[BORRADOR] ' : `[${dStr}] `;
+        const prefix = window.isCommScheduled(n) ? '[PROGRAMADA] ' : (window.isCommDraft(n) ? '[BORRADOR] ' : `[${dStr}] `);
         return `<option value="${n.id}">${prefix}${window.escapeHtml ? window.escapeHtml(n.title || '') : (n.title || '')}</option>`;
       }).join('');
     }
+    populateScheduledEmailCommerces();
 
     const { data: banners } = await supabase.from('system_banners').select('*').order('created_at', { ascending: false }).limit(15);
     window.adminBannersData = banners || [];
@@ -67260,10 +68399,63 @@ async function renderNotificationsAdmin() {
       loadPopupIntoForm(preferredPopup);
     }
 
-    const { data: profiles } = await supabase.from('profiles').select('id, full_name, email').order('full_name', { ascending: true });
+    const { data: profiles } = await supabase.from('profiles').select('id, full_name, email, role, comercio, company_name').order('full_name', { ascending: true });
     const userSelect = document.getElementById('notif-user-id');
     if (userSelect && profiles) {
       userSelect.innerHTML = '<option value="">-- Seleccione un Usuario --</option>' + profiles.map(p => `<option value="${p.id}">${p.full_name || 'Sin Nombre'} (${p.email || 'Sin Correo'})</option>`).join('');
+    }
+
+    // Construir directorio compartido de Comercios Activos y Usuarios para los selectores de destinatarios (Noticias & Banners)
+    try {
+      const inactiveSet = typeof window.fetchInactiveMerchantsSet === 'function'
+        ? await window.fetchInactiveMerchantsSet()
+        : new Set();
+      const comCountMap = new Map();
+      const addCommerceName = (rawName, incUser = false) => {
+        const clean = String(rawName || '').trim();
+        if (!clean || clean === '-' || clean.toLowerCase() === 'all' || clean.toLowerCase() === 'no asignado') return;
+        if (inactiveSet.has(clean.toUpperCase())) return;
+        const key = clean.toUpperCase();
+        const prev = comCountMap.get(key) || { name: clean, userCount: 0 };
+        if (incUser) prev.userCount += 1;
+        comCountMap.set(key, prev);
+      };
+
+      if (Array.isArray(window.cachedAdminMerchants)) {
+        window.cachedAdminMerchants.forEach(m => {
+          if (m && m.nombre && m.activo !== false) addCommerceName(m.nombre, false);
+        });
+      }
+      const { data: cfgRows } = await supabase.from('comercios_adicional_config').select('comercio, activo, onboarding_checklist');
+      (cfgRows || []).forEach(cfg => {
+        if (cfg && cfg.comercio && (typeof window.isMerchantConfigActive !== 'function' || window.isMerchantConfigActive(cfg))) {
+          addCommerceName(cfg.comercio, false);
+        }
+      });
+      (profiles || []).forEach(p => {
+        if (p && p.role !== 'admin' && p.comercio) {
+          String(p.comercio).split(',').forEach(tok => addCommerceName(tok, true));
+        }
+      });
+
+      const activeProfiles = (profiles || []).filter(p => {
+        if (!p || !p.id) return false;
+        if (p.role === 'admin') return true;
+        if (p.comercio && p.comercio !== 'all' && p.comercio !== 'no asignado') {
+          const toks = String(p.comercio).split(',').map(s => s.trim()).filter(Boolean);
+          if (toks.length > 0 && toks.every(t => inactiveSet.has(t.toUpperCase()))) return false;
+        }
+        return true;
+      });
+
+      window._commsAudienceDirectory = {
+        comercios: Array.from(comCountMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
+        profiles: activeProfiles
+      };
+      newsAudiencePicker?.refresh();
+      bannerAudiencePicker?.refresh();
+    } catch (dirErr) {
+      console.warn('[Comms Audience Directory] Error:', dirErr);
     }
 
     updateDraftsSummaryBar();
@@ -67275,37 +68467,51 @@ async function renderNotificationsAdmin() {
     if (!newsList) return;
 
     const allNews = window.adminNewsData || newsListToRender || [];
+    const scheduledCount = allNews.filter(n => window.isCommScheduled(n)).length;
     const draftCount = allNews.filter(n => window.isCommDraft(n)).length;
-    const pubCount = allNews.length - draftCount;
+    const pubCount = allNews.length - draftCount - scheduledCount;
     const cAll = document.getElementById('news-count-all');
+    const cSched = document.getElementById('news-count-scheduled');
     const cDraft = document.getElementById('news-count-draft');
     const cPub = document.getElementById('news-count-published');
     if (cAll) cAll.textContent = allNews.length;
+    if (cSched) cSched.textContent = scheduledCount;
     if (cDraft) cDraft.textContent = draftCount;
     if (cPub) cPub.textContent = pubCount;
 
     const filteredByTab = (newsListToRender || []).filter(n => {
+      if (adminNewsFilterMode === 'scheduled') return window.isCommScheduled(n);
       if (adminNewsFilterMode === 'draft') return window.isCommDraft(n);
-      if (adminNewsFilterMode === 'published') return !window.isCommDraft(n);
+      if (adminNewsFilterMode === 'published') return !window.isCommUnpublished(n);
       return true;
     });
 
     if (filteredByTab.length === 0) {
-      newsList.innerHTML = `<div style="text-align: center; color: var(--color-text-muted); padding: 2rem 0; font-size: 0.85rem;">No hay ${adminNewsFilterMode === 'draft' ? 'borradores guardados' : 'noticias en esta vista'}.</div>`;
+      const emptyLabel = adminNewsFilterMode === 'scheduled'
+        ? 'publicaciones programadas'
+        : (adminNewsFilterMode === 'draft' ? 'borradores guardados' : 'noticias en esta vista');
+      newsList.innerHTML = `<div style="text-align: center; color: var(--color-text-muted); padding: 2rem 0; font-size: 0.85rem;">No hay ${emptyLabel}.</div>`;
       return;
     }
 
     const sorted = [...filteredByTab].sort((a, b) => {
-      const aDraft = window.isCommDraft(a) ? 0 : 1;
-      const bDraft = window.isCommDraft(b) ? 0 : 1;
-      if (aDraft !== bDraft) return aDraft - bDraft;
+      const rank = (x) => window.isCommScheduled(x) ? 0 : (window.isCommDraft(x) ? 1 : 2);
+      const rA = rank(a);
+      const rB = rank(b);
+      if (rA !== rB) return rA - rB;
+      if (rA === 0) {
+        return new Date(a.scheduled_at || a.created_at) - new Date(b.scheduled_at || b.created_at);
+      }
       if (a.is_pinned && !b.is_pinned) return -1;
       if (!a.is_pinned && b.is_pinned) return 1;
       return new Date(b.created_at) - new Date(a.created_at);
     });
 
+    const esc = window.escapeHtml || (s => String(s || ''));
     newsList.innerHTML = sorted.map(n => {
       const isDraft = window.isCommDraft(n);
+      const isScheduled = window.isCommScheduled(n);
+      const isPublishing = n.status === 'publishing';
       const realRole = window.getCommRealTargetRole(n);
       const cat = n.category || 'Actualización';
       let badgeClass = 'news-tag-update';
@@ -67316,32 +68522,71 @@ async function renderNotificationsAdmin() {
       else if (cat.includes('Guía') || cat.includes('Tutorial')) { badgeClass = 'news-tag-guide'; badgeIcon = 'ri-lightbulb-line'; }
       else if (cat.includes('Comercial') || cat.includes('Novedad')) { badgeClass = 'news-tag-commercial'; badgeIcon = 'ri-sparkling-line'; }
 
+      const borderStyle = isScheduled
+        ? '1.5px dashed #6366f1'
+        : (isDraft ? '1.5px dashed #f59e0b' : '1px solid var(--color-border)');
+      const bgStyle = isScheduled
+        ? 'rgba(99, 102, 241, 0.06)'
+        : (isDraft ? 'rgba(245, 158, 11, 0.06)' : 'var(--color-surface)');
+
+      const scheduledWhenStr = n.scheduled_at
+        ? new Date(n.scheduled_at).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })
+        : '';
+      const scheduledChannels = [];
+      if (isScheduled) {
+        if (n.notify_inbox) scheduledChannels.push('<span style="font-size:0.65rem;background:rgba(245,158,11,0.14);color:#b45309;padding:1px 6px;border-radius:999px;font-weight:700;"><i class="ri-notification-3-line"></i> Inbox</span>');
+        if (n.notify_push) scheduledChannels.push('<span style="font-size:0.65rem;background:rgba(16,185,129,0.14);color:#047857;padding:1px 6px;border-radius:999px;font-weight:700;"><i class="ri-notification-badge-line"></i> Push</span>');
+        if (n.notify_email) {
+          const customCount = Array.isArray(n.email_config?.custom_recipients) ? n.email_config.custom_recipients.length : 0;
+          const emailHint = customCount > 0 ? ` (${customCount})` : '';
+          scheduledChannels.push(`<span style="font-size:0.65rem;background:rgba(37,99,235,0.14);color:#1d4ed8;padding:1px 6px;border-radius:999px;font-weight:700;"><i class="ri-mail-send-line"></i> Correo${emailHint}</span>`);
+        }
+      }
+
+      let dispatchSummaryHtml = '';
+      if (!isScheduled && !isDraft && n.dispatch_log && n.dispatch_log.channels_requested) {
+        const dl = n.dispatch_log;
+        const dParts = [];
+        if (dl.inbox) dParts.push(dl.inbox.ok ? '🔔 Inbox' : '🔔 Inbox (err)');
+        if (dl.push) dParts.push(dl.push.ok ? `📲 Push (${dl.push.sent ?? 0})` : '📲 Push (err)');
+        if (dl.email) dParts.push(dl.email.ok ? `✉️ Correo (${dl.email.sent ?? 0}/${dl.email.total ?? 0})` : `✉️ Correo (${dl.email.sent ?? 0}/${dl.email.total ?? 0})`);
+        if (dParts.length > 0) {
+          const okColor = n.dispatch_status === 'completed' ? '#047857' : (n.dispatch_status === 'partial' ? '#b45309' : '#dc2626');
+          dispatchSummaryHtml = `<div style="font-size:0.7rem;color:${okColor};margin-top:0.2rem;font-weight:600;"><i class="ri-checkbox-circle-line"></i> Programada ejecutada: ${dParts.join(' · ')}</div>`;
+        }
+      }
+
       return `
-        <div style="padding: 0.85rem; border: ${isDraft ? '1.5px dashed #f59e0b' : '1px solid var(--color-border)'}; border-radius: var(--radius-md); background: ${isDraft ? 'rgba(245, 158, 11, 0.06)' : 'var(--color-surface)'}; display: flex; gap: 0.75rem; align-items: center; transition: all 0.2s;" class="${n.is_pinned && !isDraft ? 'is-pinned-card' : ''}">
+        <div style="padding: 0.85rem; border: ${borderStyle}; border-radius: var(--radius-md); background: ${bgStyle}; display: flex; gap: 0.75rem; align-items: center; transition: all 0.2s;" class="${n.is_pinned && !isDraft && !isScheduled ? 'is-pinned-card' : ''}">
           ${n.cover_image ? `
-            <img src="${n.cover_image}" alt="Cover" style="width: 56px; height: 56px; border-radius: var(--radius-sm); object-fit: cover; border: 1px solid var(--color-border); flex-shrink: 0;" onerror="this.style.display='none'">
+            <img src="${esc(n.cover_image)}" alt="Cover" style="width: 56px; height: 56px; border-radius: var(--radius-sm); object-fit: cover; border: 1px solid var(--color-border); flex-shrink: 0;" onerror="this.style.display='none'">
           ` : `
-            <div style="width: 56px; height: 56px; border-radius: var(--radius-sm); background: ${isDraft ? 'rgba(245, 158, 11, 0.14)' : 'var(--color-bg)'}; border: 1px solid ${isDraft ? 'rgba(245, 158, 11, 0.4)' : 'var(--color-border)'}; display: flex; align-items: center; justify-content: center; color: ${isDraft ? '#b45309' : 'var(--color-text-muted)'}; flex-shrink: 0;">
-              <i class="${isDraft ? 'ri-draft-line' : 'ri-newspaper-line'}" style="font-size: 1.25rem;"></i>
+            <div style="width: 56px; height: 56px; border-radius: var(--radius-sm); background: ${isScheduled ? 'rgba(99, 102, 241, 0.14)' : (isDraft ? 'rgba(245, 158, 11, 0.14)' : 'var(--color-bg)')}; border: 1px solid ${isScheduled ? 'rgba(99, 102, 241, 0.4)' : (isDraft ? 'rgba(245, 158, 11, 0.4)' : 'var(--color-border)')}; display: flex; align-items: center; justify-content: center; color: ${isScheduled ? '#4338ca' : (isDraft ? '#b45309' : 'var(--color-text-muted)')}; flex-shrink: 0;">
+              <i class="${isScheduled ? 'ri-calendar-schedule-line' : (isDraft ? 'ri-draft-line' : 'ri-newspaper-line')}" style="font-size: 1.25rem;"></i>
             </div>
           `}
           
           <div style="flex: 1; min-width: 0;">
             <div style="display: flex; align-items: center; gap: 0.35rem; margin-bottom: 0.2rem; flex-wrap: wrap;">
+              ${isScheduled ? `<span style="font-size:0.65rem;background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;padding:0.1rem 0.5rem;border-radius:999px;font-weight:800;letter-spacing:0.03em;"><i class="ri-time-line"></i> ${isPublishing ? 'PUBLICANDO...' : 'PROGRAMADA'}</span>` : ''}
               ${isDraft ? '<span style="font-size:0.65rem;background:#f59e0b;color:#fff;padding:0.1rem 0.48rem;border-radius:999px;font-weight:800;letter-spacing:0.03em;">BORRADOR</span>' : ''}
-              <span class="news-tag ${badgeClass}" style="font-size: 0.65rem; padding: 0.1rem 0.45rem;"><i class="${badgeIcon}"></i> ${cat}</span>
+              <span class="news-tag ${badgeClass}" style="font-size: 0.65rem; padding: 0.1rem 0.45rem;"><i class="${badgeIcon}"></i> ${esc(cat)}</span>
               ${n.is_pinned ? `<span class="news-pinned-tag" style="font-size: 0.65rem; padding: 0.1rem 0.4rem;"><i class="ri-pushpin-fill"></i></span>` : ''}
-              <span style="font-size: 0.72rem; color: var(--color-text-muted); margin-left: auto;">${new Date(n.created_at).toLocaleDateString('es-CL')}</span>
+              <span style="font-size: 0.72rem; color: var(--color-text-muted); margin-left: auto;">${isScheduled ? scheduledWhenStr : new Date(n.created_at).toLocaleDateString('es-CL')}</span>
             </div>
-            <div style="font-weight: 700; font-size: 0.875rem; color: var(--color-text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${n.title}">
-              ${n.title}
+            <div style="font-weight: 700; font-size: 0.875rem; color: var(--color-text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${esc(n.title)}">
+              ${esc(n.title)}
             </div>
-            <div style="font-size: 0.75rem; color: var(--color-text-muted); display: flex; align-items: center; gap: 0.5rem; margin-top: 0.15rem;">
-              <span><i class="ri-group-line"></i> ${realRole === 'client' ? 'Clientes' : (realRole === 'admin' ? 'Admins' : 'Todos')}</span>
+            <div style="font-size: 0.75rem; color: var(--color-text-muted); display: flex; align-items: center; gap: 0.45rem; margin-top: 0.18rem; flex-wrap: wrap;">
+              <span><i class="ri-group-line"></i> ${esc(formatCommTargetsLabel(n))}</span>
+              ${isScheduled && n.scheduled_at ? `<span style="color:#4338ca;font-weight:700;"><i class="ri-timer-line"></i> ${formatRelativeScheduleCountdown(n.scheduled_at)}</span>` : ''}
+              ${scheduledChannels.join('')}
             </div>
+            ${dispatchSummaryHtml}
           </div>
 
           <div style="display: flex; gap: 0.3rem; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end;">
+            ${isScheduled && !isPublishing ? `<button class="btn btn-sm publish-scheduled-news-btn" data-id="${n.id}" title="Publicar y enviar notificaciones configuradas ahora mismo" style="padding: 0.3rem 0.6rem; font-size: 0.76rem; background: #10b981; color: #fff; border: none; font-weight: 700; display: inline-flex; align-items: center; gap: 0.2rem; cursor: pointer;"><i class="ri-send-plane-fill"></i> Publicar ahora</button>` : ''}
             ${isDraft ? `<button class="btn btn-sm publish-news-btn" data-id="${n.id}" title="Confirmar y Publicar ahora" style="padding: 0.3rem 0.6rem; font-size: 0.78rem; background: #10b981; color: #fff; border: none; font-weight: 700; display: inline-flex; align-items: center; gap: 0.2rem; cursor: pointer;"><i class="ri-send-plane-fill"></i> Publicar</button>` : ''}
             <button class="btn btn-outline send-email-news-btn" data-id="${n.id}" title="Previsualizar / Enviar por Correo (Brevo)" style="padding: 0.3rem 0.48rem; font-size: 0.85rem; color: #2563eb; border-color: #2563eb;"><i class="ri-mail-send-line"></i></button>
             <button class="btn btn-outline preview-news-btn" data-id="${n.id}" title="Vista Previa" style="padding: 0.3rem 0.48rem; font-size: 0.85rem;"><i class="ri-eye-line"></i></button>
@@ -67361,9 +68606,24 @@ async function renderNotificationsAdmin() {
       adminNewsFilterMode = btn.getAttribute('data-filter') || 'all';
       document.querySelectorAll('.admin-news-filter-pill').forEach(b => {
         const active = b === btn;
-        b.style.background = active ? 'var(--color-primary)' : (b.getAttribute('data-filter') === 'draft' ? 'rgba(245, 158, 11, 0.12)' : 'var(--color-surface)');
-        b.style.color = active ? '#fff' : (b.getAttribute('data-filter') === 'draft' ? '#b45309' : 'var(--color-text-muted)');
-        b.style.borderColor = active ? 'var(--color-primary)' : (b.getAttribute('data-filter') === 'draft' ? 'rgba(245, 158, 11, 0.45)' : 'var(--color-border)');
+        const f = b.getAttribute('data-filter');
+        if (active) {
+          b.style.background = f === 'scheduled' ? '#4f46e5' : 'var(--color-primary)';
+          b.style.color = '#fff';
+          b.style.borderColor = f === 'scheduled' ? '#4f46e5' : 'var(--color-primary)';
+        } else if (f === 'scheduled') {
+          b.style.background = 'rgba(99, 102, 241, 0.12)';
+          b.style.color = '#4338ca';
+          b.style.borderColor = 'rgba(99, 102, 241, 0.45)';
+        } else if (f === 'draft') {
+          b.style.background = 'rgba(245, 158, 11, 0.12)';
+          b.style.color = '#b45309';
+          b.style.borderColor = 'rgba(245, 158, 11, 0.45)';
+        } else {
+          b.style.background = 'var(--color-surface)';
+          b.style.color = 'var(--color-text-muted)';
+          b.style.borderColor = 'var(--color-border)';
+        }
       });
       renderAdminNewsList(window.adminNewsData || []);
     });
@@ -67421,6 +68681,58 @@ async function renderNotificationsAdmin() {
       };
     });
 
+    document.querySelectorAll('.publish-scheduled-news-btn').forEach(btn => {
+      btn.onclick = async (e) => {
+        const buttonEl = e.currentTarget;
+        const id = buttonEl.getAttribute('data-id');
+        const n = newsData.find(x => x.id === id);
+        if (!n) return;
+        const realRole = window.getCommRealTargetRole(n);
+        const channels = ['Publicación en Noticias'];
+        if (n.notify_inbox) channels.push('Notificación Inbox (campanita)');
+        if (n.notify_push) channels.push('Aviso Push (PWA)');
+        if (n.notify_email) channels.push('Correo masivo Brevo (info@stocka.cl)');
+
+        if (!confirm(`¿Publicar ahora "${n.title}" para ${realRole === 'client' ? 'Clientes' : (realRole === 'admin' ? 'Admins' : 'Todos')} sin esperar la hora programada?\n\nSe ejecutará:\n• ${channels.join('\n• ')}`)) return;
+
+        const originalHtml = buttonEl.innerHTML;
+        buttonEl.disabled = true;
+        buttonEl.innerHTML = '<i class="ri-loader-4-line ri-spin"></i> Enviando...';
+        try {
+          if (typeof window.fetchWmsEdgeFunction === 'function') {
+            const resp = await window.fetchWmsEdgeFunction('dispatch-scheduled-news', {
+              method: 'POST',
+              body: JSON.stringify({ news_id: id, force: true })
+            });
+            const r = Array.isArray(resp?.results) ? resp.results[0] : null;
+            if (r && r.published) {
+              const summaryParts = ['📰 Noticia publicada'];
+              if (r.log?.inbox) summaryParts.push(r.log.inbox.ok ? '🔔 Inbox enviado' : `🔔 Inbox error: ${r.log.inbox.error}`);
+              if (r.log?.push) summaryParts.push(r.log.push.ok ? `📲 Push enviado a ${r.log.push.sent ?? 0} dispositivo(s)` : `📲 Push error: ${r.log.push.error}`);
+              if (r.log?.email) summaryParts.push(r.log.email.ok ? `✉️ Correo enviado (${r.log.email.sent ?? 0}/${r.log.email.total ?? 0})` : `✉️ Correo parcial/error (${r.log.email.sent ?? 0}/${r.log.email.total ?? 0})`);
+              alert(`✅ Publicación ejecutada:\n\n• ${summaryParts.join('\n• ')}`);
+              await loadAdminData();
+              return;
+            }
+          }
+          // Fallback directo si la Edge Function aún no está desplegada
+          const nowIso = new Date().toISOString();
+          const { error: fbErr } = await supabase
+            .from('dashboard_news')
+            .update({ target_role: realRole, status: 'published', created_at: nowIso, published_at: nowIso })
+            .eq('id', id);
+          if (fbErr) throw fbErr;
+          alert('✅ Noticia publicada en el WMS.');
+          await loadAdminData();
+        } catch (err) {
+          console.error('[publish-scheduled-news-btn] Error:', err);
+          alert('Error al publicar noticia programada: ' + (err?.message || err));
+          buttonEl.disabled = false;
+          buttonEl.innerHTML = originalHtml;
+        }
+      };
+    });
+
     document.querySelectorAll('.publish-news-btn').forEach(btn => {
       btn.onclick = async (e) => {
         const id = e.currentTarget.getAttribute('data-id');
@@ -67428,9 +68740,10 @@ async function renderNotificationsAdmin() {
         if (!n) return;
         const realRole = window.getCommRealTargetRole(n);
         if (!confirm(`¿Confirmas publicar "${n.title}" ahora para ${realRole === 'client' ? 'Clientes' : (realRole === 'admin' ? 'Admins' : 'Todos')}?`)) return;
-        const pubPayload = { target_role: realRole, created_at: new Date().toISOString() };
-        let res = await supabase.from('dashboard_news').update({ ...pubPayload, status: 'published' }).eq('id', id).select().maybeSingle();
-        if (res.error && (res.error.code === '42703' || res.error.code === 'PGRST204' || (res.error.message || '').includes('status'))) {
+        const nowIso = new Date().toISOString();
+        const pubPayload = { target_role: realRole, created_at: nowIso };
+        let res = await supabase.from('dashboard_news').update({ ...pubPayload, status: 'published', scheduled_at: null, published_at: nowIso }).eq('id', id).select().maybeSingle();
+        if (res.error && (res.error.code === '42703' || res.error.code === 'PGRST204' || (res.error.message || '').includes('status') || (res.error.message || '').includes('scheduled_at'))) {
           res = await supabase.from('dashboard_news').update(pubPayload).eq('id', id).select().maybeSingle();
         }
         if (res.error) { alert('Error al publicar: ' + res.error.message); return; }
@@ -67459,17 +68772,49 @@ async function renderNotificationsAdmin() {
     });
 
     document.querySelectorAll('.edit-news-btn').forEach(btn => {
-      btn.onclick = (e) => {
+      btn.onclick = async (e) => {
         const id = e.currentTarget.getAttribute('data-id');
         const n = newsData.find(x => x.id === id);
         if(n) {
           const isDraft = window.isCommDraft(n);
+          const isScheduled = window.isCommScheduled(n);
           document.getElementById('news-id').value = n.id;
           document.getElementById('news-title').value = n.title;
           document.getElementById('news-subtitle').value = n.subtitle || '';
           document.getElementById('news-category').value = n.category || 'Actualización';
-          document.getElementById('news-target-role').value = window.getCommRealTargetRole(n);
+          if (newsAudiencePicker) {
+            newsAudiencePicker.setFromRow(n);
+          } else {
+            document.getElementById('news-target-role').value = window.getCommRealTargetRole(n);
+          }
           document.getElementById('news-is-pinned').checked = !!n.is_pinned;
+
+          const notifyEmailCb = document.getElementById('news-notify-email');
+          const notifyPushCb = document.getElementById('news-notify-push');
+          const notifyInboxCb = document.getElementById('news-notify-inbox');
+          const schedEnabledCb = document.getElementById('news-schedule-enabled');
+          const schedAtInput = document.getElementById('news-scheduled-at');
+          const schedSubjInput = document.getElementById('news-schedule-email-subject');
+          const schedAudSel = document.getElementById('news-schedule-email-audience');
+
+          if (notifyEmailCb) notifyEmailCb.checked = !!n.notify_email;
+          if (notifyPushCb) notifyPushCb.checked = !!n.notify_push;
+          if (notifyInboxCb) notifyInboxCb.checked = !!n.notify_inbox;
+
+          if (schedEnabledCb) schedEnabledCb.checked = isScheduled;
+          if (schedAtInput) {
+            schedAtInput.value = isScheduled && n.scheduled_at ? toLocalDatetimeInputValue(new Date(n.scheduled_at)) : '';
+          }
+
+          const emailCfg = n.email_config && typeof n.email_config === 'object' ? n.email_config : {};
+          if (schedSubjInput) schedSubjInput.value = emailCfg.subject || '';
+          if (schedAudSel) schedAudSel.value = emailCfg.audience_preset || 'all';
+          if (emailCfg.audience_preset === 'by_commerce') {
+            await populateScheduledEmailCommerces(emailCfg.commerce || '');
+          }
+          scheduledCustomRecipients = Array.isArray(emailCfg.custom_recipients) && emailCfg.custom_recipients.length > 0
+            ? emailCfg.custom_recipients
+            : null;
           
           updateCoverPreview(n.cover_image || '');
 
@@ -67480,10 +68825,10 @@ async function renderNotificationsAdmin() {
             rawHtmlTextarea.value = n.body || '';
           }
 
-          document.getElementById('btn-save-news-text').textContent = isDraft ? 'Publicar Borrador' : 'Guardar Cambios';
           const draftBtnTxt = document.getElementById('btn-save-news-draft-text');
           if (draftBtnTxt) draftBtnTxt.textContent = isDraft ? 'Actualizar Borrador' : 'Pasar a Borrador';
           document.getElementById('btn-cancel-news').style.display = 'block';
+          updateScheduleUI();
           
           document.getElementById('form-create-news').scrollIntoView({ behavior: 'smooth' });
         }
@@ -67579,7 +68924,13 @@ async function renderNotificationsAdmin() {
         if (nextActive) {
           await supabase.from('system_banners').update({ is_active: false }).neq('id', id);
         }
-        await supabase.from('system_banners').update({ is_active: nextActive }).eq('id', id);
+        const updPayload = nextActive
+          ? { is_active: true, schedule_status: 'active', scheduled_at: null }
+          : { is_active: false, schedule_status: null, scheduled_at: null };
+        let updRes = await supabase.from('system_banners').update(updPayload).eq('id', id);
+        if (updRes.error && (updRes.error.code === '42703' || updRes.error.code === 'PGRST204')) {
+          await supabase.from('system_banners').update({ is_active: nextActive }).eq('id', id);
+        }
         document.getElementById('banner-id').value = '';
         loadAdminData();
       };
@@ -67801,13 +69152,27 @@ async function renderNotificationsAdmin() {
     document.getElementById('news-id').value = '';
     const notifyEmailCb = document.getElementById('news-notify-email');
     if (notifyEmailCb) notifyEmailCb.checked = false;
+    const notifyPushCb = document.getElementById('news-notify-push');
+    if (notifyPushCb) notifyPushCb.checked = false;
+    const notifyInboxCb = document.getElementById('news-notify-inbox');
+    if (notifyInboxCb) notifyInboxCb.checked = false;
+    const schedEnabledCb = document.getElementById('news-schedule-enabled');
+    if (schedEnabledCb) schedEnabledCb.checked = false;
+    const schedAtInp = document.getElementById('news-scheduled-at');
+    if (schedAtInp) schedAtInp.value = '';
+    const schedSubjInp = document.getElementById('news-schedule-email-subject');
+    if (schedSubjInp) schedSubjInp.value = '';
+    const schedAudSel = document.getElementById('news-schedule-email-audience');
+    if (schedAudSel) schedAudSel.value = 'all';
+    scheduledCustomRecipients = null;
+    newsAudiencePicker?.reset();
     updateCoverPreview('');
     if (quillInstance) quillInstance.root.innerHTML = '';
     if (rawHtmlTextarea) rawHtmlTextarea.value = '';
-    document.getElementById('btn-save-news-text').textContent = 'Publicar Noticia';
     const draftBtnTxt = document.getElementById('btn-save-news-draft-text');
     if (draftBtnTxt) draftBtnTxt.textContent = 'Guardar Borrador';
     document.getElementById('btn-cancel-news').style.display = 'none';
+    updateScheduleUI();
   });
   
   document.getElementById('btn-cancel-event').addEventListener('click', () => {
@@ -67833,8 +69198,16 @@ async function renderNotificationsAdmin() {
       document.getElementById('form-create-banner').reset();
       document.getElementById('banner-id').value = '';
       document.getElementById('banner-active').checked = false;
+      const schedCb = document.getElementById('banner-schedule-enabled');
+      if (schedCb) schedCb.checked = false;
+      const schedInp = document.getElementById('banner-scheduled-at');
+      if (schedInp) schedInp.value = '';
+      const expInp = document.getElementById('banner-expires-at');
+      if (expInp) expInp.value = '';
       const lblBox = document.getElementById('banner-link-label-container');
       if (lblBox) lblBox.style.display = 'none';
+      bannerAudiencePicker?.reset();
+      updateBannerScheduleUI();
       document.getElementById('banner-content')?.focus();
     });
   }
@@ -67859,8 +69232,14 @@ async function renderNotificationsAdmin() {
         alert('Por favor ingresa un título para la noticia.');
         return;
       }
-      const shouldSendEmail = !asDraft && document.getElementById('news-notify-email')?.checked;
-      const shouldSendPush = !asDraft && document.getElementById('news-notify-push')?.checked;
+      const notifyEmailChecked = Boolean(document.getElementById('news-notify-email')?.checked);
+      const notifyPushChecked = Boolean(document.getElementById('news-notify-push')?.checked);
+      const notifyInboxChecked = Boolean(document.getElementById('news-notify-inbox')?.checked);
+      const isScheduled = !asDraft && Boolean(document.getElementById('news-schedule-enabled')?.checked);
+
+      const shouldSendEmailNow = !asDraft && !isScheduled && notifyEmailChecked;
+      const shouldSendPushNow = !asDraft && !isScheduled && notifyPushChecked;
+      const shouldSendInboxNow = !asDraft && !isScheduled && notifyInboxChecked;
 
       let bodyContent = '';
       if (isHtmlMode) {
@@ -67874,9 +69253,63 @@ async function renderNotificationsAdmin() {
         return;
       }
 
-      const realTargetRole = document.getElementById('news-target-role').value || 'all';
+      let scheduledIso = null;
+      let emailConfig = {};
+      if (isScheduled) {
+        const rawSchedVal = document.getElementById('news-scheduled-at')?.value || '';
+        if (!rawSchedVal) {
+          alert('Por favor selecciona la fecha y hora para programar la publicación.');
+          document.getElementById('news-scheduled-at')?.focus();
+          return;
+        }
+        const parsedSched = new Date(rawSchedVal);
+        if (isNaN(parsedSched.getTime())) {
+          alert('La fecha y hora programada no es válida.');
+          return;
+        }
+        if (parsedSched.getTime() <= Date.now()) {
+          alert('La fecha y hora programada debe ser posterior a la hora actual.');
+          document.getElementById('news-scheduled-at')?.focus();
+          return;
+        }
+        scheduledIso = parsedSched.toISOString();
+
+        if (notifyEmailChecked) {
+          const audPreset = document.getElementById('news-schedule-email-audience')?.value || 'all';
+          const selectedCommerce = document.getElementById('news-schedule-email-commerce')?.value || '';
+          const customSubj = (document.getElementById('news-schedule-email-subject')?.value || '').trim();
+          const hasCustomList = Array.isArray(scheduledCustomRecipients) && scheduledCustomRecipients.length > 0;
+          if (!hasCustomList && audPreset === 'by_commerce' && !selectedCommerce) {
+            alert('Debes seleccionar un comercio específico para el correo programado (o elegir destinatarios específicos).');
+            document.getElementById('news-schedule-email-commerce')?.focus();
+            return;
+          }
+          emailConfig = {
+            subject: customSubj || null,
+            audience_preset: audPreset,
+            commerce: audPreset === 'by_commerce' ? selectedCommerce : null,
+            custom_recipients: hasCustomList ? scheduledCustomRecipients : null
+          };
+        }
+      }
+
+      const rawRoleSelect = document.getElementById('news-target-role').value || 'all';
+      const isCustomTargets = rawRoleSelect === 'custom';
+      const pickedTargets = newsAudiencePicker ? newsAudiencePicker.getSelection() : { target_comercios: null, target_user_ids: null };
+      if (isCustomTargets && !pickedTargets.target_comercios && !pickedTargets.target_user_ids) {
+        alert('Debes marcar al menos un comercio o usuario en el selector de destinatarios específicos.');
+        newsAudiencePicker?.openCustom();
+        return;
+      }
+      const realTargetRole = isCustomTargets ? 'all' : rawRoleSelect;
       const existingObj = id ? (window.adminNewsData || []).find(x => x.id === id) : null;
       const wasDraft = existingObj ? window.isCommDraft(existingObj) : false;
+      const wasScheduled = existingObj ? window.isCommScheduled(existingObj) : false;
+      const nowIso = new Date().toISOString();
+
+      const encodedTargetRole = asDraft
+        ? window.encodeDraftTargetRole(realTargetRole)
+        : (isScheduled ? window.encodeScheduledTargetRole(realTargetRole) : realTargetRole);
 
       const basePayload = {
         title: titleVal,
@@ -67885,12 +69318,25 @@ async function renderNotificationsAdmin() {
         cover_image: coverUrlInput.value.trim() || null,
         category: document.getElementById('news-category').value,
         is_pinned: document.getElementById('news-is-pinned').checked,
-        target_role: asDraft ? window.encodeDraftTargetRole(realTargetRole) : realTargetRole
+        target_role: encodedTargetRole
       };
-      if (!asDraft && wasDraft) {
-        basePayload.created_at = new Date().toISOString();
+      if (!asDraft && !isScheduled && (wasDraft || wasScheduled)) {
+        basePayload.created_at = nowIso;
       }
-      const payloadWithStatus = { ...basePayload, status: asDraft ? 'draft' : 'published' };
+
+      const payloadWithScheduling = {
+        ...basePayload,
+        target_comercios: isCustomTargets ? pickedTargets.target_comercios : null,
+        target_user_ids: isCustomTargets ? pickedTargets.target_user_ids : null,
+        status: asDraft ? 'draft' : (isScheduled ? 'scheduled' : 'published'),
+        scheduled_at: isScheduled ? scheduledIso : null,
+        published_at: (!asDraft && !isScheduled && (!id || wasDraft || wasScheduled)) ? nowIso : (existingObj?.published_at || null),
+        notify_email: notifyEmailChecked,
+        notify_push: notifyPushChecked,
+        notify_inbox: notifyInboxChecked,
+        email_config: isScheduled ? emailConfig : (existingObj?.email_config || {}),
+        dispatch_status: isScheduled ? 'pending' : (existingObj?.dispatch_status || null)
+      };
 
       const runNewsMutation = async (pl) => {
         if (id) {
@@ -67901,11 +69347,14 @@ async function renderNotificationsAdmin() {
         return supabase.from('dashboard_news').insert([ins]).select().maybeSingle();
       };
 
-      let res = await runNewsMutation(payloadWithStatus);
-      if (res.error && (res.error.code === '42703' || res.error.code === 'PGRST204' || (res.error.message || '').includes('status'))) {
+      let res = await runNewsMutation(payloadWithScheduling);
+      if (res.error && (res.error.code === '42703' || res.error.code === 'PGRST204' || (res.error.message || '').includes('scheduled_at') || (res.error.message || '').includes('target_comercios') || (res.error.message || '').includes('target_user_ids') || (res.error.message || '').includes('status'))) {
+        if (isScheduled || isCustomTargets) {
+          throw new Error('La base de datos aún no tiene aplicadas las columnas de programación o destinatarios específicos (migración 20261219_scheduled_system_banners.sql). No se publicó para evitar mostrarla a destinatarios no deseados.');
+        }
         res = await runNewsMutation(basePayload);
       }
-      if (res.error && ((res.error.message || '').includes('category') || (res.error.message || '').includes('cover_image') || (res.error.message || '').includes('is_pinned') || res.error.code === 'PGRST204')) {
+      if (!isScheduled && !isCustomTargets && res.error && ((res.error.message || '').includes('category') || (res.error.message || '').includes('cover_image') || (res.error.message || '').includes('is_pinned') || res.error.code === 'PGRST204')) {
         const fallbackPayload = {
           title: basePayload.title,
           subtitle: basePayload.subtitle,
@@ -67916,38 +69365,111 @@ async function renderNotificationsAdmin() {
       }
       if (res.error) throw res.error;
 
-      const savedNewsItem = res.data ? { ...basePayload, ...res.data } : { id, ...basePayload };
-      alert(asDraft ? '📝 Borrador de noticia guardado (oculto para clientes).' : (id && !wasDraft ? 'Noticia actualizada exitosamente' : '✅ Noticia publicada exitosamente'));
+      const savedNewsItem = res.data
+        ? { ...basePayload, target_comercios: payloadWithScheduling.target_comercios, target_user_ids: payloadWithScheduling.target_user_ids, ...res.data }
+        : { id, ...payloadWithScheduling };
+
+      if (isScheduled) {
+        const whenStr = new Date(scheduledIso).toLocaleString('es-CL', { dateStyle: 'medium', timeStyle: 'short' });
+        const queuedList = ['📰 Publicación en Noticias'];
+        if (notifyInboxChecked) queuedList.push('🔔 Notificación en Inbox (campanita)');
+        if (notifyPushChecked) queuedList.push('📲 Aviso Push (PWA)');
+        if (notifyEmailChecked) queuedList.push('✉️ Correo masivo Brevo (info@stocka.cl)');
+        const audSummary = formatCommTargetsLabel(savedNewsItem);
+        alert(`⏰ ¡Publicación programada exitosamente!\n\nFecha y hora: ${whenStr}\nDestinatarios: ${audSummary}\nAcciones automáticas configuradas:\n• ${queuedList.join('\n• ')}\n\nPermanecerá oculta hasta ese momento y se enviará automáticamente en segundo plano.`);
+      } else {
+        alert(asDraft ? '📝 Borrador de noticia guardado (oculto para clientes).' : (id && !wasDraft && !wasScheduled ? 'Noticia actualizada exitosamente' : '✅ Noticia publicada exitosamente'));
+      }
+
+      const resolvedImmediateUserIds = isCustomTargets
+        ? resolveLocalTargetedUserIds(pickedTargets.target_comercios, pickedTargets.target_user_ids)
+        : [];
 
       document.getElementById('btn-cancel-news').click();
-      loadAdminData();
+      await loadAdminData();
 
-      if (shouldSendEmail && savedNewsItem) {
+      const plainExcerpt = (savedNewsItem.subtitle || savedNewsItem.body || '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      if (shouldSendInboxNow && savedNewsItem) {
+        try {
+          let inboxRes;
+          if (isCustomTargets) {
+            if (resolvedImmediateUserIds.length > 0) {
+              const rows = resolvedImmediateUserIds.map(uid => ({
+                title: `📰 ${savedNewsItem.title}`.slice(0, 255),
+                message: plainExcerpt.slice(0, 220) || 'Nueva publicación disponible en la sección de Noticias.',
+                target_role: 'individual',
+                user_id: uid,
+                status: 'published',
+                created_at: new Date().toISOString()
+              }));
+              inboxRes = await supabase.from('dashboard_notifications').insert(rows);
+              if (inboxRes.error && (inboxRes.error.code === '42703' || inboxRes.error.code === 'PGRST204' || (inboxRes.error.message || '').includes('status'))) {
+                inboxRes = await supabase.from('dashboard_notifications').insert(rows.map(({ status: _omit, ...r }) => r));
+              }
+            } else {
+              inboxRes = { error: null };
+            }
+          } else {
+            const inboxPayload = {
+              title: `📰 ${savedNewsItem.title}`.slice(0, 255),
+              message: plainExcerpt.slice(0, 220) || 'Nueva publicación disponible en la sección de Noticias.',
+              target_role: realTargetRole,
+              user_id: null,
+              status: 'published',
+              created_at: new Date().toISOString()
+            };
+            inboxRes = await supabase.from('dashboard_notifications').insert([inboxPayload]);
+            if (inboxRes.error && (inboxRes.error.code === '42703' || inboxRes.error.code === 'PGRST204' || (inboxRes.error.message || '').includes('status'))) {
+              const { status: _omit, ...fbInbox } = inboxPayload;
+              inboxRes = await supabase.from('dashboard_notifications').insert([fbInbox]);
+            }
+          }
+          if (!inboxRes.error && typeof window.showStockaNotification === 'function') {
+            window.showStockaNotification({
+              type: 'success',
+              title: 'Notificación enviada al Inbox',
+              message: isCustomTargets
+                ? `Enviada a ${resolvedImmediateUserIds.length} usuario(s) marcados.`
+                : 'Los destinatarios la verán en la campanita del WMS.'
+            });
+          }
+        } catch (inboxErr) {
+          console.warn('[News Inbox] Error:', inboxErr);
+        }
+      }
+
+      if (shouldSendEmailNow && savedNewsItem) {
         window.openSendNewsEmailModal(savedNewsItem);
       }
 
-      if (shouldSendPush && savedNewsItem && window.StockaPWA && typeof window.StockaPWA.sendPush === 'function') {
-        const plainExcerpt = (savedNewsItem.subtitle || savedNewsItem.body || '')
-          .replace(/<[^>]+>/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim()
-          .slice(0, 180);
-        window.StockaPWA.sendPush({
-          role: ['all', 'client', 'admin'].includes(realTargetRole) ? realTargetRole : 'all',
-          category: 'announcements',
-          title: `📢 ${savedNewsItem.title}`,
-          body: plainExcerpt || 'Nueva publicación disponible en tu portal STOCKA WMS.',
-          url: realTargetRole === 'admin' ? '/admin' : '/panel',
-          tag: `news-${savedNewsItem.id || Date.now()}`
-        }).then((pushRes) => {
-          if (pushRes && pushRes.ok && typeof window.showStockaNotification === 'function') {
-            window.showStockaNotification({
-              type: 'success',
-              title: 'Aviso Push enviado',
-              message: `Entregado a ${pushRes.sent || 0} dispositivo(s) suscritos.`
-            });
+      if (shouldSendPushNow && savedNewsItem && window.StockaPWA && typeof window.StockaPWA.sendPush === 'function') {
+        if (!isCustomTargets || resolvedImmediateUserIds.length > 0) {
+          const pushReq = {
+            category: 'announcements',
+            title: `📢 ${savedNewsItem.title}`,
+            body: plainExcerpt.slice(0, 180) || 'Nueva publicación disponible en tu portal STOCKA WMS.',
+            url: realTargetRole === 'admin' ? '/admin' : '/panel',
+            tag: `news-${savedNewsItem.id || Date.now()}`
+          };
+          if (isCustomTargets) {
+            pushReq.user_ids = resolvedImmediateUserIds;
+          } else {
+            pushReq.role = ['all', 'client', 'admin'].includes(realTargetRole) ? realTargetRole : 'all';
           }
-        }).catch((err) => console.warn('[News Push] Error:', err));
+          window.StockaPWA.sendPush(pushReq).then((pushRes) => {
+            if (pushRes && pushRes.ok && typeof window.showStockaNotification === 'function') {
+              window.showStockaNotification({
+                type: 'success',
+                title: 'Aviso Push enviado',
+                message: `Entregado a ${pushRes.sent || 0} dispositivo(s) suscritos.`
+              });
+            }
+          }).catch((err) => console.warn('[News Push] Error:', err));
+        }
       }
     } catch(err) { 
       console.error(err); 
@@ -68034,12 +69556,22 @@ async function renderNotificationsAdmin() {
           bgInput.value = '#ef4444';
           textInput.value = '#ffffff';
           colorsContainer.style.display = 'none';
+        } else if (preset === 'navidad') {
+          bgInput.value = '#881337';
+          textInput.value = '#ffffff';
+          colorsContainer.style.display = 'none';
+          const logoSel = document.getElementById('banner-logo-url');
+          if (logoSel && (!logoSel.value || logoSel.value.includes('blackfriday'))) {
+            logoSel.value = '/img/navidad_2026_badge.png';
+          }
         } else if (preset === 'blackfriday') {
           bgInput.value = '#5D11A9';
           textInput.value = '#ffffff';
           colorsContainer.style.display = 'none';
           const logoSel = document.getElementById('banner-logo-url');
-          if (logoSel && !logoSel.value) logoSel.value = '/img/blackfriday_chile_badge.png';
+          if (logoSel && (!logoSel.value || logoSel.value.includes('navidad'))) {
+            logoSel.value = '/img/blackfriday_chile_badge.png';
+          }
         } else {
           colorsContainer.style.display = 'grid';
         }
@@ -68070,7 +69602,49 @@ async function renderNotificationsAdmin() {
       const selectedLogoUrl = (document.getElementById('banner-logo-url')?.value || '').trim();
       const selectedNewsId = (document.getElementById('banner-link-news-id')?.value || '').trim();
       const linkLabelVal = (document.getElementById('banner-link-label')?.value || 'Ver detalle completo').trim() || 'Ver detalle completo';
-      const isActiveVal = forceDraft ? false : document.getElementById('banner-active').checked;
+      const isScheduledVal = !forceDraft && Boolean(document.getElementById('banner-schedule-enabled')?.checked);
+      const isActiveVal = (forceDraft || isScheduledVal) ? false : Boolean(document.getElementById('banner-active').checked);
+
+      let scheduledIso = null;
+      let expiresIso = null;
+      if (isScheduledVal) {
+        const rawStart = document.getElementById('banner-scheduled-at')?.value || '';
+        if (!rawStart) {
+          alert('Por favor selecciona la fecha y hora para activar el banner.');
+          document.getElementById('banner-scheduled-at')?.focus();
+          return;
+        }
+        const startDate = new Date(rawStart);
+        if (isNaN(startDate.getTime()) || startDate.getTime() <= Date.now()) {
+          alert('La fecha y hora de activación del banner debe ser posterior a la hora actual.');
+          document.getElementById('banner-scheduled-at')?.focus();
+          return;
+        }
+        scheduledIso = startDate.toISOString();
+      }
+
+      const rawExp = (!forceDraft && (isScheduledVal || isActiveVal))
+        ? (document.getElementById('banner-expires-at')?.value || '')
+        : '';
+      if (rawExp) {
+        const expDate = new Date(rawExp);
+        const minRef = scheduledIso ? new Date(scheduledIso).getTime() : Date.now();
+        if (isNaN(expDate.getTime()) || expDate.getTime() <= minRef) {
+          alert('La fecha de desactivación automática debe ser posterior a la fecha de activación.');
+          document.getElementById('banner-expires-at')?.focus();
+          return;
+        }
+        expiresIso = expDate.toISOString();
+      }
+
+      const rawBannerTarget = document.getElementById('banner-target').value || 'all';
+      const isBannerCustomTargets = rawBannerTarget === 'custom';
+      const bannerPickedTargets = bannerAudiencePicker ? bannerAudiencePicker.getSelection() : { target_comercios: null, target_user_ids: null };
+      if (isBannerCustomTargets && !bannerPickedTargets.target_comercios && !bannerPickedTargets.target_user_ids) {
+        alert('Debes marcar al menos un comercio o usuario en el selector de destinatarios específicos del banner.');
+        bannerAudiencePicker?.openCustom();
+        return;
+      }
 
       const payload = {
         content: cleanContentVal,
@@ -68079,11 +69653,16 @@ async function renderNotificationsAdmin() {
         is_active: isActiveVal,
         style_preset: document.getElementById('banner-preset').value,
         icon: document.getElementById('banner-icon').value,
-        target_role: document.getElementById('banner-target').value,
+        target_role: isBannerCustomTargets ? 'all' : rawBannerTarget,
+        target_comercios: isBannerCustomTargets ? bannerPickedTargets.target_comercios : null,
+        target_user_ids: isBannerCustomTargets ? bannerPickedTargets.target_user_ids : null,
         is_dismissible: document.getElementById('banner-dismissible').checked,
         logo_url: selectedLogoUrl || null,
         link_news_id: selectedNewsId || null,
-        link_label: selectedNewsId ? linkLabelVal : null
+        link_label: selectedNewsId ? linkLabelVal : null,
+        scheduled_at: isScheduledVal ? scheduledIso : null,
+        expires_at: expiresIso,
+        schedule_status: isScheduledVal ? 'scheduled' : (isActiveVal ? 'active' : null)
       };
       
       const existingId = document.getElementById('banner-id').value;
@@ -68096,7 +69675,10 @@ async function renderNotificationsAdmin() {
         }
         if (res.error) throw res.error;
       } catch (err) {
-        if (err.code === '42703' || err.code === 'PGRST204' || (err.message && (err.message.includes('column') || err.message.includes('relation') || err.message.includes('link_news_id') || err.message.includes('link_label') || err.message.includes('logo_url')))) {
+        if (err.code === '42703' || err.code === 'PGRST204' || (err.message && (err.message.includes('column') || err.message.includes('relation') || err.message.includes('scheduled_at') || err.message.includes('target_comercios') || err.message.includes('target_user_ids') || err.message.includes('link_news_id') || err.message.includes('link_label') || err.message.includes('logo_url')))) {
+          if (isScheduledVal || expiresIso || isBannerCustomTargets) {
+            throw new Error('La base de datos aún no tiene aplicadas las columnas de programación o destinatarios específicos en system_banners (migración 20261219_scheduled_system_banners.sql). No se activó el banner para evitar mostrarlo a destinatarios no deseados.');
+          }
           const metaParts = [];
           if (selectedLogoUrl) metaParts.push(`<!--banner_logo:${selectedLogoUrl.replace(/>/g, '')}-->`);
           if (selectedNewsId) metaParts.push(`<!--news_link:${selectedNewsId}|${linkLabelVal.replace(/[|>]/g, '')}-->`);
@@ -68141,9 +69723,20 @@ async function renderNotificationsAdmin() {
       }
       if (forceDraft) {
         document.getElementById('banner-active').checked = false;
+        const schedCb = document.getElementById('banner-schedule-enabled');
+        if (schedCb) schedCb.checked = false;
+        updateBannerScheduleUI();
       }
 
-      alert(forceDraft || !isActiveVal ? '📝 Banner guardado en borrador (inactivo).' : '✅ Barra superior guardada y activada.');
+      if (isScheduledVal) {
+        const startFmt = new Date(scheduledIso).toLocaleString('es-CL', { dateStyle: 'medium', timeStyle: 'short' });
+        const endMsg = expiresIso
+          ? `\nDesactivación automática: ${new Date(expiresIso).toLocaleString('es-CL', { dateStyle: 'medium', timeStyle: 'short' })}`
+          : '';
+        alert(`⏰ ¡Barra superior programada exitosamente!\n\nActivación automática: ${startFmt}${endMsg}\n\nPermanecerá oculta hasta ese momento y se activará sola en segundo plano.`);
+      } else {
+        alert(forceDraft || !isActiveVal ? '📝 Banner guardado en borrador (inactivo).' : '✅ Barra superior guardada y activada.');
+      }
       document.getElementById('banner-id').value = savedId || '';
       loadAdminData();
     } catch(err) { console.error(err); alert('Error al guardar banner: ' + err.message); }

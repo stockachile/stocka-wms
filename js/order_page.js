@@ -2551,21 +2551,95 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
       )
     `.replace(/\s+/g, ' ').trim();
 
-    const stripNewSnapshotCols = (cols) => cols.replace(/,\s*(picker_status|picker_operator|picker_scanned_label|picker_last_synced_at|picker_history_snapshot|closed_snapshot|tracking_history|transport_status_normalized|dispatched_at|delivered_at|closed_at|closed_by_automation|is_consolidated|consolidated_into_order_id|wms_on_hold_reason|wms_on_hold_at|wms_on_hold_by|wms_on_hold|preparation_priority_reason|preparation_priority_at|preparation_priority_by|preparation_priority|picker_alert_active|picker_alert_status|picker_alert_type|picker_alert_summary|picker_alert_skus|picker_alert_notes|picker_alert_by|picker_alert_at|picker_alert_response|picker_alert_response_by|picker_alert_response_role|picker_alert_response_at|picker_alert_id|address_validation_status|address_validation_issues|address_validation_suggestion|address_validation_source|address_validated_at|address_lat|address_lng)/g, '');
+    const stripColumnNames = (cols, names) => {
+      if (!names || names.length === 0) return cols;
+      const ordered = [...names].sort((a, b) => b.length - a.length);
+      const escaped = ordered.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      return cols.replace(new RegExp(`,\\s*(?:${escaped.join('|')})\\b`, 'g'), '');
+    };
+
+    const OPTIONAL_ORDER_COL_GROUPS = [
+      {
+        test: (msg) => msg.includes('wms_on_hold'),
+        cols: ['wms_on_hold', 'wms_on_hold_reason', 'wms_on_hold_at', 'wms_on_hold_by']
+      },
+      {
+        test: (msg) => msg.includes('preparation_priority'),
+        cols: ['preparation_priority', 'preparation_priority_reason', 'preparation_priority_at', 'preparation_priority_by']
+      },
+      {
+        test: (msg) => msg.includes('picker_alert_'),
+        cols: [
+          'picker_alert_active', 'picker_alert_status', 'picker_alert_type', 'picker_alert_summary',
+          'picker_alert_skus', 'picker_alert_notes', 'picker_alert_by', 'picker_alert_at',
+          'picker_alert_response', 'picker_alert_response_by', 'picker_alert_response_role',
+          'picker_alert_response_at', 'picker_alert_id'
+        ]
+      },
+      {
+        test: (msg) => /address_validation|address_validated_at|address_lat|address_lng/.test(msg),
+        cols: [
+          'address_validation_status', 'address_validation_issues', 'address_validation_suggestion',
+          'address_validation_source', 'address_validated_at', 'address_lat', 'address_lng'
+        ]
+      },
+      {
+        test: (msg) => msg.includes('is_consolidated') || msg.includes('consolidated_into_order_id'),
+        cols: ['is_consolidated', 'consolidated_into_order_id']
+      },
+      {
+        test: (msg) => /picker_history_snapshot|closed_snapshot|tracking_history|transport_status_normalized|dispatched_at|delivered_at|closed_at|closed_by_automation/.test(msg),
+        cols: [
+          'picker_history_snapshot', 'closed_snapshot', 'tracking_history', 'transport_status_normalized',
+          'dispatched_at', 'delivered_at', 'closed_at', 'closed_by_automation'
+        ]
+      },
+      {
+        test: (msg) => /picker_status|picker_operator|picker_scanned_label|picker_last_synced_at/.test(msg),
+        cols: ['picker_status', 'picker_operator', 'picker_scanned_label', 'picker_last_synced_at']
+      }
+    ];
+
+    const stripMissingOptionalCols = (cols, err) => {
+      const msg = String(err?.message || '');
+      let next = cols;
+      for (const grp of OPTIONAL_ORDER_COL_GROUPS) {
+        if (grp.test(msg)) {
+          next = stripColumnNames(next, grp.cols);
+        }
+      }
+      if (next === cols) {
+        const colMatch = msg.match(/column\s+(?:[a-z0-9_]+\.)?"?([a-z0-9_]+)"?\s+does not exist/i);
+        if (colMatch && colMatch[1]) {
+          next = stripColumnNames(next, [colMatch[1]]);
+        }
+      }
+      if (next === cols) {
+        next = stripColumnNames(next, OPTIONAL_ORDER_COL_GROUPS.flatMap(g => g.cols));
+      }
+      return next;
+    };
+
+    const runSelectWith42703Fallback = async (queryFn) => {
+      let res = await queryFn(selectStr);
+      for (let attempt = 0; attempt < OPTIONAL_ORDER_COL_GROUPS.length + 1 && res.error && res.error.code === '42703'; attempt++) {
+        const nextSelect = stripMissingOptionalCols(selectStr, res.error);
+        if (nextSelect === selectStr) break;
+        selectStr = nextSelect;
+        res = await queryFn(selectStr);
+      }
+      return res;
+    };
 
     let orderData = null;
     if (isUuid(cleanRef)) {
-      let { data, error } = await supabase
-        .from('orders')
-        .select(selectStr)
-        .eq('id', cleanRef)
-        .maybeSingle();
-      if (error && error.code === '42703') {
-        selectStr = stripNewSnapshotCols(selectStr);
-        const retry = await supabase.from('orders').select(selectStr).eq('id', cleanRef).maybeSingle();
-        data = retry.data;
-        error = retry.error;
-      }
+      const { data, error } = await runSelectWith42703Fallback((cols) =>
+        supabase
+          .from('orders')
+          .select(cols)
+          .eq('id', cleanRef)
+          .maybeSingle()
+      );
       if (error) throw error;
       orderData = data;
     }
@@ -2600,13 +2674,7 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
         return q;
       };
 
-      let { data: listData, error: listErr } = await buildLookupQuery(selectStr);
-      if (listErr && listErr.code === '42703') {
-        selectStr = stripNewSnapshotCols(selectStr);
-        const retry = await buildLookupQuery(selectStr);
-        listData = retry.data;
-        listErr = retry.error;
-      }
+      const { data: listData, error: listErr } = await runSelectWith42703Fallback(buildLookupQuery);
       if (listErr) throw listErr;
       if (listData && listData.length > 0) {
         const targetComms = codeParts.hasPrefix ? (siglaMaps.siglaToCommerces.get(codeParts.prefix) || new Set()) : new Set();
