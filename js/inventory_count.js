@@ -1,4 +1,4 @@
-// js/inventory_count.js - Conteo de Inventario Móvil y PC Colaborativo STOCKA WMS (v1.1.0 Optimizado)
+// js/inventory_count.js - Conteo de Inventario Móvil y PC Colaborativo STOCKA WMS (v1.2.0 Imágenes Referenciales + Multi-Opción)
 import supabaseInstance from './supabase.js';
 
 // Cliente Supabase seguro con fallback
@@ -34,6 +34,13 @@ let catalogByAlias = new Map();
 let catalogByAltBarcode = new Map();
 let isCatalogPreloading = false;
 let catalogPreloadedForKey = '';
+
+// Caché de imágenes referenciales (en memoria para evitar re-consultas)
+let resolvedImageCache = new Map();
+let resolvedImageCheckedKeys = new Set();
+let currentSheetProduct = null;
+let activePickerModalContext = null;
+let globalImageZoomListenerAttached = false;
 
 // Caché de stock teórico por bodega y cuadratura en memoria
 let warehouseStockMap = new Map();
@@ -81,6 +88,8 @@ let isLiteMode = detectLowResourceDevice();
 let localOperatorName = localStorage.getItem('stocka_inv_operator_name') || 'Admin Móvil';
 let localDeviceId = localStorage.getItem('stocka_inv_device_id') || ('DEV-' + Math.random().toString(36).substring(2, 9).toUpperCase());
 let isFastMode = localStorage.getItem('stocka_inv_fast_mode') === 'true';
+const savedShowImagesPref = localStorage.getItem('stocka_inv_show_images');
+let showProductImages = savedShowImagesPref !== null ? (savedShowImagesPref === 'true') : true;
 let currentMatchMode = localStorage.getItem('stocka_inv_match_mode') || 'all';
 let keyboardMode = localStorage.getItem('stocka_inv_keyboard_mode') || (typeof window !== 'undefined' && window.innerWidth >= 992 ? 'alpha' : 'numeric');
 const savedNumpadPref = localStorage.getItem('stocka_inv_numpad_expanded');
@@ -125,7 +134,7 @@ function isModuleMounted() {
 function isAnyModalOpen() {
   const sheet = document.getElementById('inv-confirm-sheet');
   if (sheet && sheet.classList.contains('active')) return true;
-  if (document.querySelector('.inv-picker-modal-overlay, #modal-inv-close-apply, #modal-inv-share-qr, #modal-inv-sessions-list, #modal-inv-new-session')) {
+  if (document.querySelector('.inv-picker-modal-overlay, #modal-inv-img-lightbox, #modal-inv-close-apply, #modal-inv-share-qr, #modal-inv-sessions-list, #modal-inv-new-session')) {
     return true;
   }
   return false;
@@ -268,38 +277,571 @@ function clearCatalogIndexes() {
   catalogPreloadedForKey = '';
 }
 
+function addProductToIndexMap(map, key, prod) {
+  if (!key || !prod) return;
+  let list = map.get(key);
+  if (!list) {
+    map.set(key, [prod]);
+    return;
+  }
+  const prodKey = String(prod.id || prod.sku || '');
+  const idx = list.findIndex(item => String(item.id || item.sku || '') === prodKey);
+  if (idx >= 0) {
+    list[idx] = prod;
+  } else {
+    list.push(prod);
+  }
+}
+
 function indexProductInMemory(p) {
   if (!p) return;
   const key = p.id || p.sku;
   if (!key) return;
-  if (!catalogById.has(key)) {
+
+  const existing = catalogById.get(key);
+  let target = p;
+  if (existing) {
+    // Preservar image_url y metadatos previos si una consulta parcial no los trajo
+    if (!p.image_url && existing.image_url) p.image_url = existing.image_url;
+    if (!p.options && existing.options) p.options = existing.options;
+    Object.assign(existing, p);
+    target = existing;
+  } else {
     sessionCatalogCache.push(p);
+    catalogById.set(key, p);
   }
-  catalogById.set(key, p);
 
-  const bcOrigin = String(p.barcode || '').trim().toUpperCase();
-  const bcWms = String(p.barcode_wms || '').trim().toUpperCase();
-  const bcAlt = String(p.codigo_barra || '').trim().toUpperCase();
-  const sku = String(p.sku || '').trim().toUpperCase();
-  const alias = String(p.alias || '').trim().toUpperCase();
+  const normalizedImg = normalizeProductImageUrl(target.image_url || target.options?.image_url || target.options?.image);
+  if (normalizedImg) {
+    cacheProductImage(target, normalizedImg);
+  }
 
-  if (bcOrigin && !catalogByBarcode.has(bcOrigin)) catalogByBarcode.set(bcOrigin, p);
-  if (bcAlt && !catalogByBarcode.has(bcAlt)) catalogByBarcode.set(bcAlt, p);
-  if (bcWms && !catalogByWms.has(bcWms)) catalogByWms.set(bcWms, p);
-  if (sku && !catalogBySku.has(sku)) catalogBySku.set(sku, p);
-  if (alias && !catalogByAlias.has(alias)) catalogByAlias.set(alias, p);
+  const bcOrigin = String(target.barcode || '').trim().toUpperCase();
+  const bcWms = String(target.barcode_wms || '').trim().toUpperCase();
+  const bcAlt = String(target.codigo_barra || '').trim().toUpperCase();
+  const sku = String(target.sku || '').trim().toUpperCase();
+  const alias = String(target.alias || '').trim().toUpperCase();
+
+  if (bcOrigin) addProductToIndexMap(catalogByBarcode, bcOrigin, target);
+  if (bcAlt) addProductToIndexMap(catalogByBarcode, bcAlt, target);
+  if (bcWms) addProductToIndexMap(catalogByWms, bcWms, target);
+  if (sku) addProductToIndexMap(catalogBySku, sku, target);
+  if (alias) addProductToIndexMap(catalogByAlias, alias, target);
 
   const altList = typeof window.getProductAlternateBarcodes === 'function'
-    ? window.getProductAlternateBarcodes(p)
-    : (Array.isArray(p.options?.alternate_barcodes) ? p.options.alternate_barcodes : []);
+    ? window.getProductAlternateBarcodes(target)
+    : (Array.isArray(target.options?.alternate_barcodes) ? target.options.alternate_barcodes : []);
 
   if (Array.isArray(altList)) {
     for (let i = 0; i < altList.length; i++) {
       const code = String(altList[i] || '').trim().toUpperCase();
-      if (code && !catalogByAltBarcode.has(code)) {
-        catalogByAltBarcode.set(code, p);
+      if (code) {
+        addProductToIndexMap(catalogByAltBarcode, code, target);
       }
     }
+  }
+}
+
+// ==========================================
+// MOTOR DE IMÁGENES REFERENCIALES DE PRODUCTOS
+// ==========================================
+function normalizeProductImageUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  let c = rawUrl.trim();
+  if (!c) return '';
+  if (c.startsWith('//')) c = 'https:' + c;
+  if (c.startsWith('http://http2.mlstatic.com')) c = c.replace(/^http:\/\//i, 'https://');
+  if (!/^https?:\/\//i.test(c) && !c.startsWith('/') && !c.startsWith('img/')) return '';
+  return c;
+}
+
+function getProductLookupKey(prod) {
+  if (!prod) return '';
+  const pid = prod.id || prod.product_id || prod.productId;
+  if (pid) return `ID:${String(pid)}`;
+  const sku = String(prod.sku || '').trim().toUpperCase();
+  const com = String(prod.comercio || '').trim().toUpperCase();
+  return sku ? `SKU:${com}__${sku}` : '';
+}
+
+function cacheProductImage(prod, url) {
+  const clean = normalizeProductImageUrl(url);
+  if (!clean || !prod) return '';
+  const pid = prod.id || prod.product_id || prod.productId;
+  const skuUp = String(prod.sku || '').trim().toUpperCase();
+  const comUp = String(prod.comercio || '').trim().toUpperCase();
+
+  if (pid) {
+    resolvedImageCache.set(`ID:${String(pid)}`, clean);
+    const catProd = catalogById.get(pid);
+    if (catProd && !catProd.image_url) catProd.image_url = clean;
+  }
+  if (skuUp) {
+    if (comUp) resolvedImageCache.set(`SKU:${comUp}__${skuUp}`, clean);
+    resolvedImageCache.set(`SKU:${skuUp}`, clean);
+  }
+  if (!prod.image_url) prod.image_url = clean;
+  return clean;
+}
+
+function getCachedProductImage(prod) {
+  if (!prod) return '';
+  const direct = normalizeProductImageUrl(prod.image_url || prod.imageUrl || prod.options?.image_url || prod.options?.image);
+  if (direct) return direct;
+
+  const pid = prod.id || prod.product_id || prod.productId;
+  if (pid) {
+    const byIdCache = resolvedImageCache.get(`ID:${String(pid)}`);
+    if (byIdCache) return byIdCache;
+    const catById = catalogById.get(pid);
+    if (catById) {
+      const catImg = normalizeProductImageUrl(catById.image_url || catById.options?.image_url);
+      if (catImg) return catImg;
+    }
+  }
+
+  const skuUp = String(prod.sku || '').trim().toUpperCase();
+  const comUp = String(prod.comercio || activeCountSession?.comercio || '').trim().toUpperCase();
+  if (skuUp) {
+    if (comUp && comUp !== 'TODOS') {
+      const byComSku = resolvedImageCache.get(`SKU:${comUp}__${skuUp}`);
+      if (byComSku) return byComSku;
+    }
+    const bySku = resolvedImageCache.get(`SKU:${skuUp}`);
+    if (bySku) return bySku;
+
+    const skuMatches = catalogBySku.get(skuUp);
+    if (Array.isArray(skuMatches) && skuMatches.length > 0) {
+      const preferred = (comUp && comUp !== 'TODOS')
+        ? (skuMatches.find(p => String(p.comercio || '').trim().toUpperCase() === comUp && p.image_url) || skuMatches.find(p => p.image_url))
+        : skuMatches.find(p => p.image_url);
+      if (preferred?.image_url) {
+        return normalizeProductImageUrl(preferred.image_url);
+      }
+    }
+  }
+
+  return '';
+}
+
+function extractImageFromRawProduct(prod) {
+  if (!prod) return '';
+  if (typeof window.resolveProductImageForPicker === 'function') {
+    return normalizeProductImageUrl(window.resolveProductImageForPicker(prod, null, null));
+  }
+  if (prod.image_url) return normalizeProductImageUrl(prod.image_url);
+  if (prod.raw_meli_data) {
+    const rm = prod.raw_meli_data;
+    const src = rm.secure_thumbnail || rm.pictures?.[0]?.secure_url || rm.pictures?.[0]?.url || rm.thumbnail;
+    if (src) return normalizeProductImageUrl(src);
+  }
+  if (prod.raw_woocommerce_data) {
+    const rw = prod.raw_woocommerce_data;
+    const src = rw.image?.src || rw.images?.[0]?.src;
+    if (src) return normalizeProductImageUrl(src);
+  }
+  if (prod.raw_falabella_data) {
+    const rf = prod.raw_falabella_data;
+    const src = rf.MainImage || rf.ProductMainImage || (Array.isArray(rf.Images?.Image) ? rf.Images.Image[0] : rf.Images?.Image);
+    if (src) return normalizeProductImageUrl(src);
+  }
+  if (prod.raw_paris_data) {
+    const rp = prod.raw_paris_data;
+    const src = rp.imagePath || rp.imageUrl || rp.thumbnail;
+    if (src) return normalizeProductImageUrl(src);
+  }
+  if (prod.raw_jumpseller_data) {
+    const rj = prod.raw_jumpseller_data;
+    const src = (typeof rj.image === 'string' ? rj.image : rj.image?.url) || rj.images?.[0]?.url;
+    if (src) return normalizeProductImageUrl(src);
+  }
+  if (prod.raw_tiendanube_data) {
+    const rt = prod.raw_tiendanube_data;
+    const src = rt.image?.src || (typeof rt.image === 'string' ? rt.image : '') || rt.images?.[0]?.src;
+    if (src) return normalizeProductImageUrl(src);
+  }
+  if (prod.raw_ripley_data) {
+    const rr = prod.raw_ripley_data;
+    const src = rr.product_medias?.[0]?.media_url || rr.image_url;
+    if (src) return normalizeProductImageUrl(src.startsWith('/') ? `https://ripley-prod.mirakl.net${src}` : src);
+  }
+  return '';
+}
+
+async function enrichProductImagesAsync(productsList, onResolvedCallback = null) {
+  if (!showProductImages || !Array.isArray(productsList) || productsList.length === 0) return new Map();
+
+  const missing = [];
+  for (let i = 0; i < productsList.length; i++) {
+    const p = productsList[i];
+    if (!p || p.is_unknown) continue;
+    const key = getProductLookupKey(p);
+    if (!key) continue;
+    if (getCachedProductImage(p)) continue;
+    if (resolvedImageCheckedKeys.has(key)) continue;
+    missing.push(p);
+  }
+
+  if (missing.length === 0) return new Map();
+
+  const resolvedNow = new Map();
+  const skusToQuery = Array.from(new Set(
+    missing.map(p => String(p.sku || '').trim()).filter(Boolean)
+  )).slice(0, 40);
+
+  // 1. Buscar imágenes en synced_products (rápido e indexado)
+  if (skusToQuery.length > 0) {
+    try {
+      let q = supabase
+        .from('synced_products')
+        .select('comercio, sku, image_url')
+        .in('sku', skusToQuery)
+        .not('image_url', 'is', null)
+        .limit(80);
+
+      const sessionCom = String(activeCountSession?.comercio || '').trim();
+      if (sessionCom && sessionCom.toLowerCase() !== 'todos') {
+        q = q.ilike('comercio', sessionCom);
+      }
+
+      const { data, error } = await q;
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const syncedMap = new Map();
+        for (let i = 0; i < data.length; i++) {
+          const sp = data[i];
+          const url = normalizeProductImageUrl(sp.image_url);
+          const sUp = String(sp.sku || '').trim().toUpperCase();
+          const cUp = String(sp.comercio || '').trim().toUpperCase();
+          if (url && sUp) {
+            if (cUp) syncedMap.set(`${cUp}__${sUp}`, url);
+            if (!syncedMap.has(sUp)) syncedMap.set(sUp, url);
+          }
+        }
+
+        for (let i = 0; i < missing.length; i++) {
+          const p = missing[i];
+          const sUp = String(p.sku || '').trim().toUpperCase();
+          const cUp = String(p.comercio || '').trim().toUpperCase();
+          const hit = (cUp ? syncedMap.get(`${cUp}__${sUp}`) : null) || syncedMap.get(sUp);
+          if (hit) {
+            cacheProductImage(p, hit);
+            resolvedNow.set(getProductLookupKey(p), hit);
+          }
+        }
+      }
+    } catch (e) {
+      // Silencioso si synced_products no está disponible
+    }
+  }
+
+  // 2. Fallback ligero a columnas raw_*_data para hasta 15 productos que sigan sin foto
+  const stillMissingIds = [];
+  const stillMissingById = new Map();
+  for (let i = 0; i < missing.length; i++) {
+    const p = missing[i];
+    const key = getProductLookupKey(p);
+    if (resolvedNow.has(key) || getCachedProductImage(p)) continue;
+    const pid = p.id || p.product_id || p.productId;
+    if (pid && !stillMissingById.has(String(pid)) && stillMissingIds.length < 15) {
+      stillMissingIds.push(pid);
+      stillMissingById.set(String(pid), p);
+    }
+  }
+
+  if (stillMissingIds.length > 0 && showProductImages) {
+    try {
+      const { data: rawRows, error: rawErr } = await supabase
+        .from('products')
+        .select('id, sku, comercio, image_url, raw_paris_data, raw_falabella_data, raw_jumpseller_data, raw_tiendanube_data, raw_woocommerce_data, raw_meli_data, raw_ripley_data')
+        .in('id', stillMissingIds);
+
+      if (!rawErr && Array.isArray(rawRows)) {
+        for (let i = 0; i < rawRows.length; i++) {
+          const row = rawRows[i];
+          const extracted = extractImageFromRawProduct(row);
+          if (extracted) {
+            const target = stillMissingById.get(String(row.id)) || row;
+            cacheProductImage(target, extracted);
+            resolvedNow.set(getProductLookupKey(target), extracted);
+          }
+        }
+      }
+    } catch (e) {
+      // Silencioso en caso de timeout o esquema parcial
+    }
+  }
+
+  // Marcar todos los consultados para no repetir queries innecesarias
+  for (let i = 0; i < missing.length; i++) {
+    const key = getProductLookupKey(missing[i]);
+    if (key) resolvedImageCheckedKeys.add(key);
+  }
+
+  if (resolvedNow.size > 0 && typeof onResolvedCallback === 'function' && showProductImages) {
+    onResolvedCallback(resolvedNow);
+  }
+  return resolvedNow;
+}
+
+function renderRefThumbHtml(prod, {
+  sizeClass = 'is-md',
+  fallbackIcon = 'ri-box-3-line',
+  extraClass = '',
+  showZoomHint = true
+} = {}) {
+  const imgUrl = getCachedProductImage(prod);
+  const lookupKey = escapeHtml(getProductLookupKey(prod));
+  const safeSku = escapeHtml(prod?.sku || '');
+  const safeName = escapeHtml(prod?.name || prod?.product_name || 'Producto');
+  const safeBarcode = escapeHtml(prod?.barcode || prod?.barcode_wms || prod?.codigo_barra || '');
+
+  if (imgUrl) {
+    return `
+      <div class="inv-ref-thumb ${sizeClass} is-loaded inv-zoomable-thumb ${extraClass}"
+           data-img-lookup="${lookupKey}"
+           data-img-url="${escapeHtml(imgUrl)}"
+           data-img-sku="${safeSku}"
+           data-img-name="${safeName}"
+           data-img-barcode="${safeBarcode}"
+           title="Toca para ampliar imagen referencial">
+        <img src="${escapeHtml(imgUrl)}"
+             alt="${safeName}"
+             loading="lazy"
+             decoding="async"
+             class="inv-ref-thumb-img"
+             onerror="var p=this.parentElement;if(p){p.classList.remove('is-loaded','inv-zoomable-thumb');p.removeAttribute('data-img-url');var h=p.querySelector('.inv-thumb-zoom-hint');if(h)h.remove();var f=p.querySelector('.inv-ref-thumb-fallback');if(f)f.style.display='flex';}this.remove();">
+        <span class="inv-ref-thumb-fallback" style="display:none;"><i class="${fallbackIcon}"></i></span>
+        ${showZoomHint ? '<span class="inv-thumb-zoom-hint"><i class="ri-zoom-in-line"></i></span>' : ''}
+      </div>
+    `;
+  }
+
+  return `
+    <div class="inv-ref-thumb ${sizeClass} ${extraClass}"
+         data-img-lookup="${lookupKey}"
+         data-img-sku="${safeSku}"
+         data-img-name="${safeName}"
+         data-img-barcode="${safeBarcode}"
+         title="Sin imagen referencial">
+      <span class="inv-ref-thumb-fallback"><i class="${fallbackIcon}"></i></span>
+    </div>
+  `;
+}
+
+function hydrateThumbElementsInContainer(containerEl, resolvedMap, { showZoomHint = true, fallbackIcon = 'ri-box-3-line' } = {}) {
+  if (!containerEl || !resolvedMap || resolvedMap.size === 0 || !showProductImages) return;
+  containerEl.querySelectorAll('.inv-ref-thumb[data-img-lookup]').forEach(el => {
+    const key = el.getAttribute('data-img-lookup');
+    const url = key ? resolvedMap.get(key) : '';
+    if (!url || el.classList.contains('is-loaded')) return;
+
+    const safeName = el.getAttribute('data-img-name') || 'Producto';
+    el.classList.add('is-loaded', 'inv-zoomable-thumb');
+    el.setAttribute('data-img-url', url);
+    el.setAttribute('title', 'Toca para ampliar imagen referencial');
+    el.innerHTML = `
+      <img src="${escapeHtml(url)}"
+           alt="${escapeHtml(safeName)}"
+           loading="lazy"
+           decoding="async"
+           class="inv-ref-thumb-img"
+           onerror="var p=this.parentElement;if(p){p.classList.remove('is-loaded','inv-zoomable-thumb');p.removeAttribute('data-img-url');var h=p.querySelector('.inv-thumb-zoom-hint');if(h)h.remove();var f=p.querySelector('.inv-ref-thumb-fallback');if(f)f.style.display='flex';}this.remove();">
+      <span class="inv-ref-thumb-fallback" style="display:none;"><i class="${fallbackIcon}"></i></span>
+      ${showZoomHint ? '<span class="inv-thumb-zoom-hint"><i class="ri-zoom-in-line"></i></span>' : ''}
+    `;
+  });
+}
+
+function openProductImageLightbox(imgUrl, meta = {}) {
+  const cleanUrl = normalizeProductImageUrl(imgUrl);
+  if (!cleanUrl) return;
+  document.getElementById('modal-inv-img-lightbox')?.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'modal-inv-img-lightbox';
+  overlay.className = 'inv-img-lightbox-overlay';
+
+  const sku = meta.sku ? escapeHtml(meta.sku) : '';
+  const name = meta.name ? escapeHtml(meta.name) : 'Imagen referencial';
+  const barcode = meta.barcode ? escapeHtml(meta.barcode) : '';
+
+  overlay.innerHTML = `
+    <div class="inv-img-lightbox-card">
+      <div class="inv-img-lightbox-top">
+        <span class="inv-img-ref-pill">
+          <i class="ri-image-2-line"></i> Imagen Referencial
+        </span>
+        <button type="button" id="btn-close-inv-lightbox" class="inv-img-lightbox-close" title="Cerrar (Esc)">
+          <i class="ri-close-line"></i>
+        </button>
+      </div>
+      <div class="inv-img-lightbox-stage">
+        <img src="${escapeHtml(cleanUrl)}" alt="${name}" class="inv-img-lightbox-photo">
+      </div>
+      <div class="inv-img-lightbox-caption">
+        ${sku ? `<div class="inv-img-lightbox-sku">${sku}${barcode && barcode !== sku ? ` • <span>Cód: ${barcode}</span>` : ''}</div>` : ''}
+        <div class="inv-img-lightbox-name">${name}</div>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+
+  const close = () => {
+    overlay.remove();
+    window.removeEventListener('keydown', onEsc);
+  };
+  const onEsc = (e) => {
+    if (e.key === 'Escape') close();
+  };
+
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) close();
+  });
+  document.getElementById('btn-close-inv-lightbox')?.addEventListener('click', close);
+  window.addEventListener('keydown', onEsc);
+}
+
+function attachGlobalImageZoomListener() {
+  if (globalImageZoomListenerAttached) return;
+  globalImageZoomListenerAttached = true;
+
+  document.addEventListener('click', (e) => {
+    const thumb = e.target.closest('.inv-zoomable-thumb[data-img-url]');
+    if (thumb) {
+      if (!isModuleMounted() && !thumb.closest('.inv-picker-modal-overlay, #inv-confirm-sheet')) return;
+      const url = thumb.getAttribute('data-img-url');
+      if (!url) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openProductImageLightbox(url, {
+        sku: thumb.getAttribute('data-img-sku') || '',
+        name: thumb.getAttribute('data-img-name') || '',
+        barcode: thumb.getAttribute('data-img-barcode') || ''
+      });
+      return;
+    }
+
+    // Cerrar sugerencias rápidas al hacer clic fuera del bloque de búsqueda manual
+    const dropdown = document.getElementById('inv-manual-search-dropdown');
+    if (dropdown && dropdown.style.display !== 'none') {
+      if (!e.target.closest('.inv-manual-block') && !e.target.closest('#modal-inv-img-lightbox')) {
+        hideManualSearchDropdown();
+      }
+    }
+  }, true);
+}
+
+function updateConfirmationSheetThumb(product) {
+  const thumbEl = document.getElementById('sheet-prod-thumb');
+  if (!thumbEl) return;
+
+  if (!showProductImages || !product || product.is_unknown) {
+    thumbEl.className = 'inv-prod-thumb';
+    thumbEl.removeAttribute('data-img-url');
+    thumbEl.removeAttribute('data-img-lookup');
+    thumbEl.removeAttribute('title');
+    thumbEl.innerHTML = '<i class="ri-box-3-line"></i>';
+    return;
+  }
+
+  const imgUrl = getCachedProductImage(product);
+  const lookupKey = getProductLookupKey(product);
+  thumbEl.className = 'inv-prod-thumb has-ref-slot' + (imgUrl ? ' is-loaded inv-zoomable-thumb' : '');
+  thumbEl.setAttribute('data-img-lookup', lookupKey);
+  thumbEl.setAttribute('data-img-sku', product.sku || '');
+  thumbEl.setAttribute('data-img-name', product.name || 'Producto');
+  thumbEl.setAttribute('data-img-barcode', product.barcode || product.barcode_wms || '');
+
+  if (imgUrl) {
+    thumbEl.setAttribute('data-img-url', imgUrl);
+    thumbEl.setAttribute('title', 'Toca para ampliar imagen referencial');
+    thumbEl.innerHTML = `
+      <img src="${escapeHtml(imgUrl)}"
+           alt="${escapeHtml(product.name || 'Producto')}"
+           class="inv-ref-thumb-img"
+           onerror="var p=this.parentElement;if(p){p.classList.remove('is-loaded','inv-zoomable-thumb');p.removeAttribute('data-img-url');var h=p.querySelector('.inv-thumb-zoom-hint');if(h)h.remove();var f=p.querySelector('.inv-ref-thumb-fallback');if(f)f.style.display='flex';}this.remove();">
+      <span class="inv-ref-thumb-fallback" style="display:none;"><i class="ri-box-3-line"></i></span>
+      <span class="inv-thumb-zoom-hint"><i class="ri-zoom-in-line"></i></span>
+    `;
+  } else {
+    thumbEl.removeAttribute('data-img-url');
+    thumbEl.setAttribute('title', 'Buscando imagen referencial...');
+    thumbEl.innerHTML = '<span class="inv-ref-thumb-fallback"><i class="ri-box-3-line"></i></span>';
+
+    enrichProductImagesAsync([product], (resolvedMap) => {
+      const sheet = document.getElementById('inv-confirm-sheet');
+      if (!sheet || !sheet.classList.contains('active') || !showProductImages) return;
+      if (currentSheetProduct && getProductLookupKey(currentSheetProduct) === lookupKey) {
+        const foundUrl = resolvedMap.get(lookupKey);
+        if (foundUrl) {
+          currentSheetProduct.image_url = foundUrl;
+          updateConfirmationSheetThumb(currentSheetProduct);
+        }
+      }
+    });
+  }
+}
+
+function setShowProductImages(enabled, { silent = false } = {}) {
+  showProductImages = Boolean(enabled);
+  try {
+    localStorage.setItem('stocka_inv_show_images', showProductImages ? 'true' : 'false');
+  } catch (e) {}
+
+  // 1. Sincronizar botón del encabezado
+  const headerBtn = document.getElementById('btn-inv-toggle-images');
+  const headerLbl = document.getElementById('lbl-inv-show-images');
+  const headerIcon = headerBtn?.querySelector('i');
+  if (headerBtn) headerBtn.classList.toggle('is-images-on', showProductImages);
+  if (headerLbl) headerLbl.textContent = showProductImages ? 'Fotos: ON' : 'Fotos: OFF';
+  if (headerIcon) headerIcon.className = showProductImages ? 'ri-image-2-line' : 'ri-image-line';
+
+  // 2. Sincronizar switch en Estación de Conteo
+  const chkImages = document.getElementById('chk-show-images');
+  if (chkImages) chkImages.checked = showProductImages;
+
+  // 3. Re-renderizar modal selector de productos si está abierto
+  if (activePickerModalContext && typeof activePickerModalContext.rerender === 'function') {
+    activePickerModalContext.rerender();
+  }
+
+  // 4. Actualizar thumbnail en Confirmation Sheet si está abierto
+  const sheet = document.getElementById('inv-confirm-sheet');
+  if (sheet && sheet.classList.contains('active') && currentSheetProduct) {
+    updateConfirmationSheetThumb(currentSheetProduct);
+  }
+
+  // 5. Actualizar dropdown de búsqueda rápida si está abierto
+  const manualInput = document.getElementById('input-manual-barcode');
+  const dropdown = document.getElementById('inv-manual-search-dropdown');
+  if (dropdown && dropdown.style.display !== 'none' && manualInput && manualInput.value.trim().length >= 2) {
+    renderManualSearchSuggestions(manualInput.value.trim());
+  }
+
+  // 6. Actualizar banners de última lectura y vistas activas
+  const gunContainer = document.getElementById('inv-gun-last-scan-container');
+  if (gunContainer) gunContainer.innerHTML = renderLastScannedBannerHtml();
+
+  if (lastScannedItemInfo && currentInputSource === 'camera') {
+    renderCameraLastScannedBanner();
+  }
+
+  if (activeTabName === 'scanner') {
+    renderLiveFeedList(true);
+  } else if (activeTabName === 'live_recon') {
+    renderReconTableBodyOnly();
+  } else if (activeTabName === 'scan_logs') {
+    renderScanLogsBodyOnly();
+  }
+
+  if (!silent) {
+    showInlineToast(
+      showProductImages
+        ? 'Imágenes referenciales activadas'
+        : 'Imágenes referenciales desactivadas',
+      'success'
+    );
   }
 }
 
@@ -326,7 +868,7 @@ async function preloadSessionCatalogAndStock(session) {
   updateCatalogStatusStrip('<i class="ri-loader-4-line ri-spin"></i> Indexando catálogo para escaneo instantáneo...');
 
   try {
-    // 1. Precargar catálogo del comercio (solo columnas ligeras; si es "Todos", cargar los primeros 2000 más recientes)
+    // 1. Precargar catálogo del comercio (solo columnas ligeras + image_url; si es "Todos", cargar los primeros 2000)
     const isSpecificCommerce = commerce && commerce.toLowerCase() !== 'todos';
     const maxPages = isSpecificCommerce ? 10 : 2;
     const pageSize = 1000;
@@ -335,7 +877,7 @@ async function preloadSessionCatalogAndStock(session) {
       if (!activeCountSession || activeCountSession.id !== session.id) return;
       let q = supabase
         .from('products')
-        .select('id, sku, alias, name, barcode, barcode_wms, comercio, options')
+        .select('id, sku, alias, name, barcode, barcode_wms, comercio, options, image_url')
         .range(page * pageSize, (page + 1) * pageSize - 1);
 
       if (isSpecificCommerce) {
@@ -380,6 +922,13 @@ async function preloadSessionCatalogAndStock(session) {
     updateCatalogStatusStrip(
       `<i class="ri-flashlight-line" style="color:#10b981;"></i> Índice local listo: <strong>${sessionCatalogCache.length}</strong> productos${warehouseStockLoadedKey ? ' + stock bodega' : ''}`
     );
+
+    // Refrescar miniaturas en feed/cuadratura/lecturas si las imágenes están activas
+    if (showProductImages && isModuleMounted()) {
+      if (activeTabName === 'scanner') renderLiveFeedList(true);
+      else if (activeTabName === 'live_recon' && cachedReconData) renderReconTableBodyOnly();
+      else if (activeTabName === 'scan_logs') renderScanLogsBodyOnly();
+    }
   } catch (err) {
     console.warn('Error precargando catálogo:', err);
     updateCatalogStatusStrip('<i class="ri-cloud-line"></i> Búsqueda directa en servidor');
@@ -426,8 +975,22 @@ function renderLastScannedBannerHtml() {
     ? new Date(lastScannedItemInfo.timestamp).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
     : '';
   const itemIdAttr = lastScannedItemInfo.itemId ? `data-edit-id="${escapeHtml(String(lastScannedItemInfo.itemId))}"` : '';
+  const thumbHtml = showProductImages
+    ? renderRefThumbHtml(
+        {
+          id: lastScannedItemInfo.productId,
+          sku: lastScannedItemInfo.sku,
+          name: lastScannedItemInfo.name,
+          barcode: lastScannedItemInfo.barcode,
+          image_url: lastScannedItemInfo.imageUrl
+        },
+        { sizeClass: 'is-sm', extraClass: 'is-dark-surface', showZoomHint: true }
+      )
+    : '';
+
   return `
     <div class="inv-last-scan-card">
+      ${thumbHtml}
       <div style="min-width: 0; flex: 1;">
         <div style="display: flex; align-items: center; gap: 0.35rem; font-size: 0.7rem; color: #34d399; font-weight: 700;">
           <i class="ri-checkbox-circle-fill"></i> Última lectura • ${timeStr}
@@ -491,6 +1054,11 @@ export async function renderInventoryCountAdmin() {
         </div>
 
         <div class="inv-header-actions">
+          <button id="btn-inv-toggle-images" class="btn btn-outline btn-sm inv-header-btn inv-img-toggle-btn ${showProductImages ? 'is-images-on' : ''}" title="Activa o desactiva las imágenes referenciales de productos durante el conteo">
+            <i class="${showProductImages ? 'ri-image-2-line' : 'ri-image-line'}"></i>
+            <span id="lbl-inv-show-images">${showProductImages ? 'Fotos: ON' : 'Fotos: OFF'}</span>
+          </button>
+
           <button id="btn-inv-toggle-lite" class="btn btn-outline btn-sm inv-header-btn inv-perf-btn ${isLiteMode ? 'is-lite' : ''}" title="Desactiva animaciones y efectos visuales para equipos con pocos recursos">
             <i class="ri-speed-up-line"></i>
             <span id="lbl-inv-lite-mode">${isLiteMode ? 'Modo Ligero: ON' : 'Modo Ligero'}</span>
@@ -679,6 +1247,7 @@ export async function renderInventoryCountAdmin() {
   initTabNavigation();
   initGlobalHeaderActions();
   attachGlobalBarcodeScannerListener();
+  attachGlobalImageZoomListener();
   attachVisibilityListener();
 
   await loadMetadataAndSessions();
@@ -883,6 +1452,9 @@ function renderScannerView() {
             </button>
           </div>
 
+          <!-- SUGERENCIAS INSTANTÁNEAS DE BÚSQUEDA CON IMAGEN REFERENCIAL -->
+          <div id="inv-manual-search-dropdown" class="inv-search-dropdown" style="display: none;"></div>
+
           <!-- TECLADO NUMÉRICO RÁPIDO (Colapsado por defecto en PC) -->
           <div id="inv-virtual-numpad" class="inv-numpad-container" style="${keyboardMode === 'numeric' ? 'display: block;' : 'display: none;'}">
             <div style="display: flex; justify-content: space-between; align-items: center; ${isNumpadExpanded ? 'margin-bottom: 0.45rem;' : ''}">
@@ -927,6 +1499,22 @@ function renderScannerView() {
           </div>
           <label class="inv-mode-toggle">
             <input type="checkbox" id="chk-fast-mode" ${isFastMode ? 'checked' : ''}>
+            <span class="inv-mode-slider"></span>
+          </label>
+        </div>
+
+        <!-- IMÁGENES REFERENCIALES DE PRODUCTO -->
+        <div class="inv-switch-bar">
+          <div style="min-width: 0;">
+            <strong style="color: var(--color-text-main); font-size: 0.81rem; display: flex; align-items: center; gap: 0.3rem;">
+              <i class="ri-image-2-line" style="color: #6366f1;"></i> Imágenes Referenciales
+            </strong>
+            <span style="font-size: 0.7rem; color: var(--color-text-muted); display: block;">
+              Muestra foto del ítem al buscar o elegir entre varias opciones.
+            </span>
+          </div>
+          <label class="inv-mode-toggle">
+            <input type="checkbox" id="chk-show-images" ${showProductImages ? 'checked' : ''}>
             <span class="inv-mode-slider"></span>
           </label>
         </div>
@@ -1022,12 +1610,178 @@ function getMatchModeBadgeText(mode) {
   }
 }
 
+function hideManualSearchDropdown() {
+  const dropdown = document.getElementById('inv-manual-search-dropdown');
+  if (dropdown) {
+    dropdown.style.display = 'none';
+    dropdown.innerHTML = '';
+  }
+}
+
+function searchProductsInLocalCache(term, limit = 40) {
+  const cleanTerm = String(term || '').trim();
+  if (!cleanTerm) return [];
+  const termUpper = cleanTerm.toUpperCase();
+  const mode = currentMatchMode || 'all';
+  const results = [];
+  const seen = new Set();
+
+  for (let i = 0; i < sessionCatalogCache.length; i++) {
+    const p = sessionCatalogCache[i];
+    if (!p) continue;
+    const key = String(p.id || p.sku || '');
+    if (!key || seen.has(key)) continue;
+
+    const nameUp = String(p.name || '').toUpperCase();
+    const skuUp = String(p.sku || '').toUpperCase();
+    const aliasUp = String(p.alias || '').toUpperCase();
+    const bcUp = String(p.barcode || '').toUpperCase();
+    const wmsUp = String(p.barcode_wms || '').toUpperCase();
+
+    let matched = false;
+    if (mode === 'name') {
+      matched = nameUp.includes(termUpper);
+    } else if (mode === 'sku') {
+      matched = skuUp.includes(termUpper) || aliasUp.includes(termUpper);
+    } else if (mode === 'barcode_origin') {
+      matched = bcUp.includes(termUpper);
+    } else if (mode === 'barcode_wms') {
+      matched = wmsUp.includes(termUpper);
+    } else if (mode === 'barcode') {
+      matched = bcUp.includes(termUpper) || wmsUp.includes(termUpper);
+    } else {
+      matched = nameUp.includes(termUpper) || skuUp.includes(termUpper) || aliasUp.includes(termUpper) || bcUp.includes(termUpper) || wmsUp.includes(termUpper);
+    }
+
+    if (!matched && (mode === 'all' || mode === 'barcode' || mode === 'barcode_origin')) {
+      const altList = typeof window.getProductAlternateBarcodes === 'function'
+        ? window.getProductAlternateBarcodes(p)
+        : (Array.isArray(p.options?.alternate_barcodes) ? p.options.alternate_barcodes : []);
+      if (Array.isArray(altList)) {
+        for (let j = 0; j < altList.length; j++) {
+          if (String(altList[j] || '').toUpperCase().includes(termUpper)) {
+            matched = true;
+            break;
+          }
+        }
+      }
+    }
+
+    if (matched) {
+      seen.add(key);
+      results.push(p);
+      if (results.length >= limit) break;
+    }
+  }
+  return results;
+}
+
+function renderManualSearchSuggestions(term) {
+  const dropdown = document.getElementById('inv-manual-search-dropdown');
+  if (!dropdown || !activeCountSession || activeCountSession.status === 'finalizada' || isScanProcessing) {
+    hideManualSearchDropdown();
+    return;
+  }
+
+  const clean = String(term || '').trim();
+  if (clean.length < 2 || sessionCatalogCache.length === 0) {
+    hideManualSearchDropdown();
+    return;
+  }
+
+  const matches = searchProductsInLocalCache(clean, 25);
+  if (matches.length === 0) {
+    hideManualSearchDropdown();
+    return;
+  }
+
+  const preview = matches.slice(0, 6);
+  const rowsHtml = preview.map(prod => {
+    const prodId = escapeHtml(String(prod.id || prod.sku));
+    const sku = escapeHtml(prod.sku || 'SIN-SKU');
+    const name = escapeHtml(prod.name || 'Sin descripción');
+    const barcode = escapeHtml(prod.barcode || prod.barcode_wms || '');
+    const stockBadge = (prod.id && warehouseStockLoadedKey && warehouseStockMap.has(prod.id))
+      ? `<span class="inv-suggest-stock">Stock: ${warehouseStockMap.get(prod.id)}</span>`
+      : '';
+    const thumbHtml = showProductImages
+      ? renderRefThumbHtml(prod, { sizeClass: 'is-sm', showZoomHint: true })
+      : '';
+
+    return `
+      <div class="inv-search-suggest-item" data-prod-id="${prodId}">
+        ${thumbHtml}
+        <div class="inv-suggest-info">
+          <div class="inv-suggest-top">
+            <span class="inv-suggest-sku">${sku}</span>
+            ${barcode ? `<span class="inv-suggest-bc"><i class="ri-barcode-line"></i> ${barcode}</span>` : ''}
+            ${stockBadge}
+          </div>
+          <div class="inv-suggest-name">${name}</div>
+        </div>
+        <i class="ri-arrow-right-s-line inv-suggest-arrow"></i>
+      </div>
+    `;
+  }).join('');
+
+  const moreFooter = matches.length > preview.length
+    ? `<button type="button" class="inv-suggest-show-all" id="btn-suggest-show-all">
+         <i class="ri-list-check-2"></i> Ver las ${matches.length} opciones encontradas
+       </button>`
+    : '';
+
+  dropdown.innerHTML = `
+    <div class="inv-suggest-header">
+      <span><i class="ri-search-eye-line"></i> Coincidencias rápidas (${matches.length})</span>
+      <span class="inv-suggest-hint">${showProductImages ? 'Toca la foto para ampliar' : 'Fotos desactivadas'}</span>
+    </div>
+    <div class="inv-suggest-list">${rowsHtml}</div>
+    ${moreFooter}
+  `;
+  dropdown.style.display = 'block';
+  dropdown._matchesCache = matches;
+  dropdown._lastQuery = clean;
+
+  if (showProductImages) {
+    enrichProductImagesAsync(preview, (resolvedMap) => {
+      if (dropdown.style.display !== 'none' && dropdown._lastQuery === clean) {
+        hydrateThumbElementsInContainer(dropdown, resolvedMap, { showZoomHint: true });
+      }
+    });
+  }
+}
+
+async function selectProductFromQuickList(chosenProd, rawQuery = '') {
+  if (!chosenProd || !activeCountSession || activeCountSession.status === 'finalizada' || isScanProcessing) return;
+  isScanProcessing = true;
+  triggerScanFeedback();
+  try {
+    const finalProd = { ...chosenProd, _matchedBy: chosenProd._matchedBy || 'Búsqueda Rápida' };
+    if (isFastMode && !finalProd.is_unknown) {
+      const saved = await saveCountItemDirectly({ product: finalProd, quantity: 1 });
+      showLastScannedCard(finalProd, 1, saved?.id);
+      setTimeout(() => { isScanProcessing = false; }, 220);
+    } else {
+      openConfirmationSheet(finalProd.sku || finalProd.barcode || rawQuery, finalProd);
+    }
+  } catch (err) {
+    console.error('Error seleccionando producto:', err);
+    playBeepSound('error');
+    triggerHaptic('error');
+    isScanProcessing = false;
+  }
+}
+
 function initScannerControls() {
   document.getElementById('btn-banner-reopen-session')?.addEventListener('click', openEditSessionModal);
 
   document.getElementById('chk-fast-mode')?.addEventListener('change', (e) => {
     isFastMode = e.target.checked;
     localStorage.setItem('stocka_inv_fast_mode', isFastMode ? 'true' : 'false');
+  });
+
+  document.getElementById('chk-show-images')?.addEventListener('change', (e) => {
+    setShowProductImages(e.target.checked);
   });
 
   document.getElementById('select-match-mode')?.addEventListener('change', (e) => {
@@ -1040,6 +1794,7 @@ function initScannerControls() {
   document.getElementById('btn-reload-catalog-cache')?.addEventListener('click', async () => {
     if (!activeCountSession) return;
     catalogPreloadedForKey = '';
+    resolvedImageCheckedKeys.clear();
     await preloadSessionCatalogAndStock(activeCountSession);
     showInlineToast('Índice de catálogo actualizado');
   });
@@ -1090,6 +1845,7 @@ function initScannerControls() {
   const gunStation = document.getElementById('inv-gun-station');
   if (gunStation) {
     gunStation.addEventListener('click', (e) => {
+      if (e.target.closest('.inv-zoomable-thumb')) return;
       const editLastBtn = e.target.closest('.btn-edit-last-scan');
       if (editLastBtn) {
         e.stopPropagation();
@@ -1151,18 +1907,22 @@ function initScannerControls() {
       playBeepSound('tap');
       triggerHaptic('tap');
       manualInput.value += digitBtn.getAttribute('data-key') || '';
+      if (manualInput.value.trim().length >= 3) debouncedManualSuggest();
       return;
     }
     if (e.target.closest('#btn-numpad-clear') && manualInput) {
       e.preventDefault();
       playBeepSound('tap');
       manualInput.value = '';
+      hideManualSearchDropdown();
       return;
     }
     if (e.target.closest('#btn-numpad-backspace') && manualInput) {
       e.preventDefault();
       playBeepSound('tap');
       manualInput.value = manualInput.value.slice(0, -1);
+      if (manualInput.value.trim().length >= 3) debouncedManualSuggest();
+      else hideManualSearchDropdown();
       return;
     }
     if (e.target.closest('#btn-numpad-search-action')) {
@@ -1173,16 +1933,72 @@ function initScannerControls() {
 
   const handleManualSearch = () => {
     const val = manualInput?.value.trim();
+    hideManualSearchDropdown();
     if (!val) return;
     manualInput.value = '';
     onBarcodeScanned(val);
   };
+
+  const debouncedManualSuggest = debounce(() => {
+    const val = manualInput?.value.trim() || '';
+    if (val.length >= 2) {
+      renderManualSearchSuggestions(val);
+    } else {
+      hideManualSearchDropdown();
+    }
+  }, 240);
+
+  manualInput?.addEventListener('input', () => {
+    const val = manualInput.value.trim();
+    if (val.length < 2) {
+      hideManualSearchDropdown();
+      return;
+    }
+    debouncedManualSuggest();
+  });
+
+  const suggestDropdown = document.getElementById('inv-manual-search-dropdown');
+  suggestDropdown?.addEventListener('click', (e) => {
+    if (e.target.closest('.inv-zoomable-thumb')) return;
+    const showAllBtn = e.target.closest('#btn-suggest-show-all');
+    if (showAllBtn) {
+      const list = suggestDropdown._matchesCache || [];
+      const q = suggestDropdown._lastQuery || manualInput?.value.trim() || '';
+      hideManualSearchDropdown();
+      if (manualInput) manualInput.value = '';
+      if (list.length > 0) {
+        isScanProcessing = true;
+        openProductPickerModal(q, list, async (chosen) => {
+          isScanProcessing = false;
+          await selectProductFromQuickList(chosen, q);
+        }, () => {
+          isScanProcessing = false;
+        }, { contextLabel: 'Resultados de búsqueda' });
+      }
+      return;
+    }
+
+    const row = e.target.closest('.inv-search-suggest-item');
+    if (row) {
+      const prodId = row.getAttribute('data-prod-id');
+      const list = suggestDropdown._matchesCache || [];
+      const q = suggestDropdown._lastQuery || '';
+      const chosen = list.find(p => String(p.id || p.sku) === prodId);
+      hideManualSearchDropdown();
+      if (manualInput) manualInput.value = '';
+      if (chosen) {
+        selectProductFromQuickList(chosen, q);
+      }
+    }
+  });
 
   manualBtn?.addEventListener('click', handleManualSearch);
   manualInput?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
       handleManualSearch();
+    } else if (e.key === 'Escape') {
+      hideManualSearchDropdown();
     }
   });
 
@@ -1506,8 +2322,39 @@ function onCameraScanSuccess(decodedText) {
 }
 
 // ==========================================
-// BÚSQUEDA O(1) EN CATÁLOGO + FALLBACK SUPABASE
+// BÚSQUEDA O(1) EN CATÁLOGO + FALLBACK SUPABASE (CON SOPORTE MULTI-OPCIÓN)
 // ==========================================
+function preferSessionCommerceMatches(matches) {
+  if (!Array.isArray(matches) || matches.length <= 1) return matches || [];
+  const sessionCom = String(activeCountSession?.comercio || '').trim().toUpperCase();
+  if (!sessionCom || sessionCom === 'TODOS') return matches;
+  const scoped = matches.filter(p => String(p.comercio || '').trim().toUpperCase() === sessionCom);
+  return scoped.length > 0 ? scoped : matches;
+}
+
+function resolveCandidateMatches(candidatesWithReason, contextLabel = 'Varias opciones para el código escaneado') {
+  const uniqueMap = new Map();
+  for (let i = 0; i < candidatesWithReason.length; i++) {
+    const { list, reason } = candidatesWithReason[i];
+    if (!Array.isArray(list)) continue;
+    for (let j = 0; j < list.length; j++) {
+      const p = list[j];
+      if (!p) continue;
+      const key = String(p.id || p.sku || '');
+      if (!key || uniqueMap.has(key)) continue;
+      uniqueMap.set(key, { ...p, _matchedBy: reason });
+    }
+  }
+  const all = preferSessionCommerceMatches(Array.from(uniqueMap.values()));
+  if (all.length === 0) return null;
+  if (all.length === 1) return all[0];
+  return {
+    is_multiple_matches: true,
+    matches: all,
+    matchContext: contextLabel
+  };
+}
+
 async function searchProductsByNameList(term) {
   const cleanTerm = String(term || '').trim();
   if (!cleanTerm) return [];
@@ -1516,10 +2363,18 @@ async function searchProductsByNameList(term) {
   const combinedMap = new Map();
   for (let i = 0; i < sessionCatalogCache.length; i++) {
     const p = sessionCatalogCache[i];
+    const altList = typeof window.getProductAlternateBarcodes === 'function'
+      ? window.getProductAlternateBarcodes(p)
+      : (Array.isArray(p.options?.alternate_barcodes) ? p.options.alternate_barcodes : []);
+    const altMatch = Array.isArray(altList) && altList.some(c => String(c || '').toUpperCase().includes(termUpper));
+
     if (
       String(p.name || '').toUpperCase().includes(termUpper) ||
       String(p.sku || '').toUpperCase().includes(termUpper) ||
-      String(p.barcode || '').toUpperCase().includes(termUpper)
+      String(p.alias || '').toUpperCase().includes(termUpper) ||
+      String(p.barcode || '').toUpperCase().includes(termUpper) ||
+      String(p.barcode_wms || '').toUpperCase().includes(termUpper) ||
+      altMatch
     ) {
       combinedMap.set(p.id || p.sku, p);
       if (combinedMap.size >= 40) break;
@@ -1529,17 +2384,21 @@ async function searchProductsByNameList(term) {
   // Consultar en Supabase si hay pocos resultados locales o el catálogo aún no estaba precargado
   if (combinedMap.size < 10 || !catalogPreloadedForKey) {
     try {
-      let query = supabase.from('products').select('id, sku, alias, name, barcode, barcode_wms, comercio, options');
-      if (activeCountSession && activeCountSession.comercio && activeCountSession.comercio !== 'Todos') {
-        query = query.ilike('comercio', activeCountSession.comercio.trim());
-      }
-      query = query.or(`name.ilike.%${cleanTerm}%,sku.ilike.%${cleanTerm}%,barcode.ilike.%${cleanTerm}%`).limit(30);
-      const { data, error } = await query;
-      if (!error && data) {
-        data.forEach(p => {
-          indexProductInMemory(p);
-          combinedMap.set(p.id || p.sku, p);
-        });
+      const safeFilter = cleanTerm.replace(/[,()]/g, ' ').trim();
+      if (safeFilter) {
+        let query = supabase.from('products').select('id, sku, alias, name, barcode, barcode_wms, comercio, options, image_url');
+        if (activeCountSession && activeCountSession.comercio && activeCountSession.comercio !== 'Todos') {
+          query = query.ilike('comercio', activeCountSession.comercio.trim());
+        }
+        query = query.or(`name.ilike.%${safeFilter}%,sku.ilike.%${safeFilter}%,alias.ilike.%${safeFilter}%,barcode.ilike.%${safeFilter}%,barcode_wms.ilike.%${safeFilter}%`).limit(30);
+        const { data, error } = await query;
+        if (!error && data) {
+          data.forEach(p => {
+            indexProductInMemory(p);
+            const indexed = catalogById.get(p.id || p.sku) || p;
+            combinedMap.set(indexed.id || indexed.sku, indexed);
+          });
+        }
       }
     } catch (err) {
       console.warn('Error buscando productos por texto:', err);
@@ -1551,32 +2410,37 @@ async function searchProductsByNameList(term) {
 
 function lookupProductInLocalIndex(cleanUpper, mode) {
   if (mode === 'sku') {
-    if (catalogBySku.has(cleanUpper)) return { ...catalogBySku.get(cleanUpper), _matchedBy: 'SKU' };
-    if (catalogByAlias.has(cleanUpper)) return { ...catalogByAlias.get(cleanUpper), _matchedBy: 'Alias SKU' };
-    return null;
+    return resolveCandidateMatches([
+      { list: catalogBySku.get(cleanUpper), reason: 'SKU' },
+      { list: catalogByAlias.get(cleanUpper), reason: 'Alias SKU' }
+    ], 'Varias opciones para este SKU');
   }
   if (mode === 'barcode') {
-    if (catalogByBarcode.has(cleanUpper)) return { ...catalogByBarcode.get(cleanUpper), _matchedBy: 'Código Barras (Origen)' };
-    if (catalogByWms.has(cleanUpper)) return { ...catalogByWms.get(cleanUpper), _matchedBy: 'Código WMS' };
-    if (catalogByAltBarcode.has(cleanUpper)) return { ...catalogByAltBarcode.get(cleanUpper), _matchedBy: 'Código Barras (Multi-Código)' };
-    return null;
+    return resolveCandidateMatches([
+      { list: catalogByBarcode.get(cleanUpper), reason: 'Código Barras (Origen)' },
+      { list: catalogByWms.get(cleanUpper), reason: 'Código WMS' },
+      { list: catalogByAltBarcode.get(cleanUpper), reason: 'Código Barras (Multi-Código)' }
+    ], 'Varias opciones para el código escaneado');
   }
   if (mode === 'barcode_origin') {
-    if (catalogByBarcode.has(cleanUpper)) return { ...catalogByBarcode.get(cleanUpper), _matchedBy: 'Código Barras (Origen)' };
-    if (catalogByAltBarcode.has(cleanUpper)) return { ...catalogByAltBarcode.get(cleanUpper), _matchedBy: 'Código Barras (Multi-Código)' };
-    return null;
+    return resolveCandidateMatches([
+      { list: catalogByBarcode.get(cleanUpper), reason: 'Código Barras (Origen)' },
+      { list: catalogByAltBarcode.get(cleanUpper), reason: 'Código Barras (Multi-Código)' }
+    ], 'Varias opciones para el código de barras');
   }
   if (mode === 'barcode_wms') {
-    if (catalogByWms.has(cleanUpper)) return { ...catalogByWms.get(cleanUpper), _matchedBy: 'Código WMS' };
-    return null;
+    return resolveCandidateMatches([
+      { list: catalogByWms.get(cleanUpper), reason: 'Código WMS' }
+    ], 'Varias opciones para el código WMS');
   }
-  // Modo 'all'
-  if (catalogByBarcode.has(cleanUpper)) return { ...catalogByBarcode.get(cleanUpper), _matchedBy: 'Código Barras (Origen)' };
-  if (catalogByWms.has(cleanUpper)) return { ...catalogByWms.get(cleanUpper), _matchedBy: 'Código WMS' };
-  if (catalogBySku.has(cleanUpper)) return { ...catalogBySku.get(cleanUpper), _matchedBy: 'SKU' };
-  if (catalogByAlias.has(cleanUpper)) return { ...catalogByAlias.get(cleanUpper), _matchedBy: 'Alias SKU' };
-  if (catalogByAltBarcode.has(cleanUpper)) return { ...catalogByAltBarcode.get(cleanUpper), _matchedBy: 'Código Barras (Multi-Código)' };
-  return null;
+  // Modo 'all': evalúa todas las coincidencias exactas para detectar múltiples opciones de un mismo escaneo
+  return resolveCandidateMatches([
+    { list: catalogByBarcode.get(cleanUpper), reason: 'Código Barras (Origen)' },
+    { list: catalogByWms.get(cleanUpper), reason: 'Código WMS' },
+    { list: catalogBySku.get(cleanUpper), reason: 'SKU' },
+    { list: catalogByAlias.get(cleanUpper), reason: 'Alias SKU' },
+    { list: catalogByAltBarcode.get(cleanUpper), reason: 'Código Barras (Multi-Código)' }
+  ], 'Varias opciones para el código escaneado');
 }
 
 async function findProductInDatabase(code) {
@@ -1587,7 +2451,7 @@ async function findProductInDatabase(code) {
   if (mode === 'name') {
     const nameMatches = await searchProductsByNameList(cleanCode);
     if (nameMatches.length === 1) return { ...nameMatches[0], _matchedBy: 'Nombre de Producto' };
-    if (nameMatches.length > 1) return { is_multiple_matches: true, matches: nameMatches };
+    if (nameMatches.length > 1) return { is_multiple_matches: true, matches: nameMatches, matchContext: 'Resultados de búsqueda por nombre' };
     return {
       id: null, sku: cleanCode, barcode: cleanCode,
       name: `"${cleanCode}" (No encontrado por nombre)`,
@@ -1596,49 +2460,67 @@ async function findProductInDatabase(code) {
     };
   }
 
-  // 1. Búsqueda instantánea O(1) en memoria local
+  // 1. Búsqueda instantánea O(1) en memoria local (soporta 1 o múltiples opciones exactas)
   const localHit = lookupProductInLocalIndex(cleanUpper, mode);
   if (localHit) return localHit;
 
   // 2. Fallback en Supabase (solo si no existía en caché)
   try {
+    const safeFilter = cleanCode.replace(/[,()]/g, ' ').trim();
     const buildQuery = (withCommerce) => {
-      let q = supabase.from('products').select('id, sku, alias, name, barcode, barcode_wms, comercio, options');
+      let q = supabase.from('products').select('id, sku, alias, name, barcode, barcode_wms, comercio, options, image_url');
       if (withCommerce && activeCountSession?.comercio && activeCountSession.comercio !== 'Todos') {
         q = q.ilike('comercio', activeCountSession.comercio.trim());
       }
-      if (mode === 'sku') q = q.or(`sku.ilike.${cleanCode},alias.ilike.${cleanCode}`);
-      else if (mode === 'barcode') q = q.or(`barcode.ilike.${cleanCode},barcode_wms.ilike.${cleanCode}`);
-      else if (mode === 'barcode_origin') q = q.ilike('barcode', cleanCode);
-      else if (mode === 'barcode_wms') q = q.ilike('barcode_wms', cleanCode);
-      else q = q.or(`barcode.ilike.${cleanCode},barcode_wms.ilike.${cleanCode},sku.ilike.${cleanCode},alias.ilike.${cleanCode}`);
-      return q.limit(5);
+      if (mode === 'sku') q = q.or(`sku.ilike.${safeFilter},alias.ilike.${safeFilter}`);
+      else if (mode === 'barcode') q = q.or(`barcode.ilike.${safeFilter},barcode_wms.ilike.${safeFilter}`);
+      else if (mode === 'barcode_origin') q = q.ilike('barcode', safeFilter);
+      else if (mode === 'barcode_wms') q = q.ilike('barcode_wms', safeFilter);
+      else q = q.or(`barcode.ilike.${safeFilter},barcode_wms.ilike.${safeFilter},sku.ilike.${safeFilter},alias.ilike.${safeFilter}`);
+      return q.limit(25);
     };
 
-    const { data, error } = await buildQuery(true);
-    if (!error && data && data.length > 0) {
-      data.forEach(indexProductInMemory);
-      const hit = lookupProductInLocalIndex(cleanUpper, mode);
-      return hit || { ...data[0], _matchedBy: mode === 'sku' ? 'SKU' : 'Código' };
-    }
+    if (safeFilter) {
+      const { data, error } = await buildQuery(true);
+      if (!error && data && data.length > 0) {
+        data.forEach(indexProductInMemory);
+        const hit = lookupProductInLocalIndex(cleanUpper, mode);
+        if (hit) return hit;
+        if (data.length > 1) {
+          return {
+            is_multiple_matches: true,
+            matches: data.map(p => ({ ...p, _matchedBy: mode === 'sku' ? 'SKU' : 'Código' })),
+            matchContext: 'Varias opciones para el código escaneado'
+          };
+        }
+        return { ...data[0], _matchedBy: mode === 'sku' ? 'SKU' : 'Código' };
+      }
 
-    if (activeCountSession?.comercio && activeCountSession.comercio !== 'Todos') {
-      const { data: globalData, error: globalErr } = await buildQuery(false);
-      if (!globalErr && globalData && globalData.length > 0) {
-        globalData.forEach(indexProductInMemory);
-        const prod = globalData[0];
-        return { ...prod, _matchedBy: `Catálogo General (${prod.comercio || 'Sin comercio'})` };
+      if (activeCountSession?.comercio && activeCountSession.comercio !== 'Todos') {
+        const { data: globalData, error: globalErr } = await buildQuery(false);
+        if (!globalErr && globalData && globalData.length > 0) {
+          globalData.forEach(indexProductInMemory);
+          if (globalData.length > 1) {
+            return {
+              is_multiple_matches: true,
+              matches: globalData.map(p => ({ ...p, _matchedBy: `Catálogo General (${p.comercio || 'Sin comercio'})` })),
+              matchContext: 'Varias opciones encontradas en Catálogo General'
+            };
+          }
+          const prod = globalData[0];
+          return { ...prod, _matchedBy: `Catálogo General (${prod.comercio || 'Sin comercio'})` };
+        }
       }
     }
   } catch (err) {
     console.warn('Error buscando producto en Supabase:', err);
   }
 
-  // 3. Fallback por nombre en modo 'all'
+  // 3. Fallback por nombre/búsqueda parcial en modo 'all'
   if (mode === 'all' && cleanCode.length >= 2) {
     const nameMatches = await searchProductsByNameList(cleanCode);
-    if (nameMatches.length === 1) return { ...nameMatches[0], _matchedBy: 'Nombre de Producto' };
-    if (nameMatches.length > 1) return { is_multiple_matches: true, matches: nameMatches };
+    if (nameMatches.length === 1) return { ...nameMatches[0], _matchedBy: 'Búsqueda en Catálogo' };
+    if (nameMatches.length > 1) return { is_multiple_matches: true, matches: nameMatches, matchContext: 'Resultados de búsqueda' };
   }
 
   return {
@@ -1650,76 +2532,135 @@ async function findProductInDatabase(code) {
 }
 
 // ==========================================
-// MODAL SELECTOR DE PRODUCTOS (MÚLTIPLES COINCIDENCIAS)
+// MODAL SELECTOR DE PRODUCTOS (MÚLTIPLES COINCIDENCIAS CON IMAGEN REFERENCIAL)
 // ==========================================
-function openProductPickerModal(query, productsList, onSelectCallback, onCancelCallback = null) {
+function openProductPickerModal(query, productsList, onSelectCallback, onCancelCallback = null, options = {}) {
   document.getElementById('modal-inv-product-picker')?.remove();
+  hideManualSearchDropdown();
 
   const modal = document.createElement('div');
   modal.id = 'modal-inv-product-picker';
   modal.className = 'inv-picker-modal-overlay';
 
-  const rowsHtml = productsList.map(prod => {
-    const sku = escapeHtml(prod.sku || 'SIN-SKU');
-    const name = escapeHtml(prod.name || 'Sin descripción');
-    const barcode = escapeHtml(prod.barcode || prod.codigo_barra || prod.barcode_wms || 'Sin código');
-    const comercio = escapeHtml(prod.comercio || 'Todos');
-    const prodId = escapeHtml(String(prod.id || prod.sku));
+  const contextLabel = options.contextLabel || 'Búsqueda / Múltiples opciones';
 
-    return `
-      <div class="inv-picker-item" data-prod-id="${prodId}">
-        <div style="flex: 1; min-width: 0;">
-          <div style="display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.2rem; flex-wrap: wrap;">
-            <span style="font-family: monospace; font-weight: 700; font-size: 0.78rem; color: var(--color-primary); background: rgba(99, 102, 241, 0.08); padding: 1px 6px; border-radius: 4px;">
-              ${sku}
-            </span>
-            <span style="font-size: 0.71rem; color: var(--color-text-muted);">
-              <i class="ri-barcode-line"></i> ${barcode}
-            </span>
+  const renderModalContent = () => {
+    const prevScroll = modal.querySelector('.inv-picker-modal-body')?.scrollTop || 0;
+
+    const rowsHtml = productsList.map(prod => {
+      const sku = escapeHtml(prod.sku || 'SIN-SKU');
+      const name = escapeHtml(prod.name || 'Sin descripción');
+      const barcode = escapeHtml(prod.barcode || prod.codigo_barra || prod.barcode_wms || 'Sin código');
+      const comercio = escapeHtml(prod.comercio || 'Todos');
+      const prodId = escapeHtml(String(prod.id || prod.sku));
+      const matchedTag = prod._matchedBy
+        ? `<span class="inv-picker-match-pill">${escapeHtml(prod._matchedBy)}</span>`
+        : '';
+      const stockTag = (prod.id && warehouseStockLoadedKey && warehouseStockMap.has(prod.id))
+        ? `<span class="inv-picker-stock-pill">Stock: <strong>${warehouseStockMap.get(prod.id)}</strong></span>`
+        : '';
+      const thumbHtml = showProductImages
+        ? renderRefThumbHtml(prod, { sizeClass: 'is-picker', showZoomHint: true })
+        : '';
+
+      return `
+        <div class="inv-picker-item ${showProductImages ? 'has-photo' : ''}" data-prod-id="${prodId}">
+          ${thumbHtml}
+          <div style="flex: 1; min-width: 0;">
+            <div style="display: flex; align-items: center; gap: 0.35rem; margin-bottom: 0.2rem; flex-wrap: wrap;">
+              <span style="font-family: monospace; font-weight: 700; font-size: 0.78rem; color: var(--color-primary); background: rgba(99, 102, 241, 0.08); padding: 1px 6px; border-radius: 4px;">
+                ${sku}
+              </span>
+              <span style="font-size: 0.71rem; color: var(--color-text-muted);">
+                <i class="ri-barcode-line"></i> ${barcode}
+              </span>
+              ${matchedTag}
+            </div>
+            <div style="font-weight: 600; font-size: 0.84rem; color: var(--color-text-main); line-height: 1.3;">${name}</div>
+            <div style="font-size: 0.71rem; color: var(--color-text-muted); margin-top: 3px; display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
+              <span>Comercio: <strong>${comercio}</strong></span>
+              ${stockTag}
+            </div>
           </div>
-          <div style="font-weight: 600; font-size: 0.84rem; color: var(--color-text-main); line-height: 1.3;">${name}</div>
-          <div style="font-size: 0.71rem; color: var(--color-text-muted); margin-top: 2px;">Comercio: <strong>${comercio}</strong></div>
+          <button type="button" class="btn btn-primary btn-picker-select" data-prod-id="${prodId}" style="height: 34px; padding: 0 0.75rem; font-size: 0.78rem; font-weight: 700; background: #10b981; border-color: #10b981; flex-shrink: 0;">
+            <i class="ri-check-line"></i> Elegir
+          </button>
         </div>
-        <button type="button" class="btn btn-primary btn-picker-select" data-prod-id="${prodId}" style="height: 34px; padding: 0 0.8rem; font-size: 0.78rem; font-weight: 700; background: #10b981; border-color: #10b981; flex-shrink: 0;">
-          <i class="ri-check-line"></i> Elegir
-        </button>
+      `;
+    }).join('');
+
+    modal.innerHTML = `
+      <div class="inv-picker-modal-content">
+        <div class="inv-picker-modal-header">
+          <div style="min-width: 0; flex: 1;">
+            <h4 style="margin: 0; font-size: 0.94rem; font-weight: 800; color: var(--color-text-main); display: flex; align-items: center; gap: 0.4rem;">
+              <i class="ri-search-line" style="color: var(--color-primary);"></i> Opciones encontradas (${productsList.length})
+            </h4>
+            <div style="font-size: 0.72rem; color: var(--color-text-muted); margin-top: 2px;">
+              ${escapeHtml(contextLabel)}: "<strong>${escapeHtml(query)}</strong>"
+            </div>
+            ${showProductImages ? `
+              <div style="font-size: 0.68rem; color: var(--color-primary); font-weight: 600; margin-top: 2px;">
+                <i class="ri-image-2-line"></i> Guíate por la foto referencial (toca una imagen para ampliarla)
+              </div>
+            ` : ''}
+          </div>
+          <div style="display: flex; align-items: center; gap: 0.4rem; flex-shrink: 0;">
+            <button type="button" id="btn-picker-toggle-images" class="inv-picker-img-pill ${showProductImages ? 'is-on' : ''}" title="Activar o desactivar imágenes referenciales">
+              <i class="${showProductImages ? 'ri-image-2-line' : 'ri-image-line'}"></i>
+              <span>${showProductImages ? 'Fotos: ON' : 'Fotos: OFF'}</span>
+            </button>
+            <button type="button" id="btn-close-product-picker" style="background: transparent; border: none; font-size: 1.35rem; color: var(--color-text-muted); cursor: pointer; padding: 2px;">
+              <i class="ri-close-line"></i>
+            </button>
+          </div>
+        </div>
+        <div class="inv-picker-modal-body">${rowsHtml}</div>
       </div>
     `;
-  }).join('');
 
-  modal.innerHTML = `
-    <div class="inv-picker-modal-content">
-      <div class="inv-picker-modal-header">
-        <div>
-          <h4 style="margin: 0; font-size: 0.94rem; font-weight: 800; color: var(--color-text-main); display: flex; align-items: center; gap: 0.4rem;">
-            <i class="ri-search-line" style="color: var(--color-primary);"></i> Productos encontrados (${productsList.length})
-          </h4>
-          <span style="font-size: 0.72rem; color: var(--color-text-muted);">Búsqueda: "<strong>${escapeHtml(query)}</strong>"</span>
-        </div>
-        <button type="button" id="btn-close-product-picker" style="background: transparent; border: none; font-size: 1.35rem; color: var(--color-text-muted); cursor: pointer;">
-          <i class="ri-close-line"></i>
-        </button>
-      </div>
-      <div class="inv-picker-modal-body">${rowsHtml}</div>
-    </div>
-  `;
+    const bodyEl = modal.querySelector('.inv-picker-modal-body');
+    if (bodyEl && prevScroll > 0) bodyEl.scrollTop = prevScroll;
 
-  document.body.appendChild(modal);
+    modal.querySelector('#btn-close-product-picker')?.addEventListener('click', closeModal);
+    modal.querySelector('#btn-picker-toggle-images')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setShowProductImages(!showProductImages);
+    });
+
+    if (showProductImages) {
+      enrichProductImagesAsync(productsList, (resolvedMap) => {
+        if (!document.body.contains(modal) || !showProductImages) return;
+        hydrateThumbElementsInContainer(modal, resolvedMap, { showZoomHint: true });
+      });
+    }
+  };
 
   const closeModal = () => {
+    activePickerModalContext = null;
     modal.remove();
     if (typeof onCancelCallback === 'function') onCancelCallback();
     else isScanProcessing = false;
+    if (activeTabName === 'scanner' && currentInputSource === 'scanner_gun') {
+      document.getElementById('input-manual-barcode')?.focus();
+    }
   };
 
-  document.getElementById('btn-close-product-picker')?.addEventListener('click', closeModal);
+  activePickerModalContext = { rerender: renderModalContent };
+  document.body.appendChild(modal);
+  renderModalContent();
+
   modal.addEventListener('click', (e) => {
     if (e.target === modal) { closeModal(); return; }
+    if (e.target.closest('.inv-zoomable-thumb') || e.target.closest('#btn-picker-toggle-images') || e.target.closest('#btn-close-product-picker')) {
+      return;
+    }
     const item = e.target.closest('.inv-picker-item');
     if (item) {
       const prodId = item.getAttribute('data-prod-id');
       const chosen = productsList.find(p => String(p.id || p.sku) === prodId);
       if (chosen) {
+        activePickerModalContext = null;
         modal.remove();
         if (typeof onSelectCallback === 'function') onSelectCallback(chosen);
       }
@@ -1738,6 +2679,7 @@ async function onBarcodeScanned(rawCode) {
     return;
   }
 
+  hideManualSearchDropdown();
   isScanProcessing = true;
   triggerScanFeedback();
 
@@ -1746,7 +2688,7 @@ async function onBarcodeScanned(rawCode) {
 
     if (product && product.is_multiple_matches && product.matches) {
       openProductPickerModal(rawCode, product.matches, async (chosenProd) => {
-        const finalProd = { ...chosenProd, _matchedBy: 'Nombre de Producto' };
+        const finalProd = { ...chosenProd, _matchedBy: chosenProd._matchedBy || product.matchContext || 'Selección Manual' };
         if (isFastMode) {
           triggerScanFeedback();
           const saved = await saveCountItemDirectly({ product: finalProd, quantity: 1 });
@@ -1755,7 +2697,7 @@ async function onBarcodeScanned(rawCode) {
         } else {
           openConfirmationSheet(finalProd.sku || finalProd.barcode || rawCode, finalProd);
         }
-      });
+      }, null, { contextLabel: product.matchContext || 'Varias opciones encontradas' });
       return;
     }
 
@@ -1816,12 +2758,14 @@ function openConfirmationSheet(rawCode, product, onSavedCallback = null) {
   }
 
   const isUnknown = product.is_unknown || !product.id;
+  currentSheetProduct = product;
   const matchInfo = product._matchedBy && product._matchedBy !== 'Sin coincidencia'
     ? ` • <span style="color: #10b981; font-weight: 700;">${escapeHtml(product._matchedBy)}</span>`
     : '';
   document.getElementById('sheet-prod-sku').textContent = product.sku || rawCode;
   document.getElementById('sheet-prod-name').textContent = isUnknown ? `(No catalogado) ${rawCode}` : (product.name || 'Sin descripción');
   document.getElementById('sheet-prod-meta').innerHTML = `Comercio: <strong>${escapeHtml(product.comercio || 'Todos')}</strong> • Cód: <strong>${escapeHtml(rawCode)}</strong>${matchInfo}`;
+  updateConfirmationSheetThumb(product);
 
   const qtyInput = document.getElementById('input-sheet-qty');
   const expiryCheck = document.getElementById('chk-has-expiry');
@@ -1876,6 +2820,7 @@ function openConfirmationSheet(rawCode, product, onSavedCallback = null) {
 
   const closeSheet = () => {
     sheet.classList.remove('active');
+    currentSheetProduct = null;
     isScanProcessing = false;
     if (activeTabName === 'scanner' && currentInputSource === 'scanner_gun') {
       document.getElementById('input-manual-barcode')?.focus();
@@ -1991,12 +2936,59 @@ async function saveCountItemDirectly({ product, quantity, expiryDate = null, lot
   return inserted;
 }
 
+function renderCameraLastScannedBanner() {
+  const container = document.getElementById('inv-last-scanned-container');
+  if (!container || currentInputSource !== 'camera' || !lastScannedItemInfo) return;
+
+  const info = lastScannedItemInfo;
+  const thumbHtml = showProductImages
+    ? renderRefThumbHtml(
+        {
+          id: info.productId,
+          sku: info.sku,
+          name: info.name,
+          barcode: info.barcode,
+          comercio: info.comercio,
+          image_url: info.imageUrl
+        },
+        { sizeClass: 'is-sm', fallbackIcon: 'ri-check-line', extraClass: 'is-success-fallback', showZoomHint: true }
+      )
+    : `<div class="inv-prod-thumb" style="background: rgba(16, 185, 129, 0.1); color: #10b981;"><i class="ri-check-line"></i></div>`;
+
+  container.style.display = 'block';
+  container.innerHTML = `
+    <div class="inv-last-scanned-card">
+      ${thumbHtml}
+      <div style="flex: 1; min-width: 0;">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.4rem;">
+          <span style="font-family: monospace; font-weight: 700; font-size: 0.78rem; color: var(--color-primary);">${escapeHtml(info.sku)}</span>
+          <span style="font-weight: 800; color: #059669; font-size: 0.92rem;">+${info.quantity} un.</span>
+        </div>
+        <div style="font-size: 0.82rem; font-weight: 600; color: var(--color-text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+          ${escapeHtml(info.name)}
+        </div>
+      </div>
+      ${info.itemId ? `
+        <button type="button" class="inv-row-action-btn" id="btn-cam-edit-last-scan" title="Editar lectura">
+          <i class="ri-edit-line"></i>
+        </button>
+      ` : ''}
+    </div>
+  `;
+  if (info.itemId) {
+    document.getElementById('btn-cam-edit-last-scan')?.addEventListener('click', () => openEditReadingModal(info.itemId));
+  }
+}
+
 function showLastScannedCard(product, qty, itemId = null) {
   lastScannedItemInfo = {
     itemId: itemId || null,
+    productId: product.id || null,
+    comercio: product.comercio || activeCountSession?.comercio || '',
     barcode: product.barcode || product.barcode_wms || product.codigo_barra || product.sku,
     sku: product.sku,
     name: product.name,
+    imageUrl: getCachedProductImage(product),
     quantity: qty,
     timestamp: Date.now()
   };
@@ -2004,33 +2996,20 @@ function showLastScannedCard(product, qty, itemId = null) {
   const gunContainer = document.getElementById('inv-gun-last-scan-container');
   if (gunContainer) gunContainer.innerHTML = renderLastScannedBannerHtml();
 
-  const container = document.getElementById('inv-last-scanned-container');
-  if (!container || currentInputSource !== 'camera') return;
+  renderCameraLastScannedBanner();
 
-  container.style.display = 'block';
-  container.innerHTML = `
-    <div class="inv-last-scanned-card">
-      <div class="inv-prod-thumb" style="background: rgba(16, 185, 129, 0.1); color: #10b981;">
-        <i class="ri-check-line"></i>
-      </div>
-      <div style="flex: 1; min-width: 0;">
-        <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.4rem;">
-          <span style="font-family: monospace; font-weight: 700; font-size: 0.78rem; color: var(--color-primary);">${escapeHtml(product.sku)}</span>
-          <span style="font-weight: 800; color: #059669; font-size: 0.92rem;">+${qty} un.</span>
-        </div>
-        <div style="font-size: 0.82rem; font-weight: 600; color: var(--color-text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-          ${escapeHtml(product.name)}
-        </div>
-      </div>
-      ${itemId ? `
-        <button type="button" class="inv-row-action-btn" id="btn-cam-edit-last-scan" title="Editar lectura">
-          <i class="ri-edit-line"></i>
-        </button>
-      ` : ''}
-    </div>
-  `;
-  if (itemId) {
-    document.getElementById('btn-cam-edit-last-scan')?.addEventListener('click', () => openEditReadingModal(itemId));
+  if (showProductImages && !lastScannedItemInfo.imageUrl && !product.is_unknown) {
+    const targetStamp = lastScannedItemInfo.timestamp;
+    const lookupKey = getProductLookupKey(product);
+    enrichProductImagesAsync([product], (resolvedMap) => {
+      const foundUrl = resolvedMap.get(lookupKey);
+      if (foundUrl && lastScannedItemInfo && lastScannedItemInfo.timestamp === targetStamp && showProductImages) {
+        lastScannedItemInfo.imageUrl = foundUrl;
+        const gc = document.getElementById('inv-gun-last-scan-container');
+        if (gc) gc.innerHTML = renderLastScannedBannerHtml();
+        renderCameraLastScannedBanner();
+      }
+    });
   }
 }
 
@@ -2143,7 +3122,8 @@ function openEditReadingModal(itemId, onUpdatedCallback = null) {
       <div class="inv-picker-modal-body">
         <!-- PRODUCTO ASOCIADO CON OPCIÓN DE RE-VINCULAR -->
         <div style="background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 0.7rem 0.85rem;">
-          <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.65rem;">
+            ${showProductImages ? `<div id="edit-prod-thumb-slot">${renderRefThumbHtml(chosenProduct, { sizeClass: 'is-md', showZoomHint: true })}</div>` : ''}
             <div style="min-width: 0; flex: 1;">
               <div id="edit-prod-sku-display" style="font-family: monospace; font-weight: 800; font-size: 0.82rem; color: var(--color-primary);">${escapeHtml(chosenProduct.sku)}</div>
               <div id="edit-prod-name-display" style="font-weight: 700; font-size: 0.88rem; color: var(--color-text-main); margin-top: 2px;">${escapeHtml(chosenProduct.name)}</div>
@@ -2240,6 +3220,14 @@ function openEditReadingModal(itemId, onUpdatedCallback = null) {
 
   document.body.appendChild(modal);
 
+  if (showProductImages) {
+    enrichProductImagesAsync([chosenProduct], (resolvedMap) => {
+      if (document.body.contains(modal) && showProductImages) {
+        hydrateThumbElementsInContainer(modal, resolvedMap, { showZoomHint: true });
+      }
+    });
+  }
+
   const qtyInput = document.getElementById('input-edit-qty');
   const closeModal = () => modal.remove();
 
@@ -2278,18 +3266,29 @@ function openEditReadingModal(itemId, onUpdatedCallback = null) {
       resDiv.innerHTML = '<div style="font-size:0.74rem;color:#ef4444;padding:4px;">Sin coincidencias en catálogo.</div>';
       return;
     }
-    resDiv.innerHTML = matches.slice(0, 12).map(p => `
+    const relinkSlice = matches.slice(0, 12);
+    resDiv.innerHTML = relinkSlice.map(p => `
       <div class="inv-picker-item relink-pick-row" data-pid="${escapeHtml(String(p.id || p.sku))}" style="padding: 0.45rem 0.6rem;">
+        ${showProductImages ? renderRefThumbHtml(p, { sizeClass: 'is-sm', showZoomHint: true }) : ''}
         <div style="min-width:0;flex:1;">
           <div style="font-family:monospace;font-weight:700;font-size:0.75rem;color:var(--color-primary);">${escapeHtml(p.sku)}</div>
           <div style="font-size:0.77rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(p.name)}</div>
         </div>
-        <span style="font-size:0.7rem;color:#10b981;font-weight:700;">Elegir</span>
+        <span style="font-size:0.7rem;color:#10b981;font-weight:700;flex-shrink:0;">Elegir</span>
       </div>
     `).join('');
 
+    if (showProductImages) {
+      enrichProductImagesAsync(relinkSlice, (resolvedMap) => {
+        if (document.body.contains(resDiv) && showProductImages) {
+          hydrateThumbElementsInContainer(resDiv, resolvedMap, { showZoomHint: true });
+        }
+      });
+    }
+
     resDiv.querySelectorAll('.relink-pick-row').forEach(row => {
-      row.addEventListener('click', () => {
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('.inv-zoomable-thumb')) return;
         const pid = row.getAttribute('data-pid');
         const picked = matches.find(m => String(m.id || m.sku) === pid);
         if (picked) {
@@ -2298,11 +3297,16 @@ function openEditReadingModal(itemId, onUpdatedCallback = null) {
             sku: picked.sku || 'SIN-SKU',
             barcode: picked.barcode || picked.barcode_wms || picked.sku || '',
             name: picked.name || 'Sin nombre',
-            comercio: picked.comercio || activeCountSession?.comercio || 'no asignado'
+            comercio: picked.comercio || activeCountSession?.comercio || 'no asignado',
+            image_url: getCachedProductImage(picked)
           };
           document.getElementById('edit-prod-sku-display').textContent = chosenProduct.sku;
           document.getElementById('edit-prod-name-display').textContent = chosenProduct.name;
           document.getElementById('edit-prod-meta-display').textContent = `CB: ${chosenProduct.barcode || '-'} • Comercio: ${chosenProduct.comercio}`;
+          const thumbSlot = document.getElementById('edit-prod-thumb-slot');
+          if (thumbSlot && showProductImages) {
+            thumbSlot.innerHTML = renderRefThumbHtml(chosenProduct, { sizeClass: 'is-md', showZoomHint: true });
+          }
           relinkBox.style.display = 'none';
         }
       });
@@ -2425,12 +3429,22 @@ function openSkuReadingsModal(skuKey) {
       </div>
     `;
 
+    const skuHeaderThumb = showProductImages
+      ? renderRefThumbHtml(
+          { id: reconItem.productId, sku: reconItem.sku, name: reconItem.name, barcode: reconItem.barcode, comercio: reconItem.comercio },
+          { sizeClass: 'is-md', showZoomHint: true }
+        )
+      : '';
+
     modal.innerHTML = `
       <div class="inv-picker-modal-content is-wide">
         <div class="inv-picker-modal-header">
-          <div style="min-width: 0;">
-            <div style="font-family: monospace; font-size: 0.78rem; font-weight: 800; color: var(--color-primary);">${escapeHtml(reconItem.sku)}</div>
-            <h4 style="margin: 2px 0 0 0; font-size: 0.96rem; font-weight: 800; color: var(--color-text-main);">${escapeHtml(reconItem.name)}</h4>
+          <div style="display: flex; align-items: center; gap: 0.65rem; min-width: 0; flex: 1;">
+            ${skuHeaderThumb}
+            <div style="min-width: 0;">
+              <div style="font-family: monospace; font-size: 0.78rem; font-weight: 800; color: var(--color-primary);">${escapeHtml(reconItem.sku)}</div>
+              <h4 style="margin: 2px 0 0 0; font-size: 0.96rem; font-weight: 800; color: var(--color-text-main);">${escapeHtml(reconItem.name)}</h4>
+            </div>
           </div>
           <button type="button" id="btn-close-sku-modal" style="background: transparent; border: none; font-size: 1.35rem; color: var(--color-text-muted); cursor: pointer;">
             <i class="ri-close-line"></i>
@@ -2539,6 +3553,17 @@ function openSkuReadingsModal(skuKey) {
   modal.addEventListener('click', (e) => { if (e.target === modal) modal.remove(); });
   document.body.appendChild(modal);
   renderModalBody();
+
+  if (showProductImages) {
+    enrichProductImagesAsync(
+      [{ id: reconItem.productId, sku: reconItem.sku, name: reconItem.name, barcode: reconItem.barcode, comercio: reconItem.comercio }],
+      (resolvedMap) => {
+        if (document.body.contains(modal) && showProductImages) {
+          hydrateThumbElementsInContainer(modal, resolvedMap, { showZoomHint: true });
+        }
+      }
+    );
+  }
 }
 
 // ==========================================
@@ -2634,7 +3659,7 @@ async function computeSessionReconciliation(forceRefreshStock = false) {
         for (let page = 0; page < 10; page++) {
           const { data } = await supabase
             .from('products')
-            .select('id, sku, name, barcode, barcode_wms, comercio')
+            .select('id, sku, name, barcode, barcode_wms, comercio, image_url')
             .ilike('comercio', commerce)
             .range(page * 1000, (page + 1) * 1000 - 1);
           if (!data || !data.length) break;
@@ -3005,6 +4030,12 @@ function renderReconTableBodyOnly() {
 
       const expiryStr = item.expiryDates?.size ? escapeHtml(Array.from(item.expiryDates).join(', ')) : '<span style="color: var(--color-text-muted);">-</span>';
       const opsStr = item.operators?.size ? escapeHtml(Array.from(item.operators).join(', ')) : '-';
+      const reconThumb = showProductImages
+        ? renderRefThumbHtml(
+            { id: item.productId, sku: item.sku, name: item.name, barcode: item.barcode, comercio: item.comercio },
+            { sizeClass: 'is-xs', showZoomHint: false }
+          )
+        : '';
 
       return `
         <tr class="${!item.wasScanned ? 'is-unscanned' : ''}">
@@ -3014,8 +4045,13 @@ function renderReconTableBodyOnly() {
             <div style="font-size: 0.7rem; color: var(--color-text-muted); font-family: monospace;">${escapeHtml(item.barcode || '-')}</div>
           </td>
           <td>
-            <div style="font-weight: 600; color: var(--color-text-main); font-size: 0.83rem;">${escapeHtml(item.name)}</div>
-            <div style="font-size: 0.7rem; color: var(--color-text-muted);">${escapeHtml(item.comercio)}</div>
+            <div style="display: flex; align-items: center; gap: 0.5rem;">
+              ${reconThumb}
+              <div style="min-width: 0;">
+                <div style="font-weight: 600; color: var(--color-text-main); font-size: 0.83rem;">${escapeHtml(item.name)}</div>
+                <div style="font-size: 0.7rem; color: var(--color-text-muted);">${escapeHtml(item.comercio)}</div>
+              </div>
+            </div>
           </td>
           <td style="text-align: center; font-weight: 700; color: var(--color-text-muted); font-variant-numeric: tabular-nums;">${item.systemStock}</td>
           <td style="text-align: center; font-weight: 800; color: #059669; background: rgba(16, 185, 129, 0.04); font-variant-numeric: tabular-nums;">${item.totalCounted}</td>
@@ -3315,8 +4351,13 @@ function renderScanLogsBodyOnly() {
             <div style="font-size: 0.69rem; color: var(--color-text-muted); font-family: monospace;">${escapeHtml(item.barcode || '')}</div>
           </td>
           <td>
-            <div style="font-size: 0.82rem; font-weight: 600; color: var(--color-text-main);">${escapeHtml(item.product_name)}</div>
-            ${item.notes ? `<div style="font-size: 0.7rem; color: var(--color-text-muted); margin-top: 2px;"><i class="ri-sticky-note-line"></i> ${escapeHtml(item.notes)}</div>` : ''}
+            <div style="display: flex; align-items: center; gap: 0.5rem;">
+              ${showProductImages ? renderRefThumbHtml({ id: item.product_id, sku: item.sku, name: item.product_name || item.sku, barcode: item.barcode, comercio: item.comercio }, { sizeClass: 'is-xs', showZoomHint: false }) : ''}
+              <div style="min-width: 0;">
+                <div style="font-size: 0.82rem; font-weight: 600; color: var(--color-text-main);">${escapeHtml(item.product_name)}</div>
+                ${item.notes ? `<div style="font-size: 0.7rem; color: var(--color-text-muted); margin-top: 2px;"><i class="ri-sticky-note-line"></i> ${escapeHtml(item.notes)}</div>` : ''}
+              </div>
+            </div>
           </td>
           <td style="text-align: center; font-weight: 800; color: #059669; font-size: 0.92rem; font-variant-numeric: tabular-nums;">+${item.quantity}</td>
           <td>
@@ -3372,7 +4413,7 @@ function renderLiveFeedList(force = false) {
   }
 
   const recent = source.slice(0, 25);
-  const sig = `${feedSearchQuery}|${activeCountSession?.status}|${recent.map(x => `${x.id}:${x.quantity}:${x.sku}:${x.expiry_date || ''}:${x.lot_number || ''}`).join(',')}`;
+  const sig = `${showProductImages ? '1' : '0'}|${feedSearchQuery}|${activeCountSession?.status}|${recent.map(x => `${x.id}:${x.quantity}:${x.sku}:${x.expiry_date || ''}:${x.lot_number || ''}`).join(',')}`;
   if (!force && sig === lastFeedSignature) return;
   lastFeedSignature = sig;
 
@@ -3396,10 +4437,20 @@ function renderLiveFeedList(force = false) {
       item.location ? `<span class="inv-mini-tag">${escapeHtml(item.location)}</span>` : ''
     ].filter(Boolean).join('');
 
+    const feedImgUrl = showProductImages
+      ? getCachedProductImage({ id: item.product_id, sku: item.sku, comercio: item.comercio })
+      : '';
+    const leadingVisual = feedImgUrl
+      ? renderRefThumbHtml(
+          { id: item.product_id, sku: item.sku, name: item.product_name || item.sku, barcode: item.barcode, comercio: item.comercio, image_url: feedImgUrl },
+          { sizeClass: 'is-xs', fallbackIcon: 'ri-qr-scan-line', showZoomHint: false }
+        )
+      : `<div class="inv-feed-item-icon"><i class="ri-qr-scan-line"></i></div>`;
+
     return `
       <div class="inv-feed-item">
         <div class="inv-feed-item-left">
-          <div class="inv-feed-item-icon"><i class="ri-qr-scan-line"></i></div>
+          ${leadingVisual}
           <div class="inv-feed-item-details">
             <span class="inv-feed-item-sku" title="${escapeHtml(item.product_name || item.sku)}">${escapeHtml(item.product_name || item.sku)}</span>
             <span class="inv-feed-item-operator">
@@ -3679,6 +4730,11 @@ async function setActiveSession(session) {
 }
 
 function initGlobalHeaderActions() {
+  // Toggle Imágenes Referenciales
+  document.getElementById('btn-inv-toggle-images')?.addEventListener('click', () => {
+    setShowProductImages(!showProductImages);
+  });
+
   // Toggle Modo Ligero / Rendimiento
   document.getElementById('btn-inv-toggle-lite')?.addEventListener('click', () => {
     isLiteMode = !isLiteMode;
