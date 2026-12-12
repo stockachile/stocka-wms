@@ -722,6 +722,8 @@
       catalogSearch: '',
       catalogFilterTalla: '',
       catalogFilterColor: '',
+      catalogFilterVar1: '',
+      catalogFilterVar2: '',
       exchangeCart: [], // [{ product, qty }]
       shippingForm: {
         customer_name: '',
@@ -2076,17 +2078,65 @@
           returnedModels.has(p.base_model_key) && !returnedSkus.has(String(p.sku || '').toLowerCase()) && p.available_stock > 0
         );
 
-        const tallas = Array.from(new Set(state.catalogItems.map(p => p.talla).filter(Boolean))).sort();
-        const colors = Array.from(new Set(state.catalogItems.map(p => p.color).filter(Boolean))).sort();
-
-        const q = state.catalogSearch.toLowerCase().trim();
-        const filteredCatalog = state.catalogItems.filter(p => {
-          if (p.available_stock <= 0) return false;
-          if (q && !String(p.name || '').toLowerCase().includes(q) && !String(p.sku || '').toLowerCase().includes(q)) return false;
-          if (state.catalogFilterTalla && p.talla !== state.catalogFilterTalla) return false;
-          if (state.catalogFilterColor && p.color !== state.catalogFilterColor) return false;
-          return true;
+        const normalizeCatText = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+        const escapeCatRe = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const sizeRankMap = { XXXS:1, XXS:2, XS:3, S:4, M:5, L:6, XL:7, XXL:8, '2XL':9, '3XL':10, '4XL':11, '5XL':12, TU:90, UNICA:91, 'ÚNICA':91 };
+        const sortCatSizes = (arr) => [...arr].sort((a, b) => {
+          const uA = String(a).toUpperCase().trim(), uB = String(b).toUpperCase().trim();
+          if (sizeRankMap[uA] && sizeRankMap[uB]) return sizeRankMap[uA] - sizeRankMap[uB];
+          if (sizeRankMap[uA]) return -1;
+          if (sizeRankMap[uB]) return 1;
+          return String(a).localeCompare(String(b), 'es', { numeric: true, sensitivity: 'base' });
         });
+
+        const inStockItems = state.catalogItems.filter(p => (p.available_stock || 0) > 0);
+        const tallas = sortCatSizes(Array.from(new Set(inStockItems.map(p => p.talla).filter(Boolean))));
+        const colors = Array.from(new Set(inStockItems.map(p => p.color).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es', { numeric: true, sensitivity: 'base' }));
+        const vars1 = Array.from(new Set(inStockItems.map(p => p.variable_1).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es', { numeric: true, sensitivity: 'base' }));
+        const vars2 = Array.from(new Set(inStockItems.map(p => p.variable_2).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es', { numeric: true, sensitivity: 'base' }));
+
+        const qTokens = normalizeCatText(state.catalogSearch).split(/[\s,;]+/).map(t => t.replace(/^[/|]+|[/|]+$/g, '').trim()).filter(Boolean);
+        const hasSingleMulti = qTokens.length >= 2 && qTokens.some(t => t.length === 1);
+
+        const filterCatalogWithSkip = (skipKey = null) => {
+          const base = inStockItems.filter(p => {
+            if (skipKey !== 'talla' && state.catalogFilterTalla && normalizeCatText(p.talla) !== normalizeCatText(state.catalogFilterTalla)) return false;
+            if (skipKey !== 'color' && state.catalogFilterColor && normalizeCatText(p.color) !== normalizeCatText(state.catalogFilterColor)) return false;
+            if (skipKey !== 'var1' && state.catalogFilterVar1 && normalizeCatText(p.variable_1) !== normalizeCatText(state.catalogFilterVar1)) return false;
+            if (skipKey !== 'var2' && state.catalogFilterVar2 && normalizeCatText(p.variable_2) !== normalizeCatText(state.catalogFilterVar2)) return false;
+            return true;
+          });
+          if (qTokens.length === 0) return base;
+          const runMatch = (strictSingle) => base.filter(p => {
+            const hay = normalizeCatText([p.name, p.sku, p.barcode, p.barcode_wms, p.color, p.talla, p.variable_1, p.variable_2].filter(Boolean).join(' '));
+            const hayLoose = hay.replace(/[/\\|_,;:+()\[\]]+/g, ' ');
+            return qTokens.every(tok => {
+              if (strictSingle && tok.length === 1) {
+                const re = new RegExp(`(?:^|[\\s\\-/_.,()\\[\\]|])${escapeCatRe(tok)}(?:$|[\\s\\-/_.,()\\[\\]|])`);
+                return re.test(hay) || re.test(hayLoose);
+              }
+              return hay.includes(tok) || hayLoose.includes(tok);
+            });
+          });
+          let res = runMatch(hasSingleMulti);
+          if (hasSingleMulti && res.length === 0) res = runMatch(false);
+          return res;
+        };
+
+        const filteredCatalog = filterCatalogWithSkip(null);
+        const countByField = (pool, field) => {
+          const m = new Map();
+          pool.forEach(p => {
+            const k = normalizeCatText(p[field]);
+            if (k) m.set(k, (m.get(k) || 0) + 1);
+          });
+          return m;
+        };
+        const tallaCounts = countByField(filterCatalogWithSkip('talla'), 'talla');
+        const colorCounts = countByField(filterCatalogWithSkip('color'), 'color');
+        const var1Counts = countByField(filterCatalogWithSkip('var1'), 'variable_1');
+        const var2Counts = countByField(filterCatalogWithSkip('var2'), 'variable_2');
+        const hasAnyCatFilter = Boolean(state.catalogSearch.trim() || state.catalogFilterTalla || state.catalogFilterColor || state.catalogFilterVar1 || state.catalogFilterVar2);
 
         stepBodyHtml = `
           ${sameModelVariants.length > 0 ? `
@@ -2133,19 +2183,36 @@
 
           ${state.catalogRules.allow_catalog_exchange !== false ? `
             <h4 style="font-size:0.95rem; font-weight:800; margin-bottom:0.6rem;">Explorar Catálogo con Stock en Bodega (${filteredCatalog.length})</h4>
-            <div style="display:flex; flex-wrap:wrap; gap:0.6rem; margin-bottom:0.85rem;">
-              <input type="text" id="inp-cat-search" class="form-input" placeholder="Buscar por nombre o SKU..." value="${escapeHtml(state.catalogSearch)}" style="flex:1; min-width:200px;">
-              ${tallas.length > 0 ? `
-                <select id="sel-cat-talla" class="form-select" style="width:auto; min-width:130px;">
-                  <option value="">Todas las tallas</option>
-                  ${tallas.map(t => `<option value="${escapeHtml(t)}" ${state.catalogFilterTalla === t ? 'selected' : ''}>${escapeHtml(t)}</option>`).join('')}
-                </select>
-              ` : ''}
+            <div style="display:flex; flex-wrap:wrap; gap:0.6rem; margin-bottom:0.85rem; align-items:center;">
+              <input type="text" id="inp-cat-search" class="form-input" placeholder="Buscar por palabras en cualquier orden (ej: negro, mujer, V), SKU o código..." value="${escapeHtml(state.catalogSearch)}" style="flex:1; min-width:220px;">
               ${colors.length > 0 ? `
                 <select id="sel-cat-color" class="form-select" style="width:auto; min-width:130px;">
                   <option value="">Todos los colores</option>
-                  ${colors.map(c => `<option value="${escapeHtml(c)}" ${state.catalogFilterColor === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+                  ${colors.map(c => `<option value="${escapeHtml(c)}" ${state.catalogFilterColor === c ? 'selected' : ''}>${escapeHtml(c)} (${colorCounts.get(normalizeCatText(c)) || 0})</option>`).join('')}
                 </select>
+              ` : ''}
+              ${tallas.length > 0 ? `
+                <select id="sel-cat-talla" class="form-select" style="width:auto; min-width:130px;">
+                  <option value="">Todas las tallas</option>
+                  ${tallas.map(t => `<option value="${escapeHtml(t)}" ${state.catalogFilterTalla === t ? 'selected' : ''}>${escapeHtml(t)} (${tallaCounts.get(normalizeCatText(t)) || 0})</option>`).join('')}
+                </select>
+              ` : ''}
+              ${vars1.length > 0 ? `
+                <select id="sel-cat-var1" class="form-select" style="width:auto; min-width:130px;">
+                  <option value="">Todas (Var. 1)</option>
+                  ${vars1.map(v => `<option value="${escapeHtml(v)}" ${state.catalogFilterVar1 === v ? 'selected' : ''}>${escapeHtml(v)} (${var1Counts.get(normalizeCatText(v)) || 0})</option>`).join('')}
+                </select>
+              ` : ''}
+              ${vars2.length > 0 ? `
+                <select id="sel-cat-var2" class="form-select" style="width:auto; min-width:130px;">
+                  <option value="">Todas (Var. 2)</option>
+                  ${vars2.map(v => `<option value="${escapeHtml(v)}" ${state.catalogFilterVar2 === v ? 'selected' : ''}>${escapeHtml(v)} (${var2Counts.get(normalizeCatText(v)) || 0})</option>`).join('')}
+                </select>
+              ` : ''}
+              ${hasAnyCatFilter ? `
+                <button type="button" id="btn-cat-clear-filters" class="btn-outline" style="padding:0.45rem 0.75rem; font-size:0.78rem; color:var(--danger); border-color:rgba(239,68,68,0.35);">
+                  <i class="ri-filter-off-line"></i> Limpiar
+                </button>
               ` : ''}
             </div>
 
@@ -2490,6 +2557,22 @@
       });
       document.getElementById('sel-cat-color')?.addEventListener('change', (e) => {
         state.catalogFilterColor = e.target.value;
+        render();
+      });
+      document.getElementById('sel-cat-var1')?.addEventListener('change', (e) => {
+        state.catalogFilterVar1 = e.target.value;
+        render();
+      });
+      document.getElementById('sel-cat-var2')?.addEventListener('change', (e) => {
+        state.catalogFilterVar2 = e.target.value;
+        render();
+      });
+      document.getElementById('btn-cat-clear-filters')?.addEventListener('click', () => {
+        state.catalogSearch = '';
+        state.catalogFilterTalla = '';
+        state.catalogFilterColor = '';
+        state.catalogFilterVar1 = '';
+        state.catalogFilterVar2 = '';
         render();
       });
 

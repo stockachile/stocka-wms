@@ -18,7 +18,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="STOCKA Admin">
   <link href="https://cdn.jsdelivr.net/npm/remixicon@4.2.0/fonts/remixicon.css" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css?v=1.0.8">
+  <link rel="stylesheet" href="./css/style.css?v=1.0.11">
   <link rel="stylesheet" href="./css/layout.css?v=1.2.9">
   <link rel="stylesheet" href="./css/inventory_count.css?v=1.2.0">
   <link rel="stylesheet" href="./css/agendas_grid.css?v=1.0.2">
@@ -4580,40 +4580,71 @@
     </div>
   </div>
 
-  <!-- Modal Selector de Productos de Catálogo (con Filtro de Variantes y Nombre Completo) -->
-  <div class="modal-overlay" id="modal-rlo-product-picker" style="z-index: 1100;">
-    <div class="modal-content" style="max-width: 820px; width: 95%; max-height: 85vh; display: flex; flex-direction: column; padding: 0;">
-      <div class="modal-header" style="padding: 1.25rem 1.5rem; border-bottom: 1px solid var(--color-border); background: var(--color-surface); border-radius: var(--radius-lg) var(--radius-lg) 0 0; display: flex; justify-content: space-between; align-items: center;">
-        <div>
-          <h3 style="margin: 0; font-size: 1.1rem; display: flex; align-items: center; gap: 0.4rem;">
-            <i class="ri-search-line" style="color: var(--color-primary);"></i> Seleccionar Producto del Catálogo
-          </h3>
-          <span style="font-size: 0.8rem; color: var(--color-text-muted); display: block; margin-top: 0.2rem;">
+  <!-- Modal Selector de Productos de Catálogo (Buscador Multipalabra, Códigos de Barra y Variantes) -->
+  <div class="modal-overlay" id="modal-rlo-product-picker" style="z-index: 1350;">
+    <div class="modal-content" style="max-width: 940px; width: 96%; max-height: 88vh; display: flex; flex-direction: column; padding: 0;">
+      <div class="modal-header" style="padding: 1rem 1.4rem; border-bottom: 1px solid var(--color-border); background: var(--color-surface); border-radius: var(--radius-lg) var(--radius-lg) 0 0; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem;">
+        <div style="min-width: 0;">
+          <div style="display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap;">
+            <h3 style="margin: 0; font-size: 1.05rem; display: flex; align-items: center; gap: 0.4rem;">
+              <i class="ri-search-eye-line" style="color: var(--color-primary);"></i> Seleccionar Producto del Catálogo
+            </h3>
+            <span id="rlo-picker-direction-badge" style="display: none;"></span>
+          </div>
+          <span style="font-size: 0.78rem; color: var(--color-text-muted); display: block; margin-top: 0.2rem;">
             Comercio: <strong id="rlo-picker-commerce-badge" style="color: var(--color-text-main);">-</strong>
           </span>
         </div>
-        <button type="button" class="modal-close" onclick="window.closeRloProductPicker()">&times;</button>
+        <div style="display: flex; align-items: center; gap: 0.5rem;">
+          <button type="button" id="btn-rlo-picker-clear-all" class="pos-finder-action-btn is-danger" style="display: none;" title="Limpiar búsqueda y filtros">
+            <i class="ri-filter-off-line"></i> Limpiar filtros
+          </button>
+          <button type="button" class="modal-close" onclick="window.closeRloProductPicker()">&times;</button>
+        </div>
       </div>
 
-      <div class="modal-body" style="padding: 1.25rem 1.5rem; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 1rem;">
-        <!-- Barra de búsqueda rápida -->
-        <div>
-          <input type="text" id="rlo-picker-search" class="form-input" placeholder="🔍 Escribe para buscar por SKU o Nombre completo del producto..." style="font-size: 0.95rem; padding: 0.65rem 0.9rem; width: 100%; box-sizing: border-box;">
-        </div>
+      <div class="modal-body" style="padding: 0; overflow: hidden; flex: 1; display: flex; flex-direction: column;">
+        <div class="pos-finder-search-area" style="background: var(--color-surface);">
+          <!-- Buscador omnibox multipalabra, SKU y código de barras -->
+          <div class="pos-finder-omnibox">
+            <i class="ri-search-2-line pos-finder-omnibox-icon"></i>
+            <input
+              type="text"
+              id="rlo-picker-search"
+              class="form-input pos-finder-search-input"
+              placeholder="Buscar por palabras en cualquier orden (ej: negro, mujer, V), SKU o escanear código de barras..."
+              autocomplete="off"
+            >
+            <div class="pos-finder-omnibox-right">
+              <button type="button" id="btn-rlo-picker-search-clear" class="pos-finder-clear-x" title="Limpiar texto">
+                <i class="ri-close-line"></i>
+              </button>
+              <span class="pos-finder-scan-hint" title="Escanea un código de barras o presiona Enter para seleccionar directamente">
+                <i class="ri-barcode-line"></i> Enter = Seleccionar
+              </span>
+            </div>
+          </div>
 
-        <!-- Barra de Filtros de Variantes (Inyectados dinámicamente) -->
-        <div id="rlo-picker-variant-filters-bar" style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; background: var(--color-bg); padding: 0.75rem 1rem; border-radius: var(--radius-md); border: 1px solid var(--color-border);">
-          <!-- Dynamic variant selects: Talla, Color, Variable -->
+          <!-- Barra de Filtros de Variantes Activas + Stock Disponible -->
+          <div id="rlo-picker-variant-filters-bar" class="pos-finder-filters-bar">
+            <!-- Dynamic variant selects: Color, Talla, Variable 1, Variable 2 -->
+          </div>
+
+          <!-- Chips de filtros activos -->
+          <div id="rlo-picker-active-chips" class="pos-finder-active-chips"></div>
+
+          <!-- Feedback inline de escaneo/búsqueda -->
+          <div id="rlo-picker-scan-feedback" class="pos-finder-scan-feedback"></div>
         </div>
 
         <!-- Lista de Resultados de Productos -->
-        <div id="rlo-picker-list-container" style="display: flex; flex-direction: column; gap: 0.5rem; max-height: 400px; overflow-y: auto; padding-right: 0.25rem;">
-          <!-- Product cards with full name and variant badges -->
+        <div id="rlo-picker-list-container" class="pos-finder-results-list" style="max-height: none; flex: 1; min-height: 240px;">
+          <!-- Product cards with thumbnails, barcodes, variants & stock -->
         </div>
       </div>
 
-      <div class="modal-footer" style="padding: 1rem 1.5rem; border-top: 1px solid var(--color-border); background: var(--color-surface); border-radius: 0 0 var(--radius-lg) var(--radius-lg); display: flex; justify-content: space-between; align-items: center;">
-        <span id="rlo-picker-results-count" style="font-size: 0.825rem; color: var(--color-text-muted);">0 productos encontrados</span>
+      <div class="modal-footer" style="padding: 0.85rem 1.4rem; border-top: 1px solid var(--color-border); background: var(--color-surface); border-radius: 0 0 var(--radius-lg) var(--radius-lg); display: flex; justify-content: space-between; align-items: center;">
+        <span id="rlo-picker-results-count" class="pos-finder-count-pill">0 productos encontrados</span>
         <button type="button" class="btn btn-outline" onclick="window.closeRloProductPicker()">Cerrar</button>
       </div>
     </div>
@@ -4667,7 +4698,7 @@
 
   <!-- Modal Registrar Venta en Sucursal (POS Admin) -->
   <div class="modal-overlay" id="modal-pos-sale" style="z-index: 1050;">
-    <div class="modal-content" style="max-width: 1100px; width: 95%;">
+    <div class="modal-content" style="max-width: 1160px; width: 96%;">
       <div class="modal-header">
         <h3 id="pos-modal-title" style="display: flex; align-items: center; gap: 0.5rem; margin: 0;">
           <i class="ri-shopping-cart-2-line" style="color: var(--color-primary);"></i> Registrar Venta en Sucursal (POS Ñuñoa)
@@ -4675,7 +4706,7 @@
         <button type="button" class="modal-close" id="btn-close-pos-sale" title="Cerrar ventana">&times;</button>
       </div>
       <form id="form-pos-sale" novalidate>
-        <div class="modal-body" style="max-height: 75vh; overflow-y: auto; padding: 1.5rem; padding-bottom: 6rem;">
+        <div class="modal-body" style="max-height: 78vh; overflow-y: auto; padding: 1.35rem 1.5rem 2.5rem;">
           
           <!-- Wizard Step Indicator -->
           <div class="pos-wizard-steps-indicator" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem; border-bottom: 1px solid var(--color-border); padding-bottom: 1.25rem;">
@@ -4829,32 +4860,117 @@
           <div id="pos-wizard-step-2" class="pos-wizard-step-container" style="display: none;">
             
             <!-- Modo Manual Checkbox -->
-            <div id="pos-manual-mode-wrapper" style="margin-bottom: 1.25rem; display: flex; align-items: center; gap: 0.5rem; background: rgba(59, 130, 246, 0.05); padding: 0.75rem 1rem; border-radius: var(--radius-sm); border: 1px solid rgba(59, 130, 246, 0.15);">
-              <input type="checkbox" id="pos-manual-mode" style="width: 16px; height: 16px; cursor: pointer;">
-              <label for="pos-manual-mode" style="font-size: 0.85rem; font-weight: 600; cursor: pointer; color: var(--color-primary);">
-                Ingreso manual de productos (Comercios sin catálogo configurado)
-              </label>
+            <div id="pos-manual-mode-wrapper" style="margin-bottom: 0.85rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; background: rgba(59, 130, 246, 0.05); padding: 0.65rem 1rem; border-radius: var(--radius-sm); border: 1px solid rgba(59, 130, 246, 0.15);">
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <input type="checkbox" id="pos-manual-mode" style="width: 16px; height: 16px; cursor: pointer;">
+                <label for="pos-manual-mode" style="font-size: 0.84rem; font-weight: 600; cursor: pointer; color: var(--color-primary); margin: 0;">
+                  Ingreso manual de productos (Comercios sin catálogo configurado)
+                </label>
+              </div>
+              <span id="pos-step2-commerce-pill" style="font-size: 0.75rem; font-weight: 700; color: var(--color-text-muted); display: inline-flex; align-items: center; gap: 0.35rem;"></span>
             </div>
 
             <!-- Banners Informativos Paso 2 -->
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; margin-bottom: 1.25rem;">
-              <div style="background: var(--color-bg); padding: 0.85rem 1rem; border-radius: var(--radius-md); border: 1px solid var(--color-border); font-size: 0.85rem; color: var(--color-text-main); line-height: 1.4;">
-                <div style="font-weight: 600; color: var(--color-primary); display: flex; align-items: center; gap: 0.35rem; margin-bottom: 0.25rem;">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0.85rem; margin-bottom: 1rem;">
+              <div style="background: var(--color-bg); padding: 0.7rem 0.95rem; border-radius: var(--radius-md); border: 1px solid var(--color-border); font-size: 0.82rem; color: var(--color-text-main); line-height: 1.38;">
+                <div style="font-weight: 600; color: var(--color-primary); display: flex; align-items: center; gap: 0.35rem; margin-bottom: 0.2rem;">
                   <i class="ri-information-line"></i> Control de Stock en Sucursal Ñuñoa
                 </div>
-                <p style="margin: 0; font-size: 0.8rem; color: var(--color-text-muted);">
+                <p style="margin: 0; font-size: 0.78rem; color: var(--color-text-muted);">
                   Los productos cargados verifican el stock disponible físicamente en la sucursal de Ñuñoa. Al registrar la venta se descontará el stock si el comercio tiene seguimiento activo.
                 </p>
               </div>
 
-              <div style="background: rgba(245, 158, 11, 0.08); padding: 0.85rem 1rem; border-radius: var(--radius-md); border: 1px solid rgba(245, 158, 11, 0.35); font-size: 0.85rem; color: var(--color-text-main); line-height: 1.4;">
-                <div style="font-weight: 700; color: #d97706; display: flex; align-items: center; gap: 0.35rem; margin-bottom: 0.25rem;">
-                  <i class="ri-alert-line" style="font-size: 1.05rem;"></i> Advertencia: Precio Unitario Manual
+              <div style="background: rgba(245, 158, 11, 0.08); padding: 0.7rem 0.95rem; border-radius: var(--radius-md); border: 1px solid rgba(245, 158, 11, 0.35); font-size: 0.82rem; color: var(--color-text-main); line-height: 1.38;">
+                <div style="font-weight: 700; color: #d97706; display: flex; align-items: center; gap: 0.35rem; margin-bottom: 0.2rem;">
+                  <i class="ri-alert-line" style="font-size: 1rem;"></i> Advertencia: Precio Unitario Manual
                 </div>
-                <p style="margin: 0; font-size: 0.8rem; color: var(--color-text-main);">
+                <p style="margin: 0; font-size: 0.78rem; color: var(--color-text-main);">
                   Para evitar errores de cobro, el precio <strong>no se autocompleta</strong>. Debes usar estrictamente el valor vigente dado por el comercio en su web o el precio autorizado por el mismo comercio.
                 </p>
               </div>
+            </div>
+
+            <!-- Buscador Inteligente de Catálogo + Filtros Dinámicos de Variantes (Visible en Modo Catálogo) -->
+            <div id="pos-catalog-finder-panel" class="pos-finder-card" style="display: none;">
+              <div id="pos-finder-swap-banner" class="pos-finder-swap-banner">
+                <span id="pos-finder-swap-text">
+                  <i class="ri-exchange-line"></i> Cambiando producto de una fila — selecciona el reemplazo del catálogo
+                </span>
+                <button type="button" id="btn-pos-finder-cancel-swap" class="pos-finder-action-btn" style="padding: 0.2rem 0.55rem;">
+                  <i class="ri-close-line"></i> Cancelar cambio
+                </button>
+              </div>
+
+              <div class="pos-finder-header">
+                <div class="pos-finder-header-left">
+                  <span class="pos-finder-title">
+                    <i class="ri-search-eye-line" style="color: var(--color-primary); font-size: 1rem;"></i>
+                    Buscador y Filtros de Catálogo
+                  </span>
+                  <span id="pos-finder-results-count" class="pos-finder-count-pill">0 productos</span>
+                </div>
+                <div class="pos-finder-header-actions">
+                  <button type="button" id="btn-pos-finder-clear" class="pos-finder-action-btn is-danger" style="display: none;" title="Limpiar búsqueda y todos los filtros">
+                    <i class="ri-filter-off-line"></i> Limpiar filtros
+                  </button>
+                  <button type="button" id="btn-pos-finder-toggle" class="pos-finder-action-btn" title="Contraer o expandir el listado de productos">
+                    <i class="ri-arrow-up-s-line"></i> <span>Ocultar lista</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="pos-finder-search-area">
+                <div class="pos-finder-omnibox">
+                  <i class="ri-search-2-line pos-finder-omnibox-icon"></i>
+                  <input
+                    type="text"
+                    id="pos-catalog-search-input"
+                    class="form-input pos-finder-search-input"
+                    placeholder="Buscar por palabras en cualquier orden (ej: negro, mujer, V), SKU o escanear código de barras..."
+                    autocomplete="off"
+                  >
+                  <div class="pos-finder-omnibox-right">
+                    <button type="button" id="btn-pos-search-clear" class="pos-finder-clear-x" title="Limpiar texto">
+                      <i class="ri-close-line"></i>
+                    </button>
+                    <span class="pos-finder-scan-hint" title="Escanea un código de barras o presiona Enter para agregar directamente">
+                      <i class="ri-barcode-line"></i> Enter = Agregar
+                    </span>
+                  </div>
+                </div>
+
+                <!-- Filtros Dinámicos por Variantes Activas del Comercio + Stock Ñuñoa -->
+                <div id="pos-catalog-filters-bar" class="pos-finder-filters-bar">
+                  <!-- Inyectado dinámicamente según variantes del comercio -->
+                </div>
+
+                <!-- Chips de filtros activos -->
+                <div id="pos-finder-active-chips" class="pos-finder-active-chips"></div>
+
+                <!-- Feedback instantáneo de agregado / escaneo -->
+                <div id="pos-finder-scan-feedback" class="pos-finder-scan-feedback"></div>
+              </div>
+
+              <!-- Listado Scrollable de Resultados -->
+              <div id="pos-catalog-results-wrapper">
+                <div id="pos-catalog-results-list" class="pos-finder-results-list">
+                  <!-- Resultados inyectados dinámicamente -->
+                </div>
+              </div>
+            </div>
+
+            <!-- Cabecera de Productos Seleccionados -->
+            <div class="pos-cart-section-header">
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <h4 style="margin: 0; font-size: 0.92rem; font-weight: 700; color: var(--color-text-main); display: inline-flex; align-items: center; gap: 0.35rem;">
+                  <i class="ri-shopping-bag-3-line" style="color: var(--color-primary);"></i> Productos en esta Venta
+                </h4>
+                <span id="pos-cart-count-badge" class="badge badge-neutral" style="font-size: 0.74rem; font-weight: 700;">0 productos</span>
+              </div>
+              <span style="font-size: 0.74rem; color: var(--color-text-muted);">
+                <i class="ri-price-tag-3-line" style="color: #d97706;"></i> Ingresa cantidad y precio unitario vigente por cada ítem
+              </span>
             </div>
 
             <!-- Tabla de Productos -->
@@ -4862,15 +4978,15 @@
               <table class="data-table" style="font-size: 0.85rem; width: 100%;">
                 <thead>
                   <tr>
-                    <th style="width: 42%;">Producto</th>
+                    <th style="width: 44%;">Producto</th>
                     <th style="width: 14%; text-align: center;">Stock Disp. Ñuñoa</th>
-                    <th style="width: 12%; text-align: center;">Cantidad</th>
-                    <th style="width: 16%; text-align: right;">
+                    <th style="width: 11%; text-align: center;">Cantidad</th>
+                    <th style="width: 15%; text-align: right;">
                       Precio Unit. ($)
                       <span style="display: block; font-size: 0.68rem; color: #d97706; font-weight: 600;">*Estrictamente según web</span>
                     </th>
-                    <th style="width: 16%; text-align: right;">Subtotal ($)</th>
-                    <th style="width: 5%; text-align: center;"></th>
+                    <th style="width: 12%; text-align: right;">Subtotal ($)</th>
+                    <th style="width: 4%; text-align: center;"></th>
                   </tr>
                 </thead>
                 <tbody id="pos-products-tbody">
@@ -5100,7 +5216,7 @@
   <script src="./js/agendas_grid.js?v=1.0.13"></script>
   <script type="module" src="./js/merchants_radar.js?v=1.7.3"></script>
   <script src="./js/db-cache.js?v=1.0.1"></script>
-  <script type="module" src="./js/admin.js?v=1.5.119"></script>
+  <script type="module" src="./js/admin.js?v=1.5.120"></script>
   <script type="module" src="./js/bulk_orders_csv.js?v=1.0.0"></script>
   <script type="module" src="./js/lioren_invoicing.js?v=1.1.6"></script>
   <script type="module" src="./js/stock_transfers.js?v=1.1.2"></script>
@@ -5109,7 +5225,7 @@
   <script type="module" src="./js/clickup_facturacion_admin.js?v=1.0.0"></script>
   <script type="module" src="./js/billing_generator.js?v=1.3.18"></script>
   <script src="./js/manifests.js?v=1.0.3"></script>
-  <script type="module" src="./js/pos_admin.js?v=1.0.16"></script>
+  <script type="module" src="./js/pos_admin.js?v=1.0.17"></script>
   <script type="module" src="./js/inventory_count.js?v=1.2.0"></script>
   <script src="./js/inventory_locations.js?v=1.0.9"></script>
   <script type="module" src="./js/order_page.js?v=1.0.20"></script>

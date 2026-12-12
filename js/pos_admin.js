@@ -19,6 +19,29 @@ const posPageSize = 50;
 window.posCatalogProducts = [];
 window.posSelectedCommerceConfig = null;
 window.posCurrentStep = 1;
+window.posVariantConfig = {
+  naming: { color: 'Color', talla: 'Talla', var1: 'Variable 1', var2: 'Variable 2' },
+  options: { color: [], talla: [], var1: [], var2: [] },
+  colors: {}
+};
+window.posCatalogVariantsMeta = {
+  color: [],
+  talla: [],
+  var1: [],
+  var2: []
+};
+window.posFinderState = {
+  query: '',
+  color: '',
+  talla: '',
+  var1: '',
+  var2: '',
+  stockOnly: false,
+  collapsed: false,
+  renderLimit: 60,
+  swapRow: null,
+  feedbackTimer: null
+};
 
 // ID y Datos de la Sucursal Física Matriz Ñuñoa
 const SUCURSAL_NUNOA_WH_ID = '973da888-8a63-4790-a08f-919e1af41a93';
@@ -2515,6 +2538,16 @@ window.openCreatePosSaleModal = async function() {
 
   // 5. Resetear medios de pago disponibles y selección inicial
   window.posSelectedCommerceConfig = null;
+  window.posCatalogProducts = [];
+  window.posCatalogVariantsMeta = { color: [], talla: [], var1: [], var2: [] };
+  window.posVariantConfig = {
+    naming: { color: 'Color', talla: 'Talla', var1: 'Variable 1', var2: 'Variable 2' },
+    options: { color: [], talla: [], var1: [], var2: [] },
+    colors: {}
+  };
+  if (typeof window.resetPosFinderState === 'function') {
+    window.resetPosFinderState();
+  }
   window.updatePosAvailablePaymentMethods();
   window.selectPosModoPago('Tarjeta de Débito');
 
@@ -2524,6 +2557,11 @@ window.openCreatePosSaleModal = async function() {
   // 7. Limpiar filas de productos y resumen
   const tbody = document.getElementById('pos-products-tbody');
   if (tbody) tbody.innerHTML = '';
+  const step2CommPill = document.getElementById('pos-step2-commerce-pill');
+  if (step2CommPill) step2CommPill.innerHTML = '';
+  if (typeof window.syncPosStep2ModeUI === 'function') {
+    window.syncPosStep2ModeUI();
+  }
   window.calculatePosTotals();
 
   // 8. Poblar selector de comercios
@@ -2551,8 +2589,13 @@ window.openCreatePosSaleModal = async function() {
         window.updatePosPaymentMachineBanner();
       } else {
         window.posSelectedCommerceConfig = null;
+        window.posCatalogProducts = [];
+        window.posCatalogVariantsMeta = { color: [], talla: [], var1: [], var2: [] };
+        if (typeof window.resetPosFinderState === 'function') window.resetPosFinderState();
         if (badgesContainer) badgesContainer.innerHTML = '';
+        if (step2CommPill) step2CommPill.innerHTML = '';
         if (tbody) tbody.innerHTML = '';
+        if (typeof window.syncPosStep2ModeUI === 'function') window.syncPosStep2ModeUI();
         window.calculatePosTotals();
         window.updatePosAvailablePaymentMethods();
         window.updatePosPaymentMachineBanner();
@@ -2564,10 +2607,21 @@ window.openCreatePosSaleModal = async function() {
   const manualCheckbox = document.getElementById('pos-manual-mode');
   if (manualCheckbox) {
     manualCheckbox.onchange = () => {
+      if (typeof window.cancelPosFinderSwapMode === 'function') window.cancelPosFinderSwapMode();
       if (tbody) tbody.innerHTML = '';
-      window.addPosRow(manualCheckbox.checked);
+      if (manualCheckbox.checked) {
+        window.addPosRow(true);
+      }
+      if (typeof window.syncPosStep2ModeUI === 'function') {
+        window.syncPosStep2ModeUI();
+      }
       window.calculatePosTotals();
     };
+  }
+
+  // 9b. Enlazar eventos del buscador inteligente de catálogo
+  if (typeof window.bindPosCatalogFinderEvents === 'function') {
+    window.bindPosCatalogFinderEvents();
   }
 
   // 10. Configurar listener para actualizar banner de transferencia si cambia el código
@@ -2667,7 +2721,7 @@ window.goToPosStep = function(targetStep) {
     }
 
     if (currentStep === 2) {
-      const rows = document.querySelectorAll('#pos-products-tbody tr');
+      const rows = document.querySelectorAll('#pos-products-tbody tr.pos-product-row');
       if (rows.length === 0) {
         Swal.fire({
           icon: 'warning',
@@ -2678,7 +2732,7 @@ window.goToPosStep = function(targetStep) {
         return;
       }
 
-      // Validar que todas las filas tengan SKU/Nombre, cantidad > 0 y precio >= 0
+      // Validar que todas las filas tengan SKU/Nombre, cantidad > 0 y precio > 0
       let hasError = false;
       let errorMsg = '';
       const isManual = document.getElementById('pos-manual-mode')?.checked;
@@ -2709,8 +2763,9 @@ window.goToPosStep = function(targetStep) {
             return;
           }
         } else {
-          const prodInput = row.querySelector('.pos-row-catalog-input')?.value.trim();
-          if (!prodInput) {
+          const prodLabel = (row.dataset.name || row.dataset.sku || row.querySelector('.pos-row-catalog-input')?.value || '').trim();
+          const hasCatalogProd = Boolean(row.dataset.productId || row.dataset.sku || row.querySelector('.pos-row-catalog-input')?.value.trim());
+          if (!hasCatalogProd) {
             hasError = true;
             errorMsg = `Por favor selecciona un producto del catálogo en la fila #${idx + 1}.`;
             return;
@@ -2721,7 +2776,7 @@ window.goToPosStep = function(targetStep) {
             const availStock = parseInt(row.dataset.stock, 10) || 0;
             if (qty > availStock) {
               hasError = true;
-              errorMsg = `La cantidad (${qty} un) supera el stock disponible en Ñuñoa (${availStock} un) para "${prodInput}".`;
+              errorMsg = `La cantidad (${qty} un) supera el stock disponible en Ñuñoa (${availStock} un) para "${prodLabel}".`;
               return;
             }
           }
@@ -2807,6 +2862,20 @@ window.goToPosStep = function(targetStep) {
   if (btnPrev) btnPrev.style.display = (targetStep > 1) ? 'inline-flex' : 'none';
   if (btnNext) btnNext.style.display = (targetStep < 3) ? 'inline-flex' : 'none';
   if (btnSave) btnSave.style.display = (targetStep === 3) ? 'inline-flex' : 'none';
+
+  // Al entrar al Paso 2 en modo catálogo, enfocar el buscador para agilizar búsqueda o escaneo
+  if (targetStep === 2) {
+    if (typeof window.syncPosStep2ModeUI === 'function') {
+      window.syncPosStep2ModeUI();
+    }
+    const isManual = document.getElementById('pos-manual-mode')?.checked || false;
+    if (!isManual && (window.posCatalogProducts || []).length > 0) {
+      setTimeout(() => {
+        const searchEl = document.getElementById('pos-catalog-search-input');
+        if (searchEl) searchEl.focus();
+      }, 60);
+    }
+  }
 };
 
 // Delegación de eventos global para controles del modal y wizard POS
@@ -2857,7 +2926,14 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('#btn-pos-add-row')) {
     e.preventDefault();
     const isManual = document.getElementById('pos-manual-mode')?.checked || false;
-    window.addPosRow(isManual);
+    const hasCatalog = (window.posCatalogProducts || []).length > 0;
+    if (isManual || !hasCatalog) {
+      window.addPosRow(true);
+    } else if (typeof window.focusPosCatalogFinder === 'function') {
+      window.focusPosCatalogFinder();
+    } else {
+      window.addPosRow(false);
+    }
     return;
   }
 
@@ -2865,9 +2941,21 @@ document.addEventListener('click', (e) => {
   const btnRemove = e.target.closest('.btn-remove-pos-row');
   if (btnRemove) {
     e.preventDefault();
-    const tr = btnRemove.closest('tr');
+    const tr = btnRemove.closest('tr.pos-product-row');
     if (tr) {
+      if (window.posFinderState && window.posFinderState.swapRow === tr && typeof window.cancelPosFinderSwapMode === 'function') {
+        window.cancelPosFinderSwapMode();
+      }
       tr.remove();
+      if (typeof window.renderPosEmptyCartRowIfNeeded === 'function') {
+        window.renderPosEmptyCartRowIfNeeded();
+      }
+      if (typeof window.updatePosCartHeaderBadge === 'function') {
+        window.updatePosCartHeaderBadge();
+      }
+      if (typeof window.renderPosCatalogResults === 'function') {
+        window.renderPosCatalogResults(true);
+      }
       window.calculatePosTotals();
     }
     return;
@@ -2904,7 +2992,7 @@ window.hasPosSaleWorkInProgress = function() {
   if (custName || custEmail || custPhone) return true;
 
   // 3. Productos en la tabla
-  const rows = document.querySelectorAll('#pos-products-tbody tr');
+  const rows = document.querySelectorAll('#pos-products-tbody tr.pos-product-row');
   for (const r of rows) {
     if (r.dataset.productId || r.dataset.sku) return true;
     const catalogInput = r.querySelector('.pos-row-catalog-input')?.value.trim();
@@ -3987,7 +4075,7 @@ window.updatePosStep3AbonoPreview = function() {
   }
 
   // Calcular monto bruto actual de las filas
-  const rows = document.querySelectorAll('#pos-products-tbody tr');
+  const rows = document.querySelectorAll('#pos-products-tbody tr.pos-product-row');
   let totalAmount = 0;
   rows.forEach(r => {
     const qty = parseInt(r.querySelector('.pos-row-qty')?.value, 10) || 0;
@@ -4076,24 +4164,425 @@ window.updatePosStep3AbonoPreview = function() {
   }
 };
 
-// ====== 4. CARGA DE CATÁLOGO E INVENTARIO POR COMERCIO ======
+// ====== 4. CARGA DE CATÁLOGO, VARIANTES, CÓDIGOS DE BARRA E INVENTARIO POR COMERCIO ======
+
+const POS_VARIANT_DEFAULT_NAMING = {
+  color: 'Color',
+  talla: 'Talla',
+  var1: 'Variable 1',
+  var2: 'Variable 2'
+};
+
+const POS_IGNORED_OPTION_KEYS = new Set([
+  'color_bg', 'color_text', 'alternate_barcodes', 'barcodes', 'barcode', 'barcode_wms',
+  'image', 'image_url', 'img', 'price', 'cost', 'weight', 'sku', 'id', 'alias', 'status',
+  'length', 'width', 'height', 'volumen', 'updated_at', 'created_at',
+  'send_alias_to_picker', 'send_barcode_to_picker', 'send_barcode_wms_to_picker', 'picking_match_strict'
+]);
+
+const POS_COMMON_SIZES_SET = new Set([
+  'XXXS', 'XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', '3XL', '4XL', '5XL',
+  'UNICA', 'ÚNICA', 'TU', 'TALLA UNICA', 'TALLA ÚNICA',
+  '26', '27', '28', '29', '30', '31', '32', '33', '34', '35', '36', '37', '38', '39',
+  '40', '41', '42', '43', '44', '45', '46', '47', '48', '49', '50', '52', '54', '56'
+]);
+
+const POS_SIZE_ORDER_RANK = {
+  'XXXS': 1, 'XXS': 2, 'XS': 3, 'S': 4, 'M': 5, 'L': 6,
+  'XL': 7, 'XXL': 8, '2XL': 9, '3XL': 10, '4XL': 11, '5XL': 12,
+  'TU': 90, 'UNICA': 91, 'ÚNICA': 91, 'TALLA UNICA': 92, 'TALLA ÚNICA': 92
+};
+
+const POS_FALLBACK_COLOR_PALETTE = {
+  'VERDE': { bg: '#10b981', text: '#ffffff' },
+  'NEGRO': { bg: '#09090b', text: '#ffffff' },
+  'BLANCO': { bg: '#ffffff', text: '#0f172a' },
+  'AZUL': { bg: '#004aad', text: '#ffffff' },
+  'ROJO': { bg: '#dc2626', text: '#ffffff' },
+  'MAGENTA': { bg: '#bd2665', text: '#ffffff' },
+  'GRIS': { bg: '#64748b', text: '#ffffff' },
+  'ROSADO': { bg: '#f472b6', text: '#0f172a' },
+  'ROSA': { bg: '#f472b6', text: '#0f172a' },
+  'LILA': { bg: '#c084fc', text: '#0f172a' },
+  'MORADO': { bg: '#7c3aed', text: '#ffffff' },
+  'CAFE': { bg: '#78350f', text: '#ffffff' },
+  'MARRON': { bg: '#78350f', text: '#ffffff' },
+  'PETROLEO': { bg: '#0e7490', text: '#ffffff' },
+  'CELESTE': { bg: '#38bdf8', text: '#0f172a' },
+  'AMARILLO': { bg: '#facc15', text: '#0f172a' },
+  'BEIGE': { bg: '#fef3c7', text: '#78350f' },
+  'NARANJO': { bg: '#f97316', text: '#ffffff' },
+  'NARANJA': { bg: '#f97316', text: '#ffffff' },
+  'BURDEO': { bg: '#881337', text: '#ffffff' },
+  'DORADO': { bg: '#eab308', text: '#0f172a' },
+  'PLATEADO': { bg: '#cbd5e1', text: '#0f172a' }
+};
+
+function escapePosRegex(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function normalizePosSearchText(str) {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
+function normalizePosSearchLoose(str) {
+  return normalizePosSearchText(str)
+    .replace(/[/\\|_,;:+()\[\]]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function tokenizePosSearchQuery(rawQuery) {
+  const norm = normalizePosSearchText(rawQuery);
+  if (!norm) return [];
+  return norm
+    .split(/[\s,;]+/)
+    .map(t => t.replace(/^[/|]+|[/|]+$/g, '').trim())
+    .filter(Boolean);
+}
+
+// Resalta tokens encontrados en texto original sin importar tildes/mayúsculas y escapando HTML de forma segura
+function highlightPosSearchTokens(rawText, tokens, strictSingleChar = false) {
+  const text = String(rawText || '');
+  if (!text) return '';
+  if (!Array.isArray(tokens) || tokens.length === 0) return escapeHtml(text);
+
+  // Construir versión normalizada manteniendo mapeo 1:1 hacia los índices del texto original
+  const normChars = [];
+  const origIdxMap = [];
+  for (let i = 0; i < text.length; i++) {
+    const base = text[i].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    for (let j = 0; j < base.length; j++) {
+      normChars.push(base[j]);
+      origIdxMap.push(i);
+    }
+  }
+  const normStr = normChars.join('');
+  if (!normStr) return escapeHtml(text);
+
+  const ranges = [];
+  const boundaryRe = /^[\s\-/_.,()\[\]|]$/;
+
+  for (const tok of tokens) {
+    if (!tok) continue;
+    let startAt = 0;
+    while (startAt < normStr.length) {
+      const idx = normStr.indexOf(tok, startAt);
+      if (idx === -1) break;
+      const endNorm = idx + tok.length;
+
+      let valid = true;
+      if (strictSingleChar && tok.length === 1) {
+        const prevCh = idx > 0 ? normStr[idx - 1] : '';
+        const nextCh = endNorm < normStr.length ? normStr[endNorm] : '';
+        const prevOk = idx === 0 || boundaryRe.test(prevCh);
+        const nextOk = endNorm === normStr.length || boundaryRe.test(nextCh);
+        valid = prevOk && nextOk;
+      }
+
+      if (valid) {
+        const origStart = origIdxMap[idx];
+        const origEnd = origIdxMap[endNorm - 1] + 1;
+        ranges.push([origStart, origEnd]);
+      }
+      startAt = idx + 1;
+    }
+  }
+
+  if (ranges.length === 0) return escapeHtml(text);
+
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged = [ranges[0]];
+  for (let i = 1; i < ranges.length; i++) {
+    const last = merged[merged.length - 1];
+    if (ranges[i][0] <= last[1]) {
+      last[1] = Math.max(last[1], ranges[i][1]);
+    } else {
+      merged.push(ranges[i]);
+    }
+  }
+
+  let out = '';
+  let cursor = 0;
+  for (const [s, e] of merged) {
+    if (s > cursor) out += escapeHtml(text.slice(cursor, s));
+    out += `<mark class="pos-search-mark">${escapeHtml(text.slice(s, e))}</mark>`;
+    cursor = e;
+  }
+  if (cursor < text.length) out += escapeHtml(text.slice(cursor));
+  return out;
+}
+
+function parsePosProductOptions(rawOptions) {
+  if (!rawOptions) return null;
+  if (typeof rawOptions === 'string') {
+    try {
+      return JSON.parse(rawOptions);
+    } catch (_) {
+      return null;
+    }
+  }
+  return typeof rawOptions === 'object' ? rawOptions : null;
+}
+
+function extractPosProductBarcodes(p, parsedOpts) {
+  const origin = String(p.barcode || '').trim();
+  const wms = String(p.barcode_wms || '').trim();
+  const altListRaw = [
+    ...(Array.isArray(p.alternate_barcodes) ? p.alternate_barcodes : []),
+    ...(Array.isArray(parsedOpts?.alternate_barcodes) ? parsedOpts.alternate_barcodes : [])
+  ];
+
+  const seenNorm = new Set();
+  const all = [];
+  const addCode = (val) => {
+    const clean = String(val || '').trim();
+    if (!clean) return;
+    const norm = normalizePosSearchText(clean);
+    if (!norm || seenNorm.has(norm)) return;
+    seenNorm.add(norm);
+    all.push(clean);
+  };
+
+  addCode(wms);
+  addCode(origin);
+  const alternates = [];
+  altListRaw.forEach(c => {
+    const clean = String(c || '').trim();
+    const norm = normalizePosSearchText(clean);
+    if (clean && norm && !seenNorm.has(norm)) {
+      alternates.push(clean);
+    }
+    addCode(clean);
+  });
+
+  return {
+    origin,
+    wms,
+    alternates,
+    all,
+    allNorm: Array.from(seenNorm)
+  };
+}
+
+function extractPosTitleFallbackVariants(name) {
+  const str = String(name || '').trim();
+  if (!str || !str.includes('/')) return { color: '', talla: '' };
+
+  const slashParts = str.split('/').map(s => s.trim()).filter(Boolean);
+  if (slashParts.length < 2) return { color: '', talla: '' };
+
+  const lastPart = slashParts[slashParts.length - 1];
+  const lastUpper = lastPart.toUpperCase();
+  if (!POS_COMMON_SIZES_SET.has(lastUpper)) return { color: '', talla: '' };
+
+  let colorGuess = '';
+  if (slashParts.length >= 3) {
+    const candidate = slashParts[slashParts.length - 2];
+    if (candidate && candidate.length <= 28) {
+      const dashParts = candidate.split(' - ').map(s => s.trim()).filter(Boolean);
+      colorGuess = dashParts.length > 1 ? dashParts[dashParts.length - 1] : candidate;
+    }
+  } else {
+    const leftPart = slashParts[0];
+    const dashParts = leftPart.split(' - ').map(s => s.trim()).filter(Boolean);
+    if (dashParts.length >= 2) {
+      const candidate = dashParts[dashParts.length - 1];
+      if (candidate && candidate.length <= 28 && candidate.split(/\s+/).length <= 3) {
+        colorGuess = candidate;
+      }
+    }
+  }
+
+  return {
+    color: colorGuess,
+    talla: lastPart
+  };
+}
+
+function extractPosProductVariants(p, naming, parsedOpts) {
+  const safeNaming = naming || POS_VARIANT_DEFAULT_NAMING;
+  let color = String(p.color || '').trim();
+  let talla = String(p.talla || '').trim();
+  let var1 = String(p.variable_1 || '').trim();
+  let var2 = String(p.variable_2 || '').trim();
+
+  const colorLabelNorm = normalizePosSearchText(safeNaming.color || 'color');
+  const tallaLabelNorm = normalizePosSearchText(safeNaming.talla || 'talla');
+  const var1LabelNorm = normalizePosSearchText(safeNaming.var1 || 'variable 1');
+  const var2LabelNorm = normalizePosSearchText(safeNaming.var2 || 'variable 2');
+
+  const assignOptionEntry = (rawKey, rawVal) => {
+    if (rawVal === null || rawVal === undefined || typeof rawVal === 'object' || typeof rawVal === 'boolean') return;
+    const valStr = String(rawVal).trim();
+    if (!valStr) return;
+    if (/^#[0-9a-f]{3,8}$/i.test(valStr)) return;
+    if (valStr.toLowerCase() === 'default title') return;
+
+    const lk = normalizePosSearchText(rawKey);
+    if (!lk || POS_IGNORED_OPTION_KEYS.has(lk) || lk.includes('barcode') || lk.includes('img') || lk.includes('image') || lk.includes('price') || lk.startsWith('send_')) {
+      return;
+    }
+
+    if (lk === 'color' || lk === 'colour' || (colorLabelNorm && lk === colorLabelNorm)) {
+      if (!color) color = valStr;
+    } else if (lk === 'talla' || lk === 'size' || (tallaLabelNorm && lk === tallaLabelNorm)) {
+      if (!talla) talla = valStr;
+    } else if (lk === 'variable_1' || lk === 'var1' || lk === 'manga' || (var1LabelNorm && lk === var1LabelNorm)) {
+      if (!var1) var1 = valStr;
+    } else if (lk === 'variable_2' || lk === 'var2' || lk === 'cuello' || (var2LabelNorm && lk === var2LabelNorm)) {
+      if (!var2) var2 = valStr;
+    } else if (!var1) {
+      var1 = valStr;
+    } else if (!var2) {
+      var2 = valStr;
+    }
+  };
+
+  if (parsedOpts) {
+    if (Array.isArray(parsedOpts)) {
+      parsedOpts.forEach(entry => {
+        if (entry && typeof entry === 'object' && entry.name && entry.value !== undefined) {
+          assignOptionEntry(entry.name, entry.value);
+        }
+      });
+    } else if (typeof parsedOpts === 'object') {
+      Object.entries(parsedOpts).forEach(([k, v]) => assignOptionEntry(k, v));
+    }
+  }
+
+  return { color, talla, var1, var2 };
+}
+
+function sortPosVariantValues(values, field) {
+  return [...values].sort((a, b) => {
+    if (field === 'talla') {
+      const upA = String(a).toUpperCase().trim();
+      const upB = String(b).toUpperCase().trim();
+      const rankA = POS_SIZE_ORDER_RANK[upA];
+      const rankB = POS_SIZE_ORDER_RANK[upB];
+      if (rankA !== undefined && rankB !== undefined) return rankA - rankB;
+      if (rankA !== undefined) return -1;
+      if (rankB !== undefined) return 1;
+      const numA = parseFloat(upA);
+      const numB = parseFloat(upB);
+      if (!isNaN(numA) && !isNaN(numB) && String(numA) === upA && String(numB) === upB) {
+        return numA - numB;
+      }
+    }
+    return String(a).localeCompare(String(b), 'es', { numeric: true, sensitivity: 'base' });
+  });
+}
+
+function resolvePosVariantColorStyle(colorName, productOptions) {
+  if (!colorName) return null;
+  if (typeof window.getVariantColorStyle === 'function') {
+    return window.getVariantColorStyle(colorName, window.posVariantConfig, productOptions);
+  }
+  if (productOptions && productOptions.color_bg) {
+    return {
+      bg: String(productOptions.color_bg).trim(),
+      text: (productOptions.color_text && String(productOptions.color_text).trim()) || '#ffffff'
+    };
+  }
+  const upper = normalizePosSearchText(colorName).toUpperCase();
+  const cfgColors = window.posVariantConfig?.colors || {};
+  if (cfgColors[upper]) return cfgColors[upper];
+  if (cfgColors[colorName]) return cfgColors[colorName];
+  if (POS_FALLBACK_COLOR_PALETTE[upper]) return POS_FALLBACK_COLOR_PALETTE[upper];
+  for (const k in POS_FALLBACK_COLOR_PALETTE) {
+    if (upper.includes(k)) return POS_FALLBACK_COLOR_PALETTE[k];
+  }
+  return null;
+}
+
+function renderPosVariantBadgesHtml(p, tokens = [], strictSingleChar = false) {
+  if (!p || (!p.color && !p.talla && !p.var1 && !p.var2)) return '';
+  const naming = window.posVariantConfig?.naming || POS_VARIANT_DEFAULT_NAMING;
+  const parts = [];
+
+  if (p.color) {
+    const cStyle = resolvePosVariantColorStyle(p.color, p.options);
+    const valHtml = highlightPosSearchTokens(p.color, tokens, strictSingleChar);
+    if (cStyle && cStyle.bg) {
+      parts.push(`
+        <span style="display: inline-flex; align-items: center; gap: 4px; padding: 1.5px 7px; border-radius: 9999px; font-size: 0.7rem; font-weight: 600; background-color: ${escapeHtml(cStyle.bg)}; color: ${escapeHtml(cStyle.text)}; border: 1px solid rgba(0,0,0,0.18);">
+          <span style="width: 7px; height: 7px; border-radius: 50%; background: ${escapeHtml(cStyle.bg)}; border: 1px solid rgba(255,255,255,0.75); flex-shrink: 0;"></span>
+          <span>${escapeHtml(naming.color || 'Color')}: <strong>${valHtml}</strong></span>
+        </span>
+      `);
+    } else {
+      parts.push(`
+        <span style="background: rgba(16, 185, 129, 0.1); color: #059669; padding: 1.5px 7px; border-radius: 4px; font-size: 0.7rem; font-weight: 600; border: 1px solid rgba(16, 185, 129, 0.25);">
+          ${escapeHtml(naming.color || 'Color')}: <strong>${valHtml}</strong>
+        </span>
+      `);
+    }
+  }
+
+  if (p.talla) {
+    const valHtml = highlightPosSearchTokens(p.talla, tokens, strictSingleChar);
+    parts.push(`
+      <span class="pos-var-badge is-talla">
+        ${escapeHtml(naming.talla || 'Talla')}: <strong>${valHtml}</strong>
+      </span>
+    `);
+  }
+
+  if (p.var1) {
+    const valHtml = highlightPosSearchTokens(p.var1, tokens, strictSingleChar);
+    parts.push(`
+      <span class="pos-var-badge is-var1">
+        ${escapeHtml(naming.var1 || 'Variable 1')}: <strong>${valHtml}</strong>
+      </span>
+    `);
+  }
+
+  if (p.var2) {
+    const valHtml = highlightPosSearchTokens(p.var2, tokens, strictSingleChar);
+    parts.push(`
+      <span class="pos-var-badge is-var2">
+        ${escapeHtml(naming.var2 || 'Variable 2')}: <strong>${valHtml}</strong>
+      </span>
+    `);
+  }
+
+  return `<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; margin-top: 0.12rem;">${parts.join('')}</div>`;
+}
 
 window.loadPosCommerceCatalog = async function(commerceName) {
+  const loadSeq = (window.posCatalogLoadSeq || 0) + 1;
+  window.posCatalogLoadSeq = loadSeq;
+
   const badgesContainer = document.getElementById('pos-commerce-badges-container');
   if (badgesContainer) {
-    badgesContainer.innerHTML = '<span class="text-muted" style="font-size: 0.75rem;"><i class="ri-loader-4-line spin"></i> Verificando catálogo e inventario...</span>';
+    badgesContainer.innerHTML = '<span class="text-muted" style="font-size: 0.75rem;"><i class="ri-loader-4-line spin"></i> Verificando catálogo, variantes e inventario...</span>';
   }
 
   window.posCatalogProducts = [];
   window.posSelectedCommerceConfig = null;
+  window.posCatalogVariantsMeta = { color: [], talla: [], var1: [], var2: [] };
+  window.posVariantConfig = {
+    naming: { ...POS_VARIANT_DEFAULT_NAMING },
+    options: { color: [], talla: [], var1: [], var2: [] },
+    colors: {}
+  };
+  if (typeof window.resetPosFinderState === 'function') {
+    window.resetPosFinderState();
+  }
 
   try {
-    // 1. Obtener configuración adicional del comercio (evitando solicitar columnas inexistentes como sigla)
+    // 1. Obtener configuración adicional del comercio (incluyendo plat_siglas_config para nombres y colores de variantes)
     let cac = null;
     try {
       const { data: cacRes, error: cacErr } = await supabase
         .from('comercios_adicional_config')
-        .select('comercio, inventario_seguimiento, onboarding_checklist')
+        .select('comercio, inventario_seguimiento, onboarding_checklist, plat_siglas_config')
         .ilike('comercio', commerceName.trim())
         .maybeSingle();
 
@@ -4117,41 +4606,88 @@ window.loadPosCommerceCatalog = async function(commerceName) {
         cac = {
           comercio: foundM.nombre,
           inventario_seguimiento: foundM.inventario_seguimiento !== undefined ? Boolean(foundM.inventario_seguimiento) : false,
-          onboarding_checklist: foundM.onboarding_checklist || {}
+          onboarding_checklist: foundM.onboarding_checklist || {},
+          plat_siglas_config: foundM.plat_siglas_config || {}
         };
       }
     }
 
     window.posSelectedCommerceConfig = cac || {
       inventario_seguimiento: false,
-      onboarding_checklist: {}
+      onboarding_checklist: {},
+      plat_siglas_config: {}
     };
+
+    // Resolver configuración de variantes del comercio (nombres personalizados y paleta de colores)
+    let rawVarCfg = window.posSelectedCommerceConfig?.plat_siglas_config?.variant_config || null;
+    if (!rawVarCfg && typeof window.getCommerceVariantConfig === 'function') {
+      try {
+        rawVarCfg = await window.getCommerceVariantConfig(commerceName);
+      } catch (_) {}
+    }
+    if (!rawVarCfg) {
+      try {
+        const localRaw = localStorage.getItem('wms_variant_config_' + commerceName);
+        if (localRaw) rawVarCfg = JSON.parse(localRaw);
+      } catch (_) {}
+    }
+    if (rawVarCfg && typeof rawVarCfg === 'object') {
+      window.posVariantConfig = {
+        naming: { ...POS_VARIANT_DEFAULT_NAMING, ...(rawVarCfg.naming || {}) },
+        options: { color: [], talla: [], var1: [], var2: [], ...(rawVarCfg.options || {}) },
+        colors: { ...(rawVarCfg.colors || {}) }
+      };
+    }
 
     const hasStockTracking = Boolean(window.posSelectedCommerceConfig?.inventario_seguimiento);
     const isCatalogConfigured = Boolean(window.posSelectedCommerceConfig?.onboarding_checklist?.catalog_ready);
 
-    // 2. Obtener productos del catálogo con su inventario en Matriz Ñuñoa e imagen (sin límite de 1.000 filas)
-    let products = [];
-    if (typeof window.fetchAllSupabaseRows === 'function') {
-      products = await window.fetchAllSupabaseRows(
-        'products',
-        'id, sku, name, price, image_url, is_pack, is_virtual, inventory(quantity, committed_quantity, reserved_quantity, warehouse_id)',
-        q => q.eq('comercio', commerceName).neq('status', 'archived').order('name')
-      );
-    } else {
+    // 2. Obtener productos del catálogo con códigos de barra, alias, variantes e inventario en Matriz Ñuñoa
+    const fullSelectCols = 'id, sku, name, alias, price, image_url, is_pack, is_virtual, barcode, barcode_wms, color, talla, variable_1, variable_2, options, inventory(quantity, committed_quantity, reserved_quantity, warehouse_id)';
+    const fallbackSelectCols = 'id, sku, name, price, image_url, is_pack, is_virtual, barcode, color, talla, variable_1, options, inventory(quantity, committed_quantity, reserved_quantity, warehouse_id)';
+
+    const fetchPosCatalogRows = async (cols) => {
+      if (typeof window.fetchAllSupabaseRows === 'function') {
+        return await window.fetchAllSupabaseRows(
+          'products',
+          cols,
+          q => q.eq('comercio', commerceName).neq('status', 'archived').order('name')
+        );
+      }
       const { data: pData, error: prodErr } = await supabase
         .from('products')
-        .select('id, sku, name, price, image_url, is_pack, is_virtual, inventory(quantity, committed_quantity, reserved_quantity, warehouse_id)')
+        .select(cols)
         .eq('comercio', commerceName)
         .neq('status', 'archived')
         .order('name');
       if (prodErr) throw prodErr;
-      products = pData || [];
+      return pData || [];
+    };
+
+    let products = [];
+    try {
+      products = await fetchPosCatalogRows(fullSelectCols);
+    } catch (colErr) {
+      console.warn('Fallback cargando catálogo POS con columnas base:', colErr);
+      products = await fetchPosCatalogRows(fallbackSelectCols);
     }
+
+    if (loadSeq !== window.posCatalogLoadSeq) return;
 
     const rawProds = (products || []).filter(p => !p.is_pack && !p.is_virtual);
 
-    // Mapear productos calculando stock disponible en Matriz Ñuñoa y desglose completo
+    // Detectar si el comercio usa títulos con sufijo "- Color / Talla" cuando aún no tiene columnas de variantes completas
+    const titleFallbackHits = rawProds.reduce((acc, p) => {
+      const hasExplicit = Boolean((p.color || '').trim() || (p.talla || '').trim());
+      if (hasExplicit) return acc;
+      const guess = extractPosTitleFallbackVariants(p.name);
+      return acc + (guess.talla ? 1 : 0);
+    }, 0);
+    const allowTitleFallback = titleFallbackHits >= 2;
+
+    const naming = window.posVariantConfig.naming;
+
+    // Mapear productos calculando stock en Matriz Ñuñoa, códigos de barra, variantes e índice de búsqueda normalizado
     window.posCatalogProducts = rawProds.map(p => {
       const invList = p.inventory || [];
       const nunoaInv = invList.find(inv => inv.warehouse_id === SUCURSAL_NUNOA_WH_ID);
@@ -4165,12 +4701,49 @@ window.loadPosCommerceCatalog = async function(commerceName) {
       const totalReserved = invList.reduce((acc, inv) => acc + (inv.reserved_quantity || 0), 0);
       const totalAvailable = Math.max(0, totalPhysical - totalCommitted - totalReserved);
 
+      const parsedOpts = parsePosProductOptions(p.options);
+      const barcodes = extractPosProductBarcodes(p, parsedOpts);
+      const variants = extractPosProductVariants(p, naming, parsedOpts);
+
+      if (allowTitleFallback && (!variants.talla || !variants.color)) {
+        const guess = extractPosTitleFallbackVariants(p.name);
+        if (!variants.talla && guess.talla) variants.talla = guess.talla;
+        if (!variants.color && guess.color) variants.color = guess.color;
+      }
+
+      const skuStr = String(p.sku || '').trim();
+      const nameStr = String(p.name || '').trim();
+      const aliasStr = String(p.alias || '').trim();
+
+      const searchParts = [
+        skuStr,
+        nameStr,
+        aliasStr,
+        ...barcodes.all,
+        variants.color,
+        variants.talla,
+        variants.var1,
+        variants.var2
+      ].filter(Boolean).join(' ');
+
       return {
         id: p.id,
-        sku: p.sku || '',
-        name: p.name || '',
+        sku: skuStr,
+        sku_norm: normalizePosSearchText(skuStr),
+        name: nameStr,
+        alias: aliasStr,
         price: p.price || 0,
         image_url: p.image_url || '',
+        options: parsedOpts || {},
+        barcodes,
+        color: variants.color,
+        talla: variants.talla,
+        var1: variants.var1,
+        var2: variants.var2,
+        color_norm: normalizePosSearchText(variants.color),
+        talla_norm: normalizePosSearchText(variants.talla),
+        var1_norm: normalizePosSearchText(variants.var1),
+        var2_norm: normalizePosSearchText(variants.var2),
         nunoa_physical: nunoaQty,
         nunoa_committed: nunoaCommitted,
         nunoa_reserved: nunoaReserved,
@@ -4178,11 +4751,39 @@ window.loadPosCommerceCatalog = async function(commerceName) {
         total_physical: totalPhysical,
         total_committed: totalCommitted,
         total_reserved: totalReserved,
-        available_total: totalAvailable
+        available_total: totalAvailable,
+        _searchText: normalizePosSearchText(searchParts),
+        _searchTextLoose: normalizePosSearchLoose(searchParts)
       };
     });
 
+    // Construir catálogo único de variantes activas por dimensión (deduplicado sin duplicados por mayúsculas)
+    const collectUniqueVariantValues = (field) => {
+      const map = new Map();
+      const normKey = `${field}_norm`;
+      window.posCatalogProducts.forEach(p => {
+        const rawVal = p[field];
+        const normVal = p[normKey];
+        if (rawVal && normVal && !map.has(normVal)) {
+          map.set(normVal, rawVal);
+        }
+      });
+      return sortPosVariantValues(Array.from(map.values()), field);
+    };
+
+    window.posCatalogVariantsMeta = {
+      color: collectUniqueVariantValues('color'),
+      talla: collectUniqueVariantValues('talla'),
+      var1: collectUniqueVariantValues('var1'),
+      var2: collectUniqueVariantValues('var2')
+    };
+
     const hasCatalogItems = window.posCatalogProducts.length > 0;
+    const activeVariantLabels = [];
+    if (window.posCatalogVariantsMeta.color.length > 0) activeVariantLabels.push(naming.color || 'Color');
+    if (window.posCatalogVariantsMeta.talla.length > 0) activeVariantLabels.push(naming.talla || 'Talla');
+    if (window.posCatalogVariantsMeta.var1.length > 0) activeVariantLabels.push(naming.var1 || 'Variable 1');
+    if (window.posCatalogVariantsMeta.var2.length > 0) activeVariantLabels.push(naming.var2 || 'Variable 2');
 
     // 3. Renderizar badges de estado en el Paso 1
     if (badgesContainer) {
@@ -4209,17 +4810,26 @@ window.loadPosCommerceCatalog = async function(commerceName) {
         ? `<span class="badge" style="background: rgba(16, 185, 129, 0.1); color: #059669; border: 1px solid rgba(16, 185, 129, 0.3); font-size: 0.75rem;"><i class="ri-checkbox-circle-line"></i> Catálogo Activo (${window.posCatalogProducts.length} productos)</span>`
         : `<span class="badge" style="background: rgba(245, 158, 11, 0.1); color: #d97706; border: 1px solid rgba(245, 158, 11, 0.3); font-size: 0.75rem;"><i class="ri-alert-line"></i> Sin Catálogo (Modo Manual)</span>`;
 
+      const variantsBadge = activeVariantLabels.length > 0
+        ? `<span class="badge" style="background: rgba(139, 92, 246, 0.1); color: #7c3aed; border: 1px solid rgba(139, 92, 246, 0.3); font-size: 0.75rem;"><i class="ri-price-tag-3-line"></i> Filtros de Variantes: ${activeVariantLabels.map(l => escapeHtml(l)).join(', ')}</span>`
+        : '';
+
       const stockBadge = hasStockTracking
         ? `<span class="badge" style="background: rgba(59, 130, 246, 0.1); color: #2563eb; border: 1px solid rgba(59, 130, 246, 0.3); font-size: 0.75rem;"><i class="ri-database-2-line"></i> Seguimiento de Stock Activo (Descuenta en Ñuñoa)</span>`
         : `<span class="badge badge-neutral" style="font-size: 0.75rem;"><i class="ri-information-line"></i> Sin Seguimiento de Stock</span>`;
 
-      badgesContainer.innerHTML = `${posBadge} ${paymentBadge} ${catalogBadge} ${stockBadge}`;
+      badgesContainer.innerHTML = `${posBadge} ${paymentBadge} ${catalogBadge} ${variantsBadge} ${stockBadge}`;
+    }
+
+    const step2CommPill = document.getElementById('pos-step2-commerce-pill');
+    if (step2CommPill) {
+      step2CommPill.innerHTML = `<i class="ri-store-2-line" style="color: var(--color-primary);"></i> ${escapeHtml(commerceName)} · ${window.posCatalogProducts.length.toLocaleString('es-CL')} SKU${window.posCatalogProducts.length === 1 ? '' : 's'}`;
     }
 
     // Actualizar medios de pago disponibles según la configuración del comercio cargado
     window.updatePosAvailablePaymentMethods();
 
-    // 4. Ajustar modo manual y filas de la tabla de productos
+    // 4. Ajustar modo manual y preparar Paso 2
     const manualCheckbox = document.getElementById('pos-manual-mode');
     const manualWrapper = document.getElementById('pos-manual-mode-wrapper');
 
@@ -4231,10 +4841,13 @@ window.loadPosCommerceCatalog = async function(commerceName) {
       if (manualWrapper) manualWrapper.style.display = 'flex';
     }
 
-    // 5. Poblar primera fila de productos
+    // 5. Reiniciar tabla y sincronizar buscador de catálogo
     const tbody = document.getElementById('pos-products-tbody');
-    tbody.innerHTML = '';
-    window.addPosRow(!hasCatalogItems);
+    if (tbody) tbody.innerHTML = '';
+    if (!hasCatalogItems) {
+      window.addPosRow(true);
+    }
+    window.syncPosStep2ModeUI();
     window.calculatePosTotals();
 
   } catch (err) {
@@ -4263,27 +4876,919 @@ window.openPosImageLightbox = function(imageUrl, productName) {
   }
 };
 
-// ====== 5. TABLA DINÁMICA DE PRODUCTOS ======
+// ====== 5. BUSCADOR INTELIGENTE DE CATÁLOGO, FILTROS DE VARIANTES Y TABLA DE VENTA ======
 
-// Renderizador del buscador interactivo con desglose de stock (Físico, Mesa/Reservado, Comprometido, Disp. Ñuñoa)
+window.resetPosFinderState = function() {
+  if (window.posFinderState?.feedbackTimer) {
+    clearTimeout(window.posFinderState.feedbackTimer);
+  }
+  window.posFinderState = {
+    query: '',
+    color: '',
+    talla: '',
+    var1: '',
+    var2: '',
+    stockOnly: false,
+    collapsed: false,
+    renderLimit: 60,
+    swapRow: null,
+    feedbackTimer: null
+  };
+
+  const searchInput = document.getElementById('pos-catalog-search-input');
+  if (searchInput) searchInput.value = '';
+  const clearX = document.getElementById('btn-pos-search-clear');
+  if (clearX) clearX.style.display = 'none';
+  const feedbackEl = document.getElementById('pos-finder-scan-feedback');
+  if (feedbackEl) {
+    feedbackEl.className = 'pos-finder-scan-feedback';
+    feedbackEl.innerHTML = '';
+  }
+  window.cancelPosFinderSwapMode();
+};
+
+window.showPosFinderFeedback = function(type, htmlMsg, durationMs = 4500) {
+  const el = document.getElementById('pos-finder-scan-feedback');
+  if (!el) return;
+  if (window.posFinderState.feedbackTimer) {
+    clearTimeout(window.posFinderState.feedbackTimer);
+  }
+  el.className = `pos-finder-scan-feedback ${type === 'warning' ? 'is-warning' : 'is-success'}`;
+  el.innerHTML = htmlMsg;
+
+  if (durationMs > 0) {
+    window.posFinderState.feedbackTimer = setTimeout(() => {
+      el.className = 'pos-finder-scan-feedback';
+      el.innerHTML = '';
+    }, durationMs);
+  }
+};
+
+window.scrollToPosCartFirstEmptyPrice = function() {
+  const rows = Array.from(document.querySelectorAll('#pos-products-tbody tr.pos-product-row'));
+  const targetRow = rows.find(r => !r.querySelector('.pos-row-price')?.value) || rows[rows.length - 1];
+  if (!targetRow) return;
+  targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const priceInput = targetRow.querySelector('.pos-row-price');
+  if (priceInput) {
+    setTimeout(() => priceInput.focus(), 180);
+  }
+};
+
+window.startPosFinderSwapMode = function(tr) {
+  if (!tr) return;
+  window.posFinderState.swapRow = tr;
+  window.posFinderState.collapsed = false;
+
+  const card = document.getElementById('pos-catalog-finder-panel');
+  const banner = document.getElementById('pos-finder-swap-banner');
+  const bannerText = document.getElementById('pos-finder-swap-text');
+  if (card) card.classList.add('is-swap-mode');
+  if (banner) banner.style.display = 'flex';
+  if (bannerText) {
+    const label = tr.dataset.name || tr.dataset.sku || 'producto seleccionado';
+    bannerText.innerHTML = `<i class="ri-exchange-line"></i> Reemplazando: <strong>${escapeHtml(label)}</strong> — elige el nuevo producto del catálogo`;
+  }
+
+  window.syncPosFinderCollapseUI();
+  window.renderPosCatalogResults(false);
+  window.focusPosCatalogFinder();
+};
+
+window.cancelPosFinderSwapMode = function() {
+  if (window.posFinderState) {
+    window.posFinderState.swapRow = null;
+  }
+  const card = document.getElementById('pos-catalog-finder-panel');
+  const banner = document.getElementById('pos-finder-swap-banner');
+  if (card) card.classList.remove('is-swap-mode');
+  if (banner) banner.style.display = 'none';
+};
+
+window.syncPosFinderCollapseUI = function() {
+  const wrapper = document.getElementById('pos-catalog-results-wrapper');
+  const toggleBtn = document.getElementById('btn-pos-finder-toggle');
+  const collapsed = Boolean(window.posFinderState?.collapsed);
+  if (wrapper) {
+    wrapper.style.display = collapsed ? 'none' : 'block';
+  }
+  if (toggleBtn) {
+    toggleBtn.innerHTML = collapsed
+      ? '<i class="ri-arrow-down-s-line"></i> <span>Mostrar catálogo</span>'
+      : '<i class="ri-arrow-up-s-line"></i> <span>Ocultar lista</span>';
+  }
+};
+
+window.focusPosCatalogFinder = function() {
+  const panel = document.getElementById('pos-catalog-finder-panel');
+  if (!panel || panel.style.display === 'none') return;
+
+  if (window.posFinderState.collapsed) {
+    window.posFinderState.collapsed = false;
+    window.syncPosFinderCollapseUI();
+  }
+
+  panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  panel.classList.remove('is-pulse');
+  void panel.offsetWidth;
+  panel.classList.add('is-pulse');
+  setTimeout(() => panel.classList.remove('is-pulse'), 900);
+
+  const searchInput = document.getElementById('pos-catalog-search-input');
+  if (searchInput) {
+    searchInput.focus();
+    searchInput.select();
+  }
+};
+
+window.getPosCartQuantitiesMap = function() {
+  const map = new Map();
+  document.querySelectorAll('#pos-products-tbody tr.pos-product-row').forEach(r => {
+    const pid = r.dataset.productId;
+    if (!pid) return;
+    const qty = parseInt(r.querySelector('.pos-row-qty')?.value, 10) || 1;
+    map.set(pid, (map.get(pid) || 0) + qty);
+  });
+  return map;
+};
+
+window.updatePosCartHeaderBadge = function() {
+  const badge = document.getElementById('pos-cart-count-badge');
+  if (!badge) return;
+  const rows = document.querySelectorAll('#pos-products-tbody tr.pos-product-row');
+  const totalUnits = Array.from(rows).reduce((acc, r) => acc + (parseInt(r.querySelector('.pos-row-qty')?.value, 10) || 0), 0);
+
+  if (rows.length === 0) {
+    badge.className = 'badge badge-neutral';
+    badge.textContent = '0 productos';
+  } else {
+    badge.className = 'badge badge-success';
+    badge.textContent = `${rows.length} producto${rows.length === 1 ? '' : 's'} · ${totalUnits} un.`;
+  }
+};
+
+window.renderPosEmptyCartRowIfNeeded = function() {
+  const tbody = document.getElementById('pos-products-tbody');
+  if (!tbody) return;
+  const isManual = document.getElementById('pos-manual-mode')?.checked || false;
+  const hasCatalog = (window.posCatalogProducts || []).length > 0;
+  const realRows = tbody.querySelectorAll('tr.pos-product-row');
+  const existingEmpty = tbody.querySelector('tr.pos-empty-cart-row');
+
+  if (!isManual && hasCatalog && realRows.length === 0) {
+    if (!existingEmpty) {
+      tbody.innerHTML = `
+        <tr class="pos-empty-cart-row">
+          <td colspan="6" style="text-align: center; padding: 1.6rem 1rem; color: var(--color-text-muted); background: var(--color-bg);">
+            <i class="ri-shopping-basket-2-line" style="font-size: 1.75rem; opacity: 0.45; display: block; margin-bottom: 0.3rem;"></i>
+            <div style="font-weight: 600; font-size: 0.86rem; color: var(--color-text-main); margin-bottom: 0.15rem;">
+              Aún no hay productos agregados a esta venta
+            </div>
+            <div style="font-size: 0.78rem;">
+              Usa el <strong>buscador inteligente</strong> o los <strong>filtros de variantes</strong> de arriba, o escanea un código de barras y presiona <strong>Enter</strong>.
+            </div>
+          </td>
+        </tr>
+      `;
+    }
+  } else if (existingEmpty && realRows.length > 0) {
+    existingEmpty.remove();
+  }
+};
+
+window.syncPosStep2ModeUI = function() {
+  const isManual = document.getElementById('pos-manual-mode')?.checked || false;
+  const hasCatalog = (window.posCatalogProducts || []).length > 0;
+  const finderPanel = document.getElementById('pos-catalog-finder-panel');
+  const addRowBtn = document.getElementById('btn-pos-add-row');
+
+  if (!isManual && hasCatalog) {
+    if (finderPanel) finderPanel.style.display = 'block';
+    if (addRowBtn) {
+      addRowBtn.innerHTML = '<i class="ri-search-line" style="font-size: 0.95rem;"></i> Buscar y Agregar Otro Producto';
+    }
+    window.syncPosFinderCollapseUI();
+    window.renderPosCatalogFilters();
+    window.renderPosCatalogResults(false);
+  } else {
+    if (finderPanel) finderPanel.style.display = 'none';
+    if (addRowBtn) {
+      addRowBtn.innerHTML = '<i class="ri-add-line" style="font-size: 1rem; font-weight: 700;"></i> Agregar Producto Manual';
+    }
+  }
+
+  window.renderPosEmptyCartRowIfNeeded();
+  window.updatePosCartHeaderBadge();
+};
+
+// Motor de filtrado y ranking: soporta combinación de palabras en cualquier orden (ej: "negro, mujer, V"), SKU, códigos de barra y variantes
+window.filterAndRankPosCatalog = function(options = {}) {
+  const catalog = window.posCatalogProducts || [];
+  const state = window.posFinderState || {};
+  const skipField = options.skipField || null;
+
+  const rawQuery = String(state.query || '').trim();
+  const queryNorm = normalizePosSearchText(rawQuery);
+  const tokens = tokenizePosSearchQuery(rawQuery);
+
+  const skipAll = skipField === 'all';
+  const fColor = (skipAll || skipField === 'color') ? '' : normalizePosSearchText(state.color);
+  const fTalla = (skipAll || skipField === 'talla') ? '' : normalizePosSearchText(state.talla);
+  const fVar1 = (skipAll || skipField === 'var1') ? '' : normalizePosSearchText(state.var1);
+  const fVar2 = (skipAll || skipField === 'var2') ? '' : normalizePosSearchText(state.var2);
+  const fStockOnly = (skipAll || skipField === 'stockOnly') ? false : Boolean(state.stockOnly);
+
+  // 1. Filtrar por variantes y stock primero (barato y exacto)
+  const baseFiltered = catalog.filter(p => {
+    if (fColor && p.color_norm !== fColor) return false;
+    if (fTalla && p.talla_norm !== fTalla) return false;
+    if (fVar1 && p.var1_norm !== fVar1) return false;
+    if (fVar2 && p.var2_norm !== fVar2) return false;
+    if (fStockOnly && (p.available_nunoa || 0) <= 0) return false;
+    return true;
+  });
+
+  if (tokens.length === 0) {
+    const sorted = [...baseFiltered].sort((a, b) => {
+      const stockA = a.available_nunoa > 0 ? 1 : 0;
+      const stockB = b.available_nunoa > 0 ? 1 : 0;
+      if (stockA !== stockB) return stockB - stockA;
+      return a.name.localeCompare(b.name, 'es', { numeric: true, sensitivity: 'base' });
+    });
+    return { items: sorted, tokens: [], strictSingleChar: false, queryNorm: '' };
+  }
+
+  const singleWordReCache = new Map();
+  const getWordBoundaryRegex = (tok) => {
+    if (!singleWordReCache.has(tok)) {
+      singleWordReCache.set(tok, new RegExp(`(?:^|[\\s\\-/_.,()\\[\\]|])${escapePosRegex(tok)}(?:$|[\\s\\-/_.,()\\[\\]|])`));
+    }
+    return singleWordReCache.get(tok);
+  };
+
+  const matchProductTokens = (p, strictSingleChar) => {
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (strictSingleChar && tok.length === 1) {
+        const re = getWordBoundaryRegex(tok);
+        if (!re.test(p._searchText) && !re.test(p._searchTextLoose)) return false;
+      } else {
+        if (!p._searchText.includes(tok) && !p._searchTextLoose.includes(tok)) return false;
+      }
+    }
+    return true;
+  };
+
+  // Si hay múltiples palabras y alguna es de 1 carácter (ej. "negro, mujer, V" o "polera M"),
+  // intentar primero coincidencia de palabra completa para la letra sola y caer a subcadena solo si no hay resultados
+  const hasSingleCharMulti = tokens.length >= 2 && tokens.some(t => t.length === 1);
+  let strictSingleChar = hasSingleCharMulti;
+  let matched = baseFiltered.filter(p => matchProductTokens(p, strictSingleChar));
+
+  if (strictSingleChar && matched.length === 0) {
+    strictSingleChar = false;
+    matched = baseFiltered.filter(p => matchProductTokens(p, false));
+  }
+
+  // Ranking por relevancia: código de barras exacto > SKU exacto > prefijo código/SKU > palabras completas > resto, luego stock Ñuñoa y nombre
+  const scored = matched.map(p => {
+    let score = 200;
+    let matchedBarcode = false;
+
+    if (queryNorm && p.barcodes.allNorm.includes(queryNorm)) {
+      score = 1000;
+      matchedBarcode = true;
+    } else if (queryNorm && p.sku_norm === queryNorm) {
+      score = 920;
+    } else if (queryNorm && p.barcodes.allNorm.some(bc => bc.includes(queryNorm))) {
+      score = 780;
+      matchedBarcode = true;
+    } else if (queryNorm && p.sku_norm.startsWith(queryNorm)) {
+      score = 720;
+    } else if (tokens.every(tok => getWordBoundaryRegex(tok).test(p._searchText) || getWordBoundaryRegex(tok).test(p._searchTextLoose))) {
+      score = 500;
+    }
+
+    return { product: p, score, matchedBarcode };
+  });
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    const stockA = a.product.available_nunoa > 0 ? 1 : 0;
+    const stockB = b.product.available_nunoa > 0 ? 1 : 0;
+    if (stockA !== stockB) return stockB - stockA;
+    return a.product.name.localeCompare(b.product.name, 'es', { numeric: true, sensitivity: 'base' });
+  });
+
+  return {
+    items: scored.map(s => s.product),
+    barcodeMatchSet: new Set(scored.filter(s => s.matchedBarcode).map(s => s.product.id)),
+    tokens,
+    strictSingleChar,
+    queryNorm
+  };
+};
+
+// Renderiza barra de filtros dinámicos (variantes activas del comercio con conteos en vivo + toggle stock Ñuñoa + chips activos)
+window.renderPosCatalogFilters = function() {
+  const bar = document.getElementById('pos-catalog-filters-bar');
+  const chipsContainer = document.getElementById('pos-finder-active-chips');
+  const clearBtn = document.getElementById('btn-pos-finder-clear');
+  if (!bar) return;
+
+  const meta = window.posCatalogVariantsMeta || { color: [], talla: [], var1: [], var2: [] };
+  const naming = window.posVariantConfig?.naming || POS_VARIANT_DEFAULT_NAMING;
+  const state = window.posFinderState || {};
+
+  const dims = [
+    { key: 'color', label: naming.color || 'Color', allText: 'Todos', values: meta.color || [] },
+    { key: 'talla', label: naming.talla || 'Talla', allText: 'Todas', values: meta.talla || [] },
+    { key: 'var1', label: naming.var1 || 'Variable 1', allText: 'Todas', values: meta.var1 || [] },
+    { key: 'var2', label: naming.var2 || 'Variable 2', allText: 'Todas', values: meta.var2 || [] }
+  ].filter(d => d.values.length > 0);
+
+  let html = '';
+
+  dims.forEach(dim => {
+    const activeVal = state[dim.key] || '';
+    const activeNorm = normalizePosSearchText(activeVal);
+    // Calcular conteos contextuales (aplicando la búsqueda + todos los demás filtros excepto este)
+    const { items: pool } = window.filterAndRankPosCatalog({ skipField: dim.key });
+    const countMap = new Map();
+    const normProp = `${dim.key}_norm`;
+    pool.forEach(p => {
+      const nv = p[normProp];
+      if (nv) countMap.set(nv, (countMap.get(nv) || 0) + 1);
+    });
+
+    const optionsHtml = dim.values.map(val => {
+      const nv = normalizePosSearchText(val);
+      const cnt = countMap.get(nv) || 0;
+      const isSelected = Boolean(activeNorm && nv === activeNorm);
+      return `<option value="${escapeHtml(val)}" ${isSelected ? 'selected' : ''}>${escapeHtml(val)} (${cnt})</option>`;
+    }).join('');
+
+    html += `
+      <div class="pos-variant-filter-group ${activeVal ? 'is-active' : ''}">
+        <label for="pos-filter-${dim.key}">${escapeHtml(dim.label)}:</label>
+        <select id="pos-filter-${dim.key}" class="pos-variant-filter-select" data-variant-field="${dim.key}">
+          <option value="">${dim.allText} (${dim.values.length})</option>
+          ${optionsHtml}
+        </select>
+      </div>
+    `;
+  });
+
+  if (dims.length === 0) {
+    html += `
+      <span style="font-size: 0.75rem; color: var(--color-text-muted); display: inline-flex; align-items: center; gap: 0.3rem;">
+        <i class="ri-magic-line" style="color: var(--color-primary);"></i>
+        Búsqueda flexible por múltiples palabras en cualquier orden, SKU o código de barras
+      </span>
+    `;
+  }
+
+  // Conteo de productos con stock en Ñuñoa para el toggle pill
+  const { items: stockPool } = window.filterAndRankPosCatalog({ skipField: 'stockOnly' });
+  const inStockCount = stockPool.filter(p => (p.available_nunoa || 0) > 0).length;
+
+  html += `
+    <label class="pos-stock-toggle-pill ${state.stockOnly ? 'is-checked' : ''}" for="pos-filter-stock-only">
+      <input type="checkbox" id="pos-filter-stock-only" ${state.stockOnly ? 'checked' : ''}>
+      <span>Solo con stock en Ñuñoa (${inStockCount.toLocaleString('es-CL')})</span>
+    </label>
+  `;
+
+  bar.innerHTML = html;
+
+  // Bind listeners de los filtros recién creados
+  bar.querySelectorAll('.pos-variant-filter-select').forEach(sel => {
+    sel.addEventListener('change', (e) => {
+      const field = sel.getAttribute('data-variant-field');
+      window.posFinderState[field] = e.target.value;
+      window.posFinderState.renderLimit = 60;
+      window.posFinderState.collapsed = false;
+      window.syncPosFinderCollapseUI();
+      window.renderPosCatalogFilters();
+      window.renderPosCatalogResults(false);
+    });
+  });
+
+  const stockChk = document.getElementById('pos-filter-stock-only');
+  if (stockChk) {
+    stockChk.addEventListener('change', (e) => {
+      window.posFinderState.stockOnly = e.target.checked;
+      window.posFinderState.renderLimit = 60;
+      window.posFinderState.collapsed = false;
+      window.syncPosFinderCollapseUI();
+      window.renderPosCatalogFilters();
+      window.renderPosCatalogResults(false);
+    });
+  }
+
+  // Renderizar chips de filtros activos y botón Limpiar
+  const activeChips = [];
+  if (state.query && state.query.trim()) {
+    activeChips.push({
+      label: `Búsqueda: "${state.query.trim()}"`,
+      clearAction: () => {
+        window.posFinderState.query = '';
+        const inp = document.getElementById('pos-catalog-search-input');
+        if (inp) inp.value = '';
+        const clearX = document.getElementById('btn-pos-search-clear');
+        if (clearX) clearX.style.display = 'none';
+      }
+    });
+  }
+  dims.forEach(dim => {
+    if (state[dim.key]) {
+      activeChips.push({
+        label: `${dim.label}: ${state[dim.key]}`,
+        clearAction: () => { window.posFinderState[dim.key] = ''; }
+      });
+    }
+  });
+  if (state.stockOnly) {
+    activeChips.push({
+      label: 'Solo con stock en Ñuñoa',
+      clearAction: () => { window.posFinderState.stockOnly = false; }
+    });
+  }
+
+  if (clearBtn) {
+    clearBtn.style.display = activeChips.length > 0 ? 'inline-flex' : 'none';
+  }
+
+  if (chipsContainer) {
+    if (activeChips.length === 0) {
+      chipsContainer.style.display = 'none';
+      chipsContainer.innerHTML = '';
+    } else {
+      chipsContainer.style.display = 'flex';
+      chipsContainer.innerHTML = activeChips.map((ch, idx) => `
+        <span class="pos-active-filter-chip">
+          <span>${escapeHtml(ch.label)}</span>
+          <button type="button" data-chip-idx="${idx}" title="Quitar filtro"><i class="ri-close-line"></i></button>
+        </span>
+      `).join('');
+
+      chipsContainer.querySelectorAll('button[data-chip-idx]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const i = parseInt(btn.getAttribute('data-chip-idx'), 10);
+          if (activeChips[i]) {
+            activeChips[i].clearAction();
+            window.posFinderState.renderLimit = 60;
+            window.renderPosCatalogFilters();
+            window.renderPosCatalogResults(false);
+          }
+        });
+      });
+    }
+  }
+};
+
+window.loadMorePosCatalogResults = function() {
+  window.posFinderState.renderLimit = (window.posFinderState.renderLimit || 60) + 60;
+  window.renderPosCatalogResults(true);
+};
+
+// Renderiza el listado interactivo de resultados del catálogo
+window.renderPosCatalogResults = function(preserveScroll = false) {
+  const listEl = document.getElementById('pos-catalog-results-list');
+  const countPill = document.getElementById('pos-finder-results-count');
+  if (!listEl) return;
+
+  const prevScrollTop = preserveScroll ? listEl.scrollTop : 0;
+  const totalCatalog = (window.posCatalogProducts || []).length;
+  const { items: filtered, barcodeMatchSet, tokens, strictSingleChar, queryNorm } = window.filterAndRankPosCatalog();
+  const limit = window.posFinderState?.renderLimit || 60;
+  const visible = filtered.slice(0, limit);
+  const remaining = filtered.length - visible.length;
+  const isSwapMode = Boolean(window.posFinderState?.swapRow);
+  const cartQtyMap = window.getPosCartQuantitiesMap();
+
+  if (countPill) {
+    if (filtered.length === totalCatalog) {
+      countPill.textContent = `${totalCatalog.toLocaleString('es-CL')} producto${totalCatalog === 1 ? '' : 's'}`;
+    } else {
+      countPill.textContent = `${filtered.length.toLocaleString('es-CL')} de ${totalCatalog.toLocaleString('es-CL')} productos`;
+    }
+  }
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `
+      <div style="padding: 2rem 1rem; text-align: center; color: var(--color-text-muted);">
+        <i class="ri-search-line" style="font-size: 1.9rem; opacity: 0.45; display: block; margin-bottom: 0.35rem;"></i>
+        <div style="font-weight: 600; font-size: 0.9rem; color: var(--color-text-main); margin-bottom: 0.2rem;">
+          No se encontraron productos con estos criterios
+        </div>
+        <div style="font-size: 0.78rem; margin-bottom: 0.65rem;">
+          Prueba combinando otras palabras clave, revisa el SKU/código de barras o limpia los filtros de variantes.
+        </div>
+        <button type="button" class="pos-finder-action-btn" onclick="window.clearAllPosFinderFilters()">
+          <i class="ri-filter-off-line"></i> Limpiar búsqueda y filtros
+        </button>
+      </div>
+    `;
+    return;
+  }
+
+  let html = visible.map(p => {
+    const isOutOfStock = (p.available_nunoa || 0) <= 0;
+    const inCartQty = cartQtyMap.get(p.id) || 0;
+    const nameHtml = highlightPosSearchTokens(p.name, tokens, strictSingleChar);
+    const aliasHtml = (p.alias && normalizePosSearchText(p.alias) !== normalizePosSearchText(p.name))
+      ? `<span style="font-size: 0.73rem; color: var(--color-text-muted); font-weight: 500;"> · Alias: ${highlightPosSearchTokens(p.alias, tokens, strictSingleChar)}</span>`
+      : '';
+    const skuHtml = highlightPosSearchTokens(p.sku || 'SIN-SKU', tokens, strictSingleChar);
+    const variantBadgesHtml = renderPosVariantBadgesHtml(p, tokens, strictSingleChar);
+
+    // Mostrar códigos de barra relevantes (priorizando el que hizo match si buscaron por código)
+    const barcodeBadges = [];
+    const checkMatchCode = (code) => Boolean(queryNorm && normalizePosSearchText(code).includes(queryNorm));
+    if (p.barcodes.wms) {
+      const m = checkMatchCode(p.barcodes.wms);
+      barcodeBadges.push(`<span class="pos-finder-barcode-tag ${m ? 'is-matched' : ''}" title="Código de Barras WMS"><i class="ri-barcode-box-line"></i> WMS: ${highlightPosSearchTokens(p.barcodes.wms, tokens, strictSingleChar)}</span>`);
+    }
+    if (p.barcodes.origin && normalizePosSearchText(p.barcodes.origin) !== normalizePosSearchText(p.barcodes.wms)) {
+      const m = checkMatchCode(p.barcodes.origin);
+      barcodeBadges.push(`<span class="pos-finder-barcode-tag ${m ? 'is-matched' : ''}" title="Código de Barras Origen"><i class="ri-barcode-line"></i> ${highlightPosSearchTokens(p.barcodes.origin, tokens, strictSingleChar)}</span>`);
+    }
+    if (p.barcodes.alternates.length > 0) {
+      const matchedAlt = p.barcodes.alternates.find(c => checkMatchCode(c));
+      if (matchedAlt) {
+        barcodeBadges.push(`<span class="pos-finder-barcode-tag is-matched" title="Código de Barras Alternativo"><i class="ri-barcode-line"></i> Alt: ${highlightPosSearchTokens(matchedAlt, tokens, strictSingleChar)}</span>`);
+      } else {
+        barcodeBadges.push(`<span class="pos-finder-barcode-tag" title="Códigos alternativos: ${escapeHtml(p.barcodes.alternates.join(', '))}"><i class="ri-barcode-line"></i> +${p.barcodes.alternates.length} alt</span>`);
+      }
+    }
+
+    const availBadge = isOutOfStock
+      ? `<span style="background: rgba(239, 68, 68, 0.12); color: #dc2626; border: 1px solid rgba(239, 68, 68, 0.3); padding: 1.5px 7px; border-radius: 4px; font-weight: 700; font-size: 0.72rem; display: inline-flex; align-items: center; gap: 0.22rem;">
+          <i class="ri-alert-line"></i> Disp Ñuñoa: 0 un
+        </span>`
+      : `<span style="background: rgba(16, 185, 129, 0.12); color: #059669; border: 1px solid rgba(16, 185, 129, 0.3); padding: 1.5px 7px; border-radius: 4px; font-weight: 700; font-size: 0.72rem; display: inline-flex; align-items: center; gap: 0.22rem;">
+          <i class="ri-checkbox-circle-line"></i> Disp Ñuñoa: ${p.available_nunoa} un
+        </span>`;
+
+    const actionHtml = isSwapMode
+      ? `<button type="button" class="pos-finder-add-btn" data-add-id="${escapeHtml(p.id)}"><i class="ri-exchange-line"></i> Seleccionar</button>`
+      : (inCartQty > 0
+          ? `<div style="display: flex; align-items: center; gap: 0.35rem;">
+               <span class="pos-finder-in-cart-badge"><i class="ri-check-line"></i> En venta (${inCartQty})</span>
+               <button type="button" class="pos-finder-add-btn is-increment" data-add-id="${escapeHtml(p.id)}" title="Sumar 1 unidad más">+1</button>
+             </div>`
+          : `<button type="button" class="pos-finder-add-btn" data-add-id="${escapeHtml(p.id)}"><i class="ri-add-line"></i> Agregar</button>`);
+
+    const thumbHtml = p.image_url
+      ? `<div class="pos-finder-thumb has-img" data-zoom-url="${escapeHtml(p.image_url)}" data-zoom-name="${escapeHtml(p.name)}" title="Click para ampliar imagen">
+           <img src="${escapeHtml(p.image_url)}" alt="" loading="lazy" onerror="this.outerHTML='<i class=\\'ri-image-line\\' style=\\'color:var(--color-text-muted);font-size:1.2rem;\\'></i>'">
+         </div>`
+      : `<div class="pos-finder-thumb" title="Sin imagen">
+           <i class="ri-image-line" style="color: var(--color-text-muted); font-size: 1.2rem;"></i>
+         </div>`;
+
+    return `
+      <div class="pos-finder-item ${inCartQty > 0 ? 'is-in-cart' : ''} ${isOutOfStock ? 'is-out-of-stock' : ''}" data-product-id="${escapeHtml(p.id)}">
+        <div style="display: flex; align-items: flex-start; gap: 0.75rem; flex: 1; min-width: 0;">
+          ${thumbHtml}
+          <div class="pos-finder-item-main">
+            <div class="pos-finder-item-name">${nameHtml}${aliasHtml}</div>
+            <div class="pos-finder-item-meta">
+              <span class="pos-finder-sku-tag">SKU: ${skuHtml}</span>
+              ${barcodeBadges.join('')}
+              ${barcodeMatchSet && barcodeMatchSet.has(p.id) ? '<span style="font-size: 0.68rem; font-weight: 700; color: #059669;"><i class="ri-checkbox-circle-fill"></i> Coincide código</span>' : ''}
+            </div>
+            ${variantBadgesHtml}
+            <div class="pos-finder-stock-strip">
+              <span title="Stock físico total en Ñuñoa"><i class="ri-box-3-line" style="color: var(--color-primary);"></i> Fís: <strong style="color: var(--color-text-main);">${p.nunoa_physical}</strong></span>
+              <span style="opacity: 0.35;">|</span>
+              <span title="Stock en mesa de preparación / reservado"><i class="ri-archive-drawer-line" style="color: #f59e0b;"></i> Mesa: <strong style="color: #d97706;">${p.nunoa_reserved}</strong></span>
+              <span style="opacity: 0.35;">|</span>
+              <span title="Stock comprometido en pedidos"><i class="ri-time-line" style="color: #3b82f6;"></i> Comp: <strong style="color: #3b82f6;">${p.nunoa_committed}</strong></span>
+              ${p.available_total > p.available_nunoa ? `
+                <span style="opacity: 0.35;">|</span>
+                <span title="Stock disponible en toda la red STOCKA">Red: <strong style="color: var(--color-text-main);">${p.available_total}</strong></span>
+              ` : ''}
+              ${availBadge}
+            </div>
+          </div>
+        </div>
+        <div class="pos-finder-item-right">
+          <span class="pos-finder-ref-price" title="Precio referencial de catálogo (recuerda ingresar el valor vigente en la tabla)">Ref: ${formatCLP(p.price || 0)}</span>
+          ${actionHtml}
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  if (remaining > 0) {
+    html += `
+      <div style="text-align: center; padding: 0.75rem; border-top: 1px solid var(--color-border); background: var(--color-bg);">
+        <button type="button" class="pos-finder-action-btn" onclick="window.loadMorePosCatalogResults()" style="padding: 0.42rem 1.1rem;">
+          <i class="ri-add-line"></i> Mostrar más productos (${remaining.toLocaleString('es-CL')} restantes)
+        </button>
+      </div>
+    `;
+  }
+
+  listEl.innerHTML = html;
+  listEl.scrollTop = preserveScroll ? prevScrollTop : 0;
+
+  // Bind clicks: ampliar imagen vs agregar producto
+  listEl.querySelectorAll('.pos-finder-thumb.has-img').forEach(thumb => {
+    thumb.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const url = thumb.getAttribute('data-zoom-url');
+      const name = thumb.getAttribute('data-zoom-name');
+      window.openPosImageLightbox(url, name);
+    });
+  });
+
+  listEl.querySelectorAll('.pos-finder-item').forEach(card => {
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('.pos-finder-thumb.has-img')) return;
+      e.stopPropagation();
+      const pid = card.getAttribute('data-product-id');
+      if (pid) {
+        window.addOrIncrementPosCatalogProduct(pid, { fromScanner: false });
+      }
+    });
+  });
+};
+
+window.clearAllPosFinderFilters = function() {
+  window.posFinderState.query = '';
+  window.posFinderState.color = '';
+  window.posFinderState.talla = '';
+  window.posFinderState.var1 = '';
+  window.posFinderState.var2 = '';
+  window.posFinderState.stockOnly = false;
+  window.posFinderState.renderLimit = 60;
+  window.posFinderState.collapsed = false;
+
+  const searchInput = document.getElementById('pos-catalog-search-input');
+  if (searchInput) {
+    searchInput.value = '';
+    searchInput.focus();
+  }
+  const clearX = document.getElementById('btn-pos-search-clear');
+  if (clearX) clearX.style.display = 'none';
+
+  window.syncPosFinderCollapseUI();
+  window.renderPosCatalogFilters();
+  window.renderPosCatalogResults(false);
+};
+
+// Enlaza los controles del buscador una sola vez por sesión DOM
+window.bindPosCatalogFinderEvents = function() {
+  const searchInput = document.getElementById('pos-catalog-search-input');
+  if (!searchInput || searchInput.dataset.posFinderBound === 'true') return;
+  searchInput.dataset.posFinderBound = 'true';
+
+  const clearX = document.getElementById('btn-pos-search-clear');
+  const clearAllBtn = document.getElementById('btn-pos-finder-clear');
+  const toggleBtn = document.getElementById('btn-pos-finder-toggle');
+  const cancelSwapBtn = document.getElementById('btn-pos-finder-cancel-swap');
+
+  let searchDebounce = null;
+
+  searchInput.addEventListener('input', () => {
+    const val = searchInput.value;
+    window.posFinderState.query = val;
+    window.posFinderState.renderLimit = 60;
+    if (clearX) clearX.style.display = val.trim() ? 'inline-flex' : 'none';
+    if (window.posFinderState.collapsed && val.trim()) {
+      window.posFinderState.collapsed = false;
+      window.syncPosFinderCollapseUI();
+    }
+
+    clearTimeout(searchDebounce);
+    searchDebounce = setTimeout(() => {
+      window.renderPosCatalogFilters();
+      window.renderPosCatalogResults(false);
+    }, 85);
+  });
+
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (searchInput.value) {
+        e.preventDefault();
+        searchInput.value = '';
+        window.posFinderState.query = '';
+        if (clearX) clearX.style.display = 'none';
+        window.renderPosCatalogFilters();
+        window.renderPosCatalogResults(false);
+      }
+      return;
+    }
+
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      clearTimeout(searchDebounce);
+      const raw = searchInput.value.trim();
+      if (!raw) return;
+
+      const norm = normalizePosSearchText(raw);
+      const catalog = window.posCatalogProducts || [];
+
+      // 1. Buscar coincidencia exacta por código de barras (WMS, origen o alternativos) en todo el catálogo del comercio
+      let exactProd = catalog.find(p => p.barcodes.allNorm.includes(norm));
+      let matchSource = 'código de barras';
+
+      // 2. Si no hubo match de barcode, buscar coincidencia exacta de SKU
+      if (!exactProd) {
+        exactProd = catalog.find(p => p.sku_norm === norm);
+        matchSource = 'SKU';
+      }
+
+      if (exactProd) {
+        window.addOrIncrementPosCatalogProduct(exactProd.id, { fromScanner: true, matchSource });
+        searchInput.value = '';
+        window.posFinderState.query = '';
+        if (clearX) clearX.style.display = 'none';
+        window.renderPosCatalogFilters();
+        window.renderPosCatalogResults(false);
+        searchInput.focus();
+        return;
+      }
+
+      // 3. Si no es código exacto, evaluar los resultados filtrados actuales
+      const { items: filtered } = window.filterAndRankPosCatalog();
+      if (filtered.length === 1) {
+        window.addOrIncrementPosCatalogProduct(filtered[0].id, { fromScanner: true, matchSource: 'coincidencia única' });
+        searchInput.value = '';
+        window.posFinderState.query = '';
+        if (clearX) clearX.style.display = 'none';
+        window.renderPosCatalogFilters();
+        window.renderPosCatalogResults(false);
+        searchInput.focus();
+      } else if (filtered.length > 1) {
+        if (window.posFinderState.collapsed) {
+          window.posFinderState.collapsed = false;
+          window.syncPosFinderCollapseUI();
+        }
+        window.renderPosCatalogResults(false);
+        window.showPosFinderFeedback(
+          'warning',
+          `<span><i class="ri-information-line"></i> Hay <strong>${filtered.length}</strong> coincidencias para "<strong>${escapeHtml(raw)}</strong>". Usa los filtros de variantes o haz clic en el producto deseado.</span>`,
+          3800
+        );
+      } else {
+        window.showPosFinderFeedback(
+          'warning',
+          `<span><i class="ri-error-warning-line"></i> No se encontró ningún producto para "<strong>${escapeHtml(raw)}</strong>".</span>`,
+          3800
+        );
+      }
+    }
+  });
+
+  if (clearX) {
+    clearX.addEventListener('click', () => {
+      searchInput.value = '';
+      window.posFinderState.query = '';
+      clearX.style.display = 'none';
+      window.renderPosCatalogFilters();
+      window.renderPosCatalogResults(false);
+      searchInput.focus();
+    });
+  }
+
+  if (clearAllBtn) {
+    clearAllBtn.addEventListener('click', () => {
+      window.clearAllPosFinderFilters();
+    });
+  }
+
+  if (toggleBtn) {
+    toggleBtn.addEventListener('click', () => {
+      window.posFinderState.collapsed = !window.posFinderState.collapsed;
+      window.syncPosFinderCollapseUI();
+    });
+  }
+
+  if (cancelSwapBtn) {
+    cancelSwapBtn.addEventListener('click', () => {
+      window.cancelPosFinderSwapMode();
+      window.renderPosCatalogResults(true);
+    });
+  }
+};
+
+// Agrega un producto al carrito de venta, incrementa si ya existe, o reemplaza la fila en modo cambio
+window.addOrIncrementPosCatalogProduct = function(productId, options = {}) {
+  const p = (window.posCatalogProducts || []).find(prod => prod.id === productId);
+  if (!p) return;
+
+  const hasStrictStock = Boolean(window.posSelectedCommerceConfig?.inventario_seguimiento);
+  const fromScanner = Boolean(options.fromScanner);
+  const matchSource = options.matchSource || '';
+
+  // Caso A: Reemplazar producto de una fila existente
+  if (window.posFinderState?.swapRow && document.body.contains(window.posFinderState.swapRow)) {
+    const targetRow = window.posFinderState.swapRow;
+    const prevProductId = targetRow.dataset.productId;
+    window.selectPosRowProduct(targetRow, p.id, { resetPrice: prevProductId !== p.id, focusPrice: !fromScanner });
+    window.cancelPosFinderSwapMode();
+    targetRow.classList.remove('pos-row-flash');
+    void targetRow.offsetWidth;
+    targetRow.classList.add('pos-row-flash');
+    window.updatePosCartHeaderBadge();
+    window.renderPosCatalogResults(true);
+    window.showPosFinderFeedback(
+      'success',
+      `<span><i class="ri-exchange-line"></i> Producto reemplazado por <strong>${escapeHtml(p.sku)}</strong> · ${escapeHtml(p.name)}</span>`,
+      3500
+    );
+    return;
+  }
+
+  // Caso B: Si el producto ya está en el carrito, incrementar cantidad +1 respetando stock si aplica
+  const existingRow = Array.from(document.querySelectorAll('#pos-products-tbody tr.pos-product-row'))
+    .find(r => r.dataset.productId === p.id);
+
+  if (existingRow) {
+    const qtyInput = existingRow.querySelector('.pos-row-qty');
+    const currentQty = parseInt(qtyInput?.value, 10) || 1;
+    const nextQty = currentQty + 1;
+
+    if (hasStrictStock && nextQty > (p.available_nunoa || 0)) {
+      window.showPosFinderFeedback(
+        'warning',
+        `<span><i class="ri-alert-line"></i> Stock máximo disponible en Ñuñoa alcanzado (${p.available_nunoa} un) para <strong>${escapeHtml(p.name)}</strong>.</span>`,
+        4500
+      );
+      existingRow.classList.remove('pos-row-flash');
+      void existingRow.offsetWidth;
+      existingRow.classList.add('pos-row-flash');
+      return;
+    }
+
+    if (qtyInput) {
+      qtyInput.value = nextQty;
+      qtyInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    existingRow.classList.remove('pos-row-flash');
+    void existingRow.offsetWidth;
+    existingRow.classList.add('pos-row-flash');
+    window.updatePosCartHeaderBadge();
+    window.renderPosCatalogResults(true);
+    window.showPosFinderFeedback(
+      'success',
+      `<span><i class="ri-checkbox-circle-line"></i> Cantidad actualizada a <strong>${nextQty}x</strong> · <strong>${escapeHtml(p.sku)}</strong> — ${escapeHtml(p.name)}</span>
+       <button type="button" class="pos-finder-action-btn" onclick="window.scrollToPosCartFirstEmptyPrice()" style="padding: 0.18rem 0.55rem;">Ir a precios ↓</button>`,
+      4500
+    );
+    return;
+  }
+
+  // Caso C: Agregar nueva fila al carrito
+  const tbody = document.getElementById('pos-products-tbody');
+  if (tbody) {
+    const emptyRow = tbody.querySelector('tr.pos-empty-cart-row');
+    if (emptyRow) emptyRow.remove();
+  }
+
+  const newRow = window.addPosRow(false, p);
+  if (newRow) {
+    newRow.classList.add('pos-row-flash');
+    if (!fromScanner) {
+      const priceInput = newRow.querySelector('.pos-row-price');
+      if (priceInput) {
+        newRow.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        setTimeout(() => priceInput.focus(), 80);
+      }
+    }
+  }
+
+  window.updatePosCartHeaderBadge();
+  window.renderPosCatalogResults(true);
+
+  const stockNote = (hasStrictStock && (p.available_nunoa || 0) <= 0)
+    ? ' <strong style="color: #dc2626;">(Atención: 0 un disp. en Ñuñoa)</strong>'
+    : ` · Disp Ñuñoa: <strong>${p.available_nunoa} un</strong>`;
+  const sourceLabel = matchSource ? ` por ${matchSource}` : '';
+
+  window.showPosFinderFeedback(
+    (hasStrictStock && (p.available_nunoa || 0) <= 0) ? 'warning' : 'success',
+    `<span><i class="${(hasStrictStock && (p.available_nunoa || 0) <= 0) ? 'ri-alert-line' : 'ri-checkbox-circle-line'}"></i> Agregado${sourceLabel}: <strong>${escapeHtml(p.sku)}</strong> — ${escapeHtml(p.name)}${stockNote}</span>
+     <button type="button" class="pos-finder-action-btn" onclick="window.scrollToPosCartFirstEmptyPrice()" style="padding: 0.18rem 0.55rem;">Ir a precios ↓</button>`,
+    5000
+  );
+};
+
+// Compatibilidad: dropdown inline mejorado (por si alguna fila usa input inline)
 window.renderPosRowDropdown = function(tr, query = '') {
   const dropdown = tr.querySelector('.pos-product-dropdown-list');
   if (!dropdown) return;
 
-  const catalog = window.posCatalogProducts || [];
-  const q = (query || '').toLowerCase().trim();
+  const prevQuery = window.posFinderState.query;
+  window.posFinderState.query = query || '';
+  const { items, tokens, strictSingleChar } = window.filterAndRankPosCatalog({ skipField: 'all' });
+  window.posFinderState.query = prevQuery;
 
-  let filtered = [];
-  if (!q) {
-    filtered = catalog.slice(0, 40);
-  } else {
-    const tokens = q.split(/\s+/).filter(Boolean);
-    filtered = catalog.filter(p => {
-      const target = `${p.sku || ''} ${p.name || ''}`.toLowerCase();
-      return tokens.every(tok => target.includes(tok));
-    }).slice(0, 40);
-  }
-
+  const filtered = items.slice(0, 40);
   if (filtered.length === 0) {
     dropdown.innerHTML = `
       <div style="padding: 1.25rem 1rem; text-align: center; color: var(--color-text-muted); font-size: 0.85rem;">
@@ -4295,80 +5800,30 @@ window.renderPosRowDropdown = function(tr, query = '') {
     return;
   }
 
-  let html = '';
-  filtered.forEach(p => {
-    const isOutOfStock = (p.available_nunoa || 0) <= 0;
-    const availBadge = isOutOfStock
-      ? `<span style="background: rgba(239, 68, 68, 0.12); color: #dc2626; border: 1px solid rgba(239, 68, 68, 0.3); padding: 1.5px 7px; border-radius: 4px; font-weight: 700; font-size: 0.72rem; display: inline-flex; align-items: center; gap: 0.25rem;">
-          <i class="ri-alert-line"></i> Disp Ñuñoa: 0 un
-        </span>`
-      : `<span style="background: rgba(16, 185, 129, 0.12); color: #059669; border: 1px solid rgba(16, 185, 129, 0.3); padding: 1.5px 7px; border-radius: 4px; font-weight: 700; font-size: 0.72rem; display: inline-flex; align-items: center; gap: 0.25rem;">
-          <i class="ri-checkbox-circle-line"></i> Disp Ñuñoa: ${p.available_nunoa} un
-        </span>`;
-
-    html += `
-      <div class="pos-product-search-item" data-id="${p.id}" style="padding: 0.6rem 0.8rem; cursor: pointer; border-bottom: 1px solid var(--color-border); color: var(--color-text-main); transition: background-color 0.15s; display: flex; flex-direction: column; gap: 0.3rem;" onmouseover="this.style.backgroundColor='var(--color-bg, #f8fafc)'" onmouseout="this.style.backgroundColor='transparent'">
-        <div style="display: flex; gap: 0.65rem; align-items: center;">
-          ${p.image_url ? `
-            <img src="${escapeHtml(p.image_url)}" alt="" style="width: 38px; height: 38px; object-fit: cover; border-radius: 6px; border: 1px solid var(--color-border); flex-shrink: 0;" onerror="this.style.display='none'">
-          ` : `
-            <div style="width: 38px; height: 38px; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-bg); display: flex; align-items: center; justify-content: center; color: var(--color-text-muted); flex-shrink: 0;"><i class="ri-image-line" style="font-size: 1.2rem;"></i></div>
-          `}
-          <div style="flex: 1; min-width: 0;">
-            <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem;">
-              <span style="font-weight: 700; color: var(--color-primary, #2563eb); font-size: 0.88rem; font-family: monospace;">${escapeHtml(p.sku)}</span>
-              <span style="color: var(--color-text-muted); font-weight: 600; font-size: 0.82rem;">${formatCLP(p.price || 0)}</span>
-            </div>
-            <div style="font-size: 0.82rem; color: var(--color-text-main); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(p.name)}">
-              ${escapeHtml(p.name)}
-            </div>
-          </div>
-        </div>
-
-        <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; font-size: 0.73rem; background: rgba(0,0,0,0.025); padding: 0.3rem 0.55rem; border-radius: 4px; border: 1px dashed var(--color-border);">
-          <div style="display: flex; gap: 0.6rem; color: var(--color-text-muted); align-items: center; font-size: 0.73rem;">
-            <span title="Stock físico total en Ñuñoa" style="display: inline-flex; align-items: center; gap: 0.25rem;">
-              <i class="ri-box-3-line" style="color: var(--color-primary); font-size: 0.85rem;"></i> Fís: <strong style="color: var(--color-text-main);">${p.nunoa_physical}</strong>
-            </span>
-            <span style="opacity: 0.35;">|</span>
-            <span title="Stock en mesa de preparación / reservado" style="display: inline-flex; align-items: center; gap: 0.25rem;">
-              <i class="ri-archive-drawer-line" style="color: #f59e0b; font-size: 0.85rem;"></i> Mesa: <strong style="color: #d97706;">${p.nunoa_reserved}</strong>
-            </span>
-            <span style="opacity: 0.35;">|</span>
-            <span title="Stock comprometido en pedidos en proceso" style="display: inline-flex; align-items: center; gap: 0.25rem;">
-              <i class="ri-time-line" style="color: #3b82f6; font-size: 0.85rem;"></i> Comp: <strong style="color: #3b82f6;">${p.nunoa_committed}</strong>
-            </span>
-            ${p.available_total > p.available_nunoa ? `
-              <span style="opacity: 0.35;">|</span>
-              <span title="Stock disponible en toda la red STOCKA" style="color: var(--color-text-muted);">
-                Red: <strong style="color: var(--color-text-main);">${p.available_total}</strong>
-              </span>
-            ` : ''}
-          </div>
-          <div>
-            ${availBadge}
-          </div>
-        </div>
+  dropdown.innerHTML = filtered.map(p => `
+    <div class="pos-product-search-item" data-id="${escapeHtml(p.id)}" style="padding: 0.6rem 0.8rem; cursor: pointer; border-bottom: 1px solid var(--color-border); color: var(--color-text-main); display: flex; flex-direction: column; gap: 0.25rem;">
+      <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem;">
+        <span style="font-weight: 700; color: var(--color-primary); font-size: 0.85rem; font-family: monospace;">${highlightPosSearchTokens(p.sku, tokens, strictSingleChar)}</span>
+        <span style="font-size: 0.75rem; font-weight: 700; color: ${p.available_nunoa > 0 ? '#059669' : '#dc2626'};">Disp Ñuñoa: ${p.available_nunoa} un</span>
       </div>
-    `;
-  });
-
-  dropdown.innerHTML = html;
+      <div style="font-size: 0.82rem; font-weight: 500;">${highlightPosSearchTokens(p.name, tokens, strictSingleChar)}</div>
+      ${renderPosVariantBadgesHtml(p, tokens, strictSingleChar)}
+    </div>
+  `).join('');
   dropdown.style.display = 'block';
 
   dropdown.querySelectorAll('.pos-product-search-item').forEach(item => {
     item.addEventListener('click', (e) => {
       e.stopPropagation();
-      const pid = item.getAttribute('data-id');
-      window.selectPosRowProduct(tr, pid);
+      window.selectPosRowProduct(tr, item.getAttribute('data-id'));
     });
   });
 };
 
-// Selección de producto en la fila POS
-window.selectPosRowProduct = function(tr, productId) {
+// Poblado y actualización visual de una fila de catálogo POS
+window.selectPosRowProduct = function(tr, productId, options = {}) {
   const p = (window.posCatalogProducts || []).find(prod => prod.id === productId);
-  if (!p) return;
+  if (!p || !tr) return;
 
   tr.dataset.productId = p.id;
   tr.dataset.sku = p.sku;
@@ -4378,15 +5833,6 @@ window.selectPosRowProduct = function(tr, productId) {
   tr.dataset.nunoaReserved = p.nunoa_reserved;
   tr.dataset.nunoaCommitted = p.nunoa_committed;
   tr.dataset.imageUrl = p.image_url || '';
-
-  const input = tr.querySelector('.pos-row-catalog-input');
-  if (input) input.value = `${p.sku} - ${p.name}`;
-
-  const dropdown = tr.querySelector('.pos-product-dropdown-list');
-  if (dropdown) dropdown.style.display = 'none';
-
-  const arrow = tr.querySelector('.pos-dropdown-arrow');
-  if (arrow) arrow.style.transform = 'rotate(0deg)';
 
   // Vista previa de imagen
   const imgPreview = tr.querySelector('.pos-product-img-preview');
@@ -4410,7 +5856,49 @@ window.selectPosRowProduct = function(tr, productId) {
     }
   }
 
-  // Actualizar columna de stock con badges y niveles de stock idéntico a pedido manual
+  // Renderizar identidad rica del producto en la celda (SKU, código de barras, nombre completo, variantes y botón Cambiar)
+  const infoSlot = tr.querySelector('.pos-row-product-info');
+  if (infoSlot) {
+    const primaryBarcode = p.barcodes?.wms || p.barcodes?.origin || '';
+    const barcodeSnippet = primaryBarcode
+      ? `<span style="font-family: monospace; font-size: 0.7rem; color: var(--color-text-muted); background: var(--color-bg); border: 1px solid var(--color-border); padding: 0.5px 5px; border-radius: 4px;" title="Código de barras"><i class="ri-barcode-line"></i> ${escapeHtml(primaryBarcode)}</span>`
+      : '';
+    const variantBadges = renderPosVariantBadgesHtml(p);
+
+    infoSlot.innerHTML = `
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; flex-wrap: wrap;">
+        <div style="display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;">
+          <span style="font-family: monospace; font-size: 0.76rem; font-weight: 700; color: var(--color-primary); background: rgba(37, 99, 235, 0.08); border: 1px solid rgba(37, 99, 235, 0.22); padding: 0.5px 6px; border-radius: 4px;">${escapeHtml(p.sku || 'SIN-SKU')}</span>
+          ${barcodeSnippet}
+        </div>
+        <button type="button" class="btn-swap-pos-row" style="background: none; border: 1px solid var(--color-border); color: var(--color-text-muted); border-radius: 4px; font-size: 0.7rem; font-weight: 600; padding: 1px 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.2rem;" title="Cambiar este producto por otro del catálogo">
+          <i class="ri-exchange-line"></i> Cambiar
+        </button>
+      </div>
+      <div style="font-size: 0.84rem; font-weight: 600; color: var(--color-text-main); line-height: 1.3; margin-top: 0.18rem; word-break: break-word;">
+        ${escapeHtml(p.name)}
+      </div>
+      ${variantBadges}
+    `;
+
+    const swapBtn = infoSlot.querySelector('.btn-swap-pos-row');
+    if (swapBtn) {
+      swapBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        window.startPosFinderSwapMode(tr);
+      });
+    }
+  } else {
+    const input = tr.querySelector('.pos-row-catalog-input');
+    if (input) input.value = `${p.sku} - ${p.name}`;
+    const dropdown = tr.querySelector('.pos-product-dropdown-list');
+    if (dropdown) dropdown.style.display = 'none';
+    const arrow = tr.querySelector('.pos-dropdown-arrow');
+    if (arrow) arrow.style.transform = 'rotate(0deg)';
+  }
+
+  // Actualizar columna de stock con badges y niveles de stock
   const stockContainer = tr.querySelector('.pos-row-stock-container') || tr.querySelector('td:nth-child(2)');
   if (stockContainer) {
     const isOutOfStock = (p.available_nunoa <= 0);
@@ -4426,29 +5914,40 @@ window.selectPosRowProduct = function(tr, productId) {
     `;
   }
 
-  // Si el comercio tiene seguimiento estricto, limitar max
-  if (window.posSelectedCommerceConfig?.inventario_seguimiento) {
-    const qtyInput = tr.querySelector('.pos-row-qty');
-    if (qtyInput) qtyInput.max = p.available_nunoa;
+  // Si el comercio tiene seguimiento estricto, limitar max en cantidad
+  const qtyInput = tr.querySelector('.pos-row-qty');
+  if (qtyInput) {
+    if (window.posSelectedCommerceConfig?.inventario_seguimiento) {
+      qtyInput.max = p.available_nunoa;
+    } else {
+      qtyInput.removeAttribute('max');
+    }
+  }
+
+  // Si se cambió a otro producto, limpiar precio manual para evitar cobro con valor de otro ítem
+  const priceInput = tr.querySelector('.pos-row-price');
+  if (options.resetPrice && priceInput) {
+    priceInput.value = '';
+    const subtotalSpan = tr.querySelector('.pos-row-subtotal');
+    if (subtotalSpan) subtotalSpan.textContent = '$0';
   }
 
   window.calculatePosTotals();
 
-  // Enfocar precio unitario para agilizar el cobro
-  const priceInput = tr.querySelector('.pos-row-price');
-  if (priceInput) {
+  if (options.focusPrice !== false && priceInput) {
     priceInput.focus();
   }
 };
 
-window.addPosRow = function(isManual) {
+window.addPosRow = function(isManual, catalogProduct = null) {
   const tbody = document.getElementById('pos-products-tbody');
-  if (!tbody) return;
+  if (!tbody) return null;
+
+  const emptyRow = tbody.querySelector('tr.pos-empty-cart-row');
+  if (emptyRow) emptyRow.remove();
 
   const tr = document.createElement('tr');
   tr.className = 'pos-product-row';
-
-  const rowId = Math.random().toString(36).substr(2, 9);
 
   let prodCellHtml = '';
   if (isManual) {
@@ -4467,17 +5966,12 @@ window.addPosRow = function(isManual) {
   } else {
     tr.dataset.manual = 'false';
     prodCellHtml = `
-      <div style="display: flex; align-items: center; gap: 0.65rem;">
+      <div style="display: flex; align-items: flex-start; gap: 0.65rem;">
         <div class="pos-product-img-preview" style="width: 44px; height: 44px; min-width: 44px; border-radius: var(--radius-sm, 6px); border: 1px solid var(--color-border); background: var(--color-bg); display: flex; align-items: center; justify-content: center; overflow: hidden; flex-shrink: 0; box-shadow: var(--shadow-sm); transition: all 0.2s;" title="Vista previa del producto">
           <i class="ri-image-line" style="color: var(--color-text-muted); font-size: 1.25rem;"></i>
         </div>
-        <div style="flex: 1; min-width: 0; position: relative;" class="pos-product-search-wrapper">
-          <div style="position: relative; display: flex; align-items: center;">
-            <input type="text" class="form-input pos-row-catalog-input" placeholder="🔍 Escribe para buscar SKU o nombre..." autocomplete="off" required style="width: 100%; padding-right: 2rem;">
-            <i class="ri-arrow-down-s-line pos-dropdown-arrow" style="position: absolute; right: 0.65rem; color: var(--color-text-muted); pointer-events: none; transition: transform 0.2s;"></i>
-          </div>
-          <div class="pos-product-dropdown-list" style="display: none; position: absolute; top: calc(100% + 4px); left: 0; min-width: 440px; max-width: 600px; max-height: 290px; overflow-y: auto; background: var(--color-surface, #ffffff); border: 1px solid var(--color-border); border-radius: var(--radius-sm, 6px); box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.25), 0 8px 10px -6px rgba(0, 0, 0, 0.15); z-index: 1200;">
-          </div>
+        <div class="pos-row-product-info" style="flex: 1; min-width: 0;">
+          <span style="font-size: 0.82rem; color: var(--color-text-muted);">Selecciona un producto del buscador superior...</span>
         </div>
       </div>
     `;
@@ -4492,19 +5986,19 @@ window.addPosRow = function(isManual) {
         </span>
       </div>
     </td>
-    <td style="text-align: center;">
-      <input type="number" class="form-input pos-row-qty" min="1" value="1" required style="width: 100%; text-align: center;">
+    <td style="text-align: center; vertical-align: middle;">
+      <input type="number" class="form-input pos-row-qty" min="1" value="1" required style="width: 100%; max-width: 78px; margin: 0 auto; text-align: center; font-weight: 700;">
     </td>
-    <td style="text-align: right;">
+    <td style="text-align: right; vertical-align: middle;">
       <div style="display: flex; align-items: center; justify-content: flex-end; gap: 0.25rem;">
         <span style="color: var(--color-text-muted);">$</span>
-        <input type="number" class="form-input pos-row-price" min="0" value="" placeholder="Ingresa $" step="10" required style="width: 115px; text-align: right; font-weight: 600;" title="Ingresa estrictamente el valor dado por el comercio en su web o autorizado">
+        <input type="number" class="form-input pos-row-price" min="0" value="" placeholder="Ingresa $" step="10" required style="width: 112px; text-align: right; font-weight: 600;" title="Ingresa estrictamente el valor dado por el comercio en su web o autorizado">
       </div>
     </td>
-    <td style="text-align: right; font-weight: 700; color: #10b981; font-size: 0.95rem;">
+    <td style="text-align: right; vertical-align: middle; font-weight: 700; color: #10b981; font-size: 0.95rem;">
       <span class="pos-row-subtotal">$0</span>
     </td>
-    <td style="text-align: center;">
+    <td style="text-align: center; vertical-align: middle;">
       <button type="button" class="btn-remove-pos-row" style="background: none; border: none; color: var(--color-danger, #ef4444); cursor: pointer; font-size: 1.15rem;" title="Eliminar ítem">
         <i class="ri-delete-bin-line"></i>
       </button>
@@ -4512,68 +6006,6 @@ window.addPosRow = function(isManual) {
   `;
 
   tbody.appendChild(tr);
-
-  // Listener para autocomplete de catálogo y actualización de vista previa de imagen
-  if (!isManual) {
-    const input = tr.querySelector('.pos-row-catalog-input');
-    const dropdown = tr.querySelector('.pos-product-dropdown-list');
-    const arrow = tr.querySelector('.pos-dropdown-arrow');
-
-    input.addEventListener('focus', () => {
-      document.querySelectorAll('.pos-product-dropdown-list').forEach(d => {
-        if (d !== dropdown) d.style.display = 'none';
-      });
-      document.querySelectorAll('.pos-dropdown-arrow').forEach(a => {
-        if (a !== arrow) a.style.transform = 'rotate(0deg)';
-      });
-      if (arrow) arrow.style.transform = 'rotate(180deg)';
-      window.renderPosRowDropdown(tr, input.value);
-    });
-
-    input.addEventListener('input', () => {
-      if (arrow) arrow.style.transform = 'rotate(180deg)';
-      window.renderPosRowDropdown(tr, input.value);
-    });
-
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        if (dropdown) dropdown.style.display = 'none';
-        if (arrow) arrow.style.transform = 'rotate(0deg)';
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        const first = dropdown?.querySelector('.pos-product-search-item');
-        if (first) {
-          first.click();
-        }
-      }
-    });
-
-    input.addEventListener('change', () => {
-      const val = input.value.trim();
-      if (!val) {
-        delete tr.dataset.productId;
-        delete tr.dataset.sku;
-        delete tr.dataset.name;
-        delete tr.dataset.stock;
-        delete tr.dataset.imageUrl;
-
-        const imgPreview = tr.querySelector('.pos-product-img-preview');
-        if (imgPreview) {
-          imgPreview.innerHTML = `<i class="ri-image-line" style="color: var(--color-text-muted); font-size: 1.25rem;"></i>`;
-          imgPreview.style.borderColor = 'var(--color-border)';
-          imgPreview.style.cursor = 'default';
-          imgPreview.title = 'Vista previa del producto';
-          imgPreview.onclick = null;
-        }
-
-        const stockContainer = tr.querySelector('.pos-row-stock-container');
-        if (stockContainer) {
-          stockContainer.innerHTML = `<span class="pos-row-stock-badge badge badge-neutral" style="font-size: 0.78rem;">-</span>`;
-        }
-        window.calculatePosTotals();
-      }
-    });
-  }
 
   // Listeners de cálculo en tiempo real
   const qtyInput = tr.querySelector('.pos-row-qty');
@@ -4586,24 +6018,30 @@ window.addPosRow = function(isManual) {
     const subtotal = Math.max(0, qty * price);
     const subtotalSpan = tr.querySelector('.pos-row-subtotal');
     if (subtotalSpan) subtotalSpan.textContent = formatCLP(subtotal);
+    window.updatePosCartHeaderBadge();
     window.calculatePosTotals();
   };
 
-  qtyInput?.addEventListener('input', updateLineSubtotal);
+  qtyInput?.addEventListener('input', () => {
+    updateLineSubtotal();
+    if (!isManual && typeof window.renderPosCatalogResults === 'function') {
+      window.renderPosCatalogResults(true);
+    }
+  });
   priceInput?.addEventListener('input', updateLineSubtotal);
 
-  // Listener para eliminar fila
-  tr.querySelector('.btn-remove-pos-row')?.addEventListener('click', () => {
-    tr.remove();
-    window.calculatePosTotals();
-  });
+  if (!isManual && catalogProduct) {
+    window.selectPosRowProduct(tr, catalogProduct.id, { focusPrice: false });
+  } else {
+    updateLineSubtotal();
+  }
 
-  updateLineSubtotal();
+  return tr;
 };
 
 // Cálculo general de montos totales
 window.calculatePosTotals = function() {
-  const rows = document.querySelectorAll('#pos-products-tbody tr');
+  const rows = document.querySelectorAll('#pos-products-tbody tr.pos-product-row');
   let total = 0;
 
   rows.forEach(r => {
@@ -4660,7 +6098,7 @@ window.savePosSale = async function(e) {
   const fDireccion = document.getElementById('pos-factura-direccion')?.value.trim();
 
   // Ítems de la venta
-  const rows = document.querySelectorAll('#pos-products-tbody tr');
+  const rows = document.querySelectorAll('#pos-products-tbody tr.pos-product-row');
   if (rows.length === 0) {
     Swal.fire({
       icon: 'warning',

@@ -10,6 +10,7 @@ import { renderNotifications } from './notifications.js';
 import { renderTrackingWidgetCustomizer } from './tracking_widget_customizer.js';
 import { renderReturnsWidgetCustomizer } from './returns_widget_customizer.js';
 import './reverse_rma_manager.js';
+import './rlo_product_picker.js?v=1.0.0';
 import './manual_order_number_validator.js?v=1.0.1';
 window.renderTrackingWidgetCustomizer = renderTrackingWidgetCustomizer;
 // Modo Preview Privado: ?preview_returns=1 activa la vista Seller SOLO en tu navegador (oculto para todos los demás sellers)
@@ -28620,123 +28621,7 @@ function findBestComunaMatchClient(city) {
 }
 
 window.currentRloWizardStep = 1;
-window.rloCatalogProducts = [];
-window.rloCatalogTallas = [];
-window.rloCatalogColors = [];
-window.rloCatalogVar1 = [];
-window.rloCatalogVar2 = [];
-window.rloVariantNaming = {
-  color: 'Color',
-  talla: 'Talla',
-  var1: 'Variable 1',
-  var2: 'Variable 2'
-};
-
-window.rloPickerState = {
-  direction: 'incoming',
-  targetRow: null,
-  activeTalla: '',
-  activeColor: '',
-  activeVar1: '',
-  activeVar2: '',
-  activeSearch: '',
-  stockOnly: false,
-  renderLimit: 150
-};
-window.rloLoadedCommerce = '';
-window.rloCatalogLoadSeq = 0;
-window.rloCatalogLoadPromise = null;
-window.rloCatalogLoadingCommerce = '';
-window.rloPickerSearchTimer = null;
-
-function normalizeRloSearchText(str) {
-  return String(str || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim();
-}
-
-// Extractor de variantes (Talla, Color, Variable 1, Variable 2) de un producto
-window.extractRloProductVariants = function(p, config) {
-  const naming = (config && config.naming) || {
-    color: 'Color',
-    talla: 'Talla',
-    var1: 'Variable 1',
-    var2: 'Variable 2'
-  };
-
-  let colorVal = (p.color || '').trim();
-  let tallaVal = (p.talla || '').trim();
-  let var1Val = (p.variable_1 || '').trim();
-  let var2Val = (p.variable_2 || '').trim();
-
-  // Si options contiene campos estructurados
-  if (p.options) {
-    try {
-      let opts = typeof p.options === 'string' ? JSON.parse(p.options) : p.options;
-      if (opts && typeof opts === 'object') {
-        if (!Array.isArray(opts)) {
-          for (const [k, v] of Object.entries(opts)) {
-            const valStr = String(v || '').trim();
-            if (!valStr) continue;
-            const lk = k.toLowerCase().trim();
-
-            if (lk === 'color' || lk === 'colour' || (naming.color && lk === naming.color.toLowerCase())) {
-              if (!colorVal) colorVal = valStr;
-            } else if (lk === 'talla' || lk === 'size' || (naming.talla && lk === naming.talla.toLowerCase())) {
-              if (!tallaVal) tallaVal = valStr;
-            } else if (lk === 'variable_1' || lk === 'var1' || lk === 'manga' || (naming.var1 && lk === naming.var1.toLowerCase())) {
-              if (!var1Val) var1Val = valStr;
-            } else if (lk === 'variable_2' || lk === 'var2' || lk === 'cuello' || (naming.var2 && lk === naming.var2.toLowerCase())) {
-              if (!var2Val) var2Val = valStr;
-            } else if (!var1Val && !lk.includes('barcode') && !lk.includes('img') && !lk.includes('price')) {
-              var1Val = valStr;
-            } else if (!var2Val && !lk.includes('barcode') && !lk.includes('img') && !lk.includes('price')) {
-              var2Val = valStr;
-            }
-          }
-        } else if (Array.isArray(opts)) {
-          opts.forEach(o => {
-            if (o && o.name && o.value) {
-              const lk = String(o.name).toLowerCase().trim();
-              const valStr = String(o.value).trim();
-              if (lk === 'color' || lk === 'colour' || (naming.color && lk === naming.color.toLowerCase())) {
-                if (!colorVal) colorVal = valStr;
-              } else if (lk === 'talla' || lk === 'size' || (naming.talla && lk === naming.talla.toLowerCase())) {
-                if (!tallaVal) tallaVal = valStr;
-              } else if (lk === 'variable_1' || lk === 'var1' || lk === 'manga' || (naming.var1 && lk === naming.var1.toLowerCase())) {
-                if (!var1Val) var1Val = valStr;
-              } else if (lk === 'variable_2' || lk === 'var2' || lk === 'cuello' || (naming.var2 && lk === naming.var2.toLowerCase())) {
-                if (!var2Val) var2Val = valStr;
-              } else if (!var1Val) {
-                var1Val = valStr;
-              } else if (!var2Val) {
-                var2Val = valStr;
-              }
-            }
-          });
-        }
-      }
-    } catch (e) {}
-  }
-
-  // Fallback si la variante está codificada en el título con barras: "Polera / Negro / L"
-  if ((!tallaVal || !colorVal) && p.name && p.name.includes('/')) {
-    const slashParts = p.name.split('/').map(s => s.trim());
-    if (slashParts.length >= 2) {
-      const lastPart = slashParts[slashParts.length - 1];
-      const secondLast = slashParts.length >= 3 ? slashParts[slashParts.length - 2] : '';
-      const commonSizes = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', '3XL', '34', '35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', 'UNICA', 'ÚNICA'];
-      if (!tallaVal && commonSizes.includes(lastPart.toUpperCase())) {
-        tallaVal = lastPart.toUpperCase();
-        if (!colorVal && secondLast) colorVal = secondLast;
-      }
-    }
-  }
-
-  return { color: colorVal, talla: tallaVal, var1: var1Val, var2: var2Val };
-};
+// Estado del catálogo, normalización, extracción de variantes y selector avanzado RLO gestionados por js/rlo_product_picker.js
 
 // Actualiza las comunas en el desplegable de Paso 4 según el modo de entrega seleccionado
 window.updateRloComunasSelect = function(modo) {
@@ -29262,521 +29147,8 @@ window.renderProductVariantBadges = function(prod, config, options = {}) {
   return `<div class="product-variants-badges" style="display: flex; gap: 0.3rem; flex-wrap: wrap; ${containerMargin} align-items: center;">${parts.join('')}</div>`;
 };
 
-window.loadRloCatalog = async function(commerceName) {
-  const normalizedCommerce = String(commerceName || '').trim();
-  const form = document.getElementById('form-reverse-logistics-order');
-  if (form) form.dataset.currentCommerce = normalizedCommerce;
-
-  if (!normalizedCommerce) {
-    window.rloCatalogLoadSeq = (window.rloCatalogLoadSeq || 0) + 1;
-    window.rloCatalogLoadPromise = null;
-    window.rloCatalogLoadingCommerce = '';
-    window.rloLoadedCommerce = '';
-    window.rloCatalogProducts = [];
-    window.rloCatalogTallas = [];
-    window.rloCatalogColors = [];
-    window.rloCatalogVar1 = [];
-    window.rloCatalogVar2 = [];
-    window.rloVariantNaming = {
-      color: 'Color',
-      talla: 'Talla',
-      var1: 'Variable 1',
-      var2: 'Variable 2'
-    };
-    return;
-  }
-
-  // Si ya hay una descarga en curso para exactamente el mismo comercio, reutilizarla
-  if (window.rloCatalogLoadPromise && window.rloCatalogLoadingCommerce === normalizedCommerce) {
-    return window.rloCatalogLoadPromise;
-  }
-
-  const loadSeq = (window.rloCatalogLoadSeq || 0) + 1;
-  window.rloCatalogLoadSeq = loadSeq;
-  window.rloCatalogLoadingCommerce = normalizedCommerce;
-  window.rloLoadedCommerce = '';
-
-  window.rloCatalogProducts = [];
-  window.rloCatalogTallas = [];
-  window.rloCatalogColors = [];
-  window.rloCatalogVar1 = [];
-  window.rloCatalogVar2 = [];
-  window.rloVariantNaming = {
-    color: 'Color',
-    talla: 'Talla',
-    var1: 'Variable 1',
-    var2: 'Variable 2'
-  };
-
-  const fetchAllCatalogProducts = async (selectCols) => {
-    if (typeof window.fetchAllSupabaseRows === 'function') {
-      return await window.fetchAllSupabaseRows(
-        'products',
-        selectCols,
-        (q) => q.eq('comercio', normalizedCommerce).neq('status', 'archived').order('name')
-      );
-    }
-    const allRows = [];
-    const pageSize = 1000;
-    let from = 0;
-    while (true) {
-      const { data, error } = await supabase
-        .from('products')
-        .select(selectCols)
-        .eq('comercio', normalizedCommerce)
-        .neq('status', 'archived')
-        .order('id', { ascending: true })
-        .range(from, from + pageSize - 1);
-      if (error) throw error;
-      const chunk = data || [];
-      allRows.push(...chunk);
-      if (chunk.length < pageSize) break;
-      from += pageSize;
-    }
-    allRows.sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || '')));
-    return allRows;
-  };
-
-  const loadPromise = (async () => {
-    // Cargar configuración de nombres de variantes del comercio
-    try {
-      let commerceCfg = null;
-      if (typeof getCommerceVariantConfig === 'function') {
-        commerceCfg = await getCommerceVariantConfig(normalizedCommerce);
-      } else {
-        const { data: addCfg } = await supabase
-          .from('comercios_adicional_config')
-          .select('plat_siglas_config')
-          .eq('comercio', normalizedCommerce)
-          .maybeSingle();
-        if (addCfg && addCfg.plat_siglas_config && addCfg.plat_siglas_config.variant_config) {
-          commerceCfg = addCfg.plat_siglas_config.variant_config;
-        }
-      }
-
-      if (loadSeq !== window.rloCatalogLoadSeq) return;
-
-      if (commerceCfg && commerceCfg.naming) {
-        if (commerceCfg.naming.color) window.rloVariantNaming.color = commerceCfg.naming.color;
-        if (commerceCfg.naming.talla) window.rloVariantNaming.talla = commerceCfg.naming.talla;
-        if (commerceCfg.naming.var1) window.rloVariantNaming.var1 = commerceCfg.naming.var1;
-        if (commerceCfg.naming.var2) window.rloVariantNaming.var2 = commerceCfg.naming.var2;
-      }
-    } catch (cfgErr) {
-      console.warn('Could not load commerce variant config:', cfgErr);
-    }
-
-    try {
-      let rawProducts = [];
-      try {
-        rawProducts = await fetchAllCatalogProducts(
-          'id, sku, name, is_pack, is_virtual, color, talla, variable_1, variable_2, options, inventory(quantity, committed_quantity)'
-        );
-      } catch (errCol) {
-        console.warn('Fallback loading catalog without variable_2 column:', errCol);
-        rawProducts = await fetchAllCatalogProducts(
-          'id, sku, name, is_pack, is_virtual, color, talla, variable_1, options, inventory(quantity, committed_quantity)'
-        );
-      }
-
-      if (loadSeq !== window.rloCatalogLoadSeq) return;
-
-      window.rloCatalogProducts = (rawProducts || [])
-        .filter(p => !p.is_pack && !p.is_virtual)
-        .map(p => {
-          const totalAvailable = (p.inventory || []).reduce((acc, inv) => {
-            return acc + ((inv.quantity || 0) - (inv.committed_quantity || 0));
-          }, 0);
-          const variants = window.extractRloProductVariants(p, { naming: window.rloVariantNaming });
-          return {
-            id: p.id,
-            sku: p.sku || '',
-            name: p.name || '',
-            color: variants.color,
-            talla: variants.talla,
-            var1: variants.var1,
-            var2: variants.var2,
-            available_stock: totalAvailable,
-            _searchText: normalizeRloSearchText([p.name, p.sku, variants.talla, variants.color, variants.var1, variants.var2].filter(Boolean).join(' '))
-          };
-        });
-
-      window.rloCatalogTallas = Array.from(new Set(
-        window.rloCatalogProducts.map(p => p.talla).filter(Boolean)
-      )).sort();
-
-      window.rloCatalogColors = Array.from(new Set(
-        window.rloCatalogProducts.map(p => p.color).filter(Boolean)
-      )).sort();
-
-      window.rloCatalogVar1 = Array.from(new Set(
-        window.rloCatalogProducts.map(p => p.var1).filter(Boolean)
-      )).sort();
-
-      window.rloCatalogVar2 = Array.from(new Set(
-        window.rloCatalogProducts.map(p => p.var2).filter(Boolean)
-      )).sort();
-
-      window.rloLoadedCommerce = normalizedCommerce;
-    } catch (err) {
-      console.error('Error fetching catalog products for client RLO modal:', err);
-    } finally {
-      if (loadSeq === window.rloCatalogLoadSeq) {
-        window.rloCatalogLoadPromise = null;
-        window.rloCatalogLoadingCommerce = '';
-      }
-    }
-
-    if (loadSeq !== window.rloCatalogLoadSeq) return;
-
-    const hasCatalog = window.rloCatalogProducts.length > 0;
-    const manualModeWrapper = document.getElementById('rlo-manual-mode-wrapper');
-    const manualModeCheckbox = document.getElementById('rlo-manual-mode');
-
-    if (hasCatalog) {
-      if (manualModeWrapper) manualModeWrapper.style.display = 'none';
-      if (manualModeCheckbox) {
-        manualModeCheckbox.checked = false;
-      }
-    } else {
-      if (manualModeWrapper) manualModeWrapper.style.display = 'flex';
-      if (manualModeCheckbox) {
-        manualModeCheckbox.checked = true;
-      }
-    }
-  })();
-
-  window.rloCatalogLoadPromise = loadPromise;
-  return loadPromise;
-};
-
-// MODAL SELECTOR DE PRODUCTOS CON FILTRO DE VARIANTES (TALLA, COLOR, VAR1, VAR2) Y NOMBRE COMPLETO
-window.openRloProductPicker = async function(direction, targetRow) {
-  const commerce = document.getElementById('rlo-select-commerce') ? String(document.getElementById('rlo-select-commerce').value || '').trim() : '';
-  if (!commerce) {
-    Swal.fire({
-      title: 'Comercio no seleccionado',
-      text: 'Por favor, selecciona primero el comercio en el Paso 1 para cargar su catálogo de productos.',
-      icon: 'info',
-      confirmButtonText: 'Entendido',
-      confirmButtonColor: 'var(--color-primary)'
-    });
-    return;
-  }
-
-  window.rloPickerState.direction = direction;
-  window.rloPickerState.targetRow = targetRow;
-  window.rloPickerState.activeTalla = '';
-  window.rloPickerState.activeColor = '';
-  window.rloPickerState.activeVar1 = '';
-  window.rloPickerState.activeVar2 = '';
-  window.rloPickerState.activeSearch = '';
-  window.rloPickerState.stockOnly = direction === 'outgoing';
-  window.rloPickerState.renderLimit = 150;
-
-  const badge = document.getElementById('rlo-picker-commerce-badge');
-  if (badge) badge.textContent = commerce;
-
-  const searchInput = document.getElementById('rlo-picker-search');
-  if (searchInput) searchInput.value = '';
-
-  const pickerModal = document.getElementById('modal-rlo-product-picker');
-  if (pickerModal) pickerModal.classList.add('active');
-
-  const needsLoad =
-    window.rloLoadedCommerce !== commerce ||
-    window.rloCatalogLoadingCommerce === commerce ||
-    !Array.isArray(window.rloCatalogProducts) ||
-    window.rloCatalogProducts.length === 0;
-
-  if (needsLoad) {
-    const listContainer = document.getElementById('rlo-picker-list-container');
-    const countSpan = document.getElementById('rlo-picker-results-count');
-    const filterBarLoading = document.getElementById('rlo-picker-variant-filters-bar');
-    if (filterBarLoading) filterBarLoading.innerHTML = '';
-    if (countSpan) countSpan.textContent = 'Cargando catálogo completo...';
-    if (listContainer) {
-      const escape = window.escapeHtml || (s => s);
-      listContainer.innerHTML = `
-        <div style="text-align: center; padding: 3rem 1rem; color: var(--color-text-muted);">
-          <i class="ri-loader-4-line" style="font-size: 2.2rem; display: inline-block; animation: spin 1s linear infinite; color: var(--color-primary); margin-bottom: 0.6rem;"></i>
-          <strong style="display: block; font-size: 0.95rem; color: var(--color-text-main);">Cargando catálogo de ${escape(commerce)}...</strong>
-          <span style="font-size: 0.825rem;">Obteniendo todos los productos y su stock disponible.</span>
-        </div>
-      `;
-    }
-    await window.loadRloCatalog(commerce);
-  }
-
-  // Renderizar barra de filtros dinámicos (Talla, Color, Variable 1, Variable 2)
-  const filterBar = document.getElementById('rlo-picker-variant-filters-bar');
-  if (filterBar) {
-    let barHtml = '';
-    const escape = window.escapeHtml || (s => s);
-    const naming = window.rloVariantNaming || { color: 'Color', talla: 'Talla', var1: 'Variable 1', var2: 'Variable 2' };
-
-    if (window.rloCatalogTallas && window.rloCatalogTallas.length > 0) {
-      barHtml += `
-        <div style="display: flex; align-items: center; gap: 0.35rem;">
-          <label style="font-size: 0.8rem; font-weight: 700; color: var(--color-text-main); margin: 0;">${escape(naming.talla)}:</label>
-          <select id="rlo-picker-select-talla" class="form-input" style="padding: 0.3rem 0.6rem; font-size: 0.825rem; width: auto; min-width: 105px;">
-            <option value="">Todas</option>
-            ${window.rloCatalogTallas.map(t => `<option value="${escape(t)}">${escape(t)}</option>`).join('')}
-          </select>
-        </div>
-      `;
-    }
-
-    if (window.rloCatalogColors && window.rloCatalogColors.length > 0) {
-      barHtml += `
-        <div style="display: flex; align-items: center; gap: 0.35rem;">
-          <label style="font-size: 0.8rem; font-weight: 700; color: var(--color-text-main); margin: 0;">${escape(naming.color)}:</label>
-          <select id="rlo-picker-select-color" class="form-input" style="padding: 0.3rem 0.6rem; font-size: 0.825rem; width: auto; min-width: 115px;">
-            <option value="">Todos</option>
-            ${window.rloCatalogColors.map(c => `<option value="${escape(c)}">${escape(c)}</option>`).join('')}
-          </select>
-        </div>
-      `;
-    }
-
-    if (window.rloCatalogVar1 && window.rloCatalogVar1.length > 0) {
-      barHtml += `
-        <div style="display: flex; align-items: center; gap: 0.35rem;">
-          <label style="font-size: 0.8rem; font-weight: 700; color: var(--color-text-main); margin: 0;">${escape(naming.var1)}:</label>
-          <select id="rlo-picker-select-var1" class="form-input" style="padding: 0.3rem 0.6rem; font-size: 0.825rem; width: auto; min-width: 115px;">
-            <option value="">Todas</option>
-            ${window.rloCatalogVar1.map(v => `<option value="${escape(v)}">${escape(v)}</option>`).join('')}
-          </select>
-        </div>
-      `;
-    }
-
-    if (window.rloCatalogVar2 && window.rloCatalogVar2.length > 0) {
-      barHtml += `
-        <div style="display: flex; align-items: center; gap: 0.35rem;">
-          <label style="font-size: 0.8rem; font-weight: 700; color: var(--color-text-main); margin: 0;">${escape(naming.var2)}:</label>
-          <select id="rlo-picker-select-var2" class="form-input" style="padding: 0.3rem 0.6rem; font-size: 0.825rem; width: auto; min-width: 115px;">
-            <option value="">Todas</option>
-            ${window.rloCatalogVar2.map(v => `<option value="${escape(v)}">${escape(v)}</option>`).join('')}
-          </select>
-        </div>
-      `;
-    }
-
-    barHtml += `
-      <div style="display: flex; align-items: center; gap: 0.4rem; margin-left: auto;">
-        <input type="checkbox" id="rlo-picker-check-stock" ${window.rloPickerState.stockOnly ? 'checked' : ''} style="width: 16px; height: 16px; cursor: pointer;">
-        <label for="rlo-picker-check-stock" style="font-size: 0.8rem; font-weight: 600; cursor: pointer; color: var(--color-text-main); margin: 0;">
-          Solo con stock disponible
-        </label>
-      </div>
-    `;
-
-    filterBar.innerHTML = barHtml;
-
-    const selTalla = document.getElementById('rlo-picker-select-talla');
-    if (selTalla) {
-      selTalla.addEventListener('change', (e) => {
-        window.rloPickerState.activeTalla = e.target.value;
-        window.rloPickerState.renderLimit = 150;
-        window.renderRloPickerProducts();
-      });
-    }
-
-    const selColor = document.getElementById('rlo-picker-select-color');
-    if (selColor) {
-      selColor.addEventListener('change', (e) => {
-        window.rloPickerState.activeColor = e.target.value;
-        window.rloPickerState.renderLimit = 150;
-        window.renderRloPickerProducts();
-      });
-    }
-
-    const selVar1 = document.getElementById('rlo-picker-select-var1');
-    if (selVar1) {
-      selVar1.addEventListener('change', (e) => {
-        window.rloPickerState.activeVar1 = e.target.value;
-        window.rloPickerState.renderLimit = 150;
-        window.renderRloPickerProducts();
-      });
-    }
-
-    const selVar2 = document.getElementById('rlo-picker-select-var2');
-    if (selVar2) {
-      selVar2.addEventListener('change', (e) => {
-        window.rloPickerState.activeVar2 = e.target.value;
-        window.rloPickerState.renderLimit = 150;
-        window.renderRloPickerProducts();
-      });
-    }
-
-    const chkStock = document.getElementById('rlo-picker-check-stock');
-    if (chkStock) {
-      chkStock.addEventListener('change', (e) => {
-        window.rloPickerState.stockOnly = e.target.checked;
-        window.rloPickerState.renderLimit = 150;
-        window.renderRloPickerProducts();
-      });
-    }
-  }
-
-  window.renderRloPickerProducts();
-
-  setTimeout(() => {
-    if (searchInput) searchInput.focus();
-  }, 100);
-};
-
-window.closeRloProductPicker = function() {
-  const pickerModal = document.getElementById('modal-rlo-product-picker');
-  if (pickerModal) pickerModal.classList.remove('active');
-};
-
-window.loadMoreRloPickerProducts = function() {
-  window.rloPickerState.renderLimit = (window.rloPickerState.renderLimit || 150) + 150;
-  window.renderRloPickerProducts(true);
-};
-
-window.renderRloPickerProducts = function(preserveScroll = false) {
-  const listContainer = document.getElementById('rlo-picker-list-container');
-  const countSpan = document.getElementById('rlo-picker-results-count');
-  if (!listContainer) return;
-
-  const prevScrollTop = preserveScroll ? listContainer.scrollTop : 0;
-  const catalog = window.rloCatalogProducts || [];
-  const qNorm = normalizeRloSearchText(window.rloPickerState.activeSearch || '');
-  const qTokens = qNorm ? qNorm.split(/\s+/).filter(Boolean) : [];
-  const filterTalla = window.rloPickerState.activeTalla;
-  const filterColor = window.rloPickerState.activeColor;
-  const filterVar1 = window.rloPickerState.activeVar1;
-  const filterVar2 = window.rloPickerState.activeVar2;
-  const stockOnly = window.rloPickerState.stockOnly;
-  const isOut = window.rloPickerState.direction === 'outgoing';
-  const naming = window.rloVariantNaming || { color: 'Color', talla: 'Talla', var1: 'Variable 1', var2: 'Variable 2' };
-  const renderLimit = window.rloPickerState.renderLimit || 150;
-
-  const filtered = catalog.filter(p => {
-    if (qTokens.length > 0) {
-      const hay = p._searchText || normalizeRloSearchText(`${p.name || ''} ${p.sku || ''}`);
-      for (let i = 0; i < qTokens.length; i++) {
-        if (!hay.includes(qTokens[i])) return false;
-      }
-    }
-    if (filterTalla && p.talla !== filterTalla) return false;
-    if (filterColor && p.color !== filterColor) return false;
-    if (filterVar1 && p.var1 !== filterVar1) return false;
-    if (filterVar2 && p.var2 !== filterVar2) return false;
-    if (stockOnly && (p.available_stock || 0) <= 0) return false;
-    return true;
-  });
-
-  if (filtered.length === 0) {
-    if (countSpan) {
-      countSpan.textContent = '0 productos encontrados';
-    }
-    listContainer.innerHTML = `
-      <div style="text-align: center; padding: 3rem 1rem; color: var(--color-text-muted);">
-        <i class="ri-search-line" style="font-size: 2.2rem; opacity: 0.4; display: block; margin-bottom: 0.5rem;"></i>
-        <strong style="display: block; font-size: 0.95rem; color: var(--color-text-main);">No se encontraron productos</strong>
-        <span style="font-size: 0.825rem;">Intenta con otros términos de búsqueda o desmarca los filtros de variantes.</span>
-      </div>
-    `;
-    return;
-  }
-
-  // Ordenar: primero los con stock disponible, luego alfabético por nombre
-  const sorted = [...filtered].sort((a, b) => {
-    const stockA = a.available_stock > 0 ? 1 : 0;
-    const stockB = b.available_stock > 0 ? 1 : 0;
-    if (stockA !== stockB) return stockB - stockA;
-    return String(a.name || '').localeCompare(String(b.name || ''));
-  });
-
-  const visibleItems = sorted.slice(0, renderLimit);
-  const remaining = sorted.length - visibleItems.length;
-
-  if (countSpan) {
-    const totalFmt = sorted.length.toLocaleString('es-CL');
-    if (remaining > 0) {
-      countSpan.textContent = `Mostrando ${visibleItems.length.toLocaleString('es-CL')} de ${totalFmt} productos encontrados`;
-    } else {
-      countSpan.textContent = `${totalFmt} producto${sorted.length === 1 ? '' : 's'} encontrado${sorted.length === 1 ? '' : 's'}`;
-    }
-  }
-
-  const escape = window.escapeHtml || (s => s);
-  let html = visibleItems.map(p => {
-    const hasStock = (p.available_stock || 0) > 0;
-    const safeId = String(p.id || '').replace(/'/g, "\\'");
-    return `
-      <div class="rlo-picker-item" style="display: flex; align-items: center; justify-content: space-between; padding: 0.75rem 1rem; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); gap: 1rem; transition: all 0.2s; ${!hasStock && isOut ? 'opacity: 0.7;' : ''}">
-        <div style="flex: 1; min-width: 0;">
-          <div style="font-weight: 600; font-size: 0.9rem; color: var(--color-text-main); word-break: break-word; line-height: 1.35; margin-bottom: 0.35rem;">
-            ${escape(p.name)}
-          </div>
-          <div style="display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center;">
-            <span style="font-family: monospace; font-size: 0.75rem; background: var(--color-bg); padding: 0.15rem 0.45rem; border-radius: 4px; border: 1px solid var(--color-border); color: var(--color-text-muted);">
-              SKU: ${escape(p.sku)}
-            </span>
-            ${p.talla ? `<span class="badge" style="background: rgba(59, 130, 246, 0.1); color: var(--color-primary); font-size: 0.72rem; font-weight: 700; border: 1px solid rgba(59, 130, 246, 0.25);">${escape(naming.talla)}: ${escape(p.talla)}</span>` : ''}
-            ${p.color ? `<span class="badge" style="background: rgba(16, 185, 129, 0.1); color: #059669; font-size: 0.72rem; font-weight: 700; border: 1px solid rgba(16, 185, 129, 0.25);">${escape(naming.color)}: ${escape(p.color)}</span>` : ''}
-            ${p.var1 ? `<span class="badge" style="background: rgba(139, 92, 246, 0.1); color: #7c3aed; font-size: 0.72rem; font-weight: 700; border: 1px solid rgba(139, 92, 246, 0.25);">${escape(naming.var1)}: ${escape(p.var1)}</span>` : ''}
-            ${p.var2 ? `<span class="badge" style="background: rgba(245, 158, 11, 0.1); color: #b45309; font-size: 0.72rem; font-weight: 700; border: 1px solid rgba(245, 158, 11, 0.25);">${escape(naming.var2)}: ${escape(p.var2)}</span>` : ''}
-          </div>
-        </div>
-        <div style="display: flex; align-items: center; gap: 1rem; flex-shrink: 0;">
-          <div style="text-align: right; min-width: 90px;">
-            ${hasStock 
-              ? `<span class="badge badge-success" style="font-size: 0.78rem; font-weight: 700; display: inline-flex; align-items: center; gap: 0.2rem;"><i class="ri-check-line"></i> ${p.available_stock} disp.</span>` 
-              : `<span class="badge badge-danger" style="font-size: 0.78rem; font-weight: 600; display: inline-flex; align-items: center; gap: 0.2rem;"><i class="ri-close-line"></i> 0 disp.</span>`
-            }
-          </div>
-          <button type="button" class="btn btn-primary" onclick="window.selectRloPickerProduct('${safeId}')" style="padding: 0.45rem 1rem; font-size: 0.825rem; font-weight: 600; white-space: nowrap;">
-            Seleccionar
-          </button>
-        </div>
-      </div>
-    `;
-  }).join('');
-
-  if (remaining > 0) {
-    html += `
-      <div style="text-align: center; padding: 0.75rem 0 0.25rem;">
-        <button type="button" class="btn btn-outline" onclick="window.loadMoreRloPickerProducts()" style="font-size: 0.825rem; font-weight: 600; padding: 0.5rem 1.25rem;">
-          <i class="ri-add-line"></i> Mostrar más productos (${remaining.toLocaleString('es-CL')} restantes)
-        </button>
-      </div>
-    `;
-  }
-
-  listContainer.innerHTML = html;
-  listContainer.scrollTop = preserveScroll ? prevScrollTop : 0;
-};
-
-window.selectRloPickerProduct = async function(productId) {
-  const product = (window.rloCatalogProducts || []).find(p => p.id === productId);
-  if (!product) return;
-
-  const isOut = window.rloPickerState.direction === 'outgoing';
-  if (isOut && (product.available_stock || 0) <= 0) {
-    const res = await Swal.fire({
-      title: 'Sin Stock en Bodega',
-      text: `El producto "${product.name}" no tiene stock físico disponible en el WMS (0 unidades). Para procesar el despacho de cambio se requiere stock. ¿Deseas seleccionarlo de todos modos?`,
-      icon: 'warning',
-      showCancelButton: true,
-      confirmButtonText: 'Sí, seleccionar',
-      cancelButtonText: 'Elegir otro producto',
-      confirmButtonColor: 'var(--color-primary)'
-    });
-    if (!res.isConfirmed) return;
-  }
-
-  if (window.rloPickerState.targetRow) {
-    window.setRloRowProduct(window.rloPickerState.targetRow, product, window.rloPickerState.direction);
-  }
-
-  window.closeRloProductPicker();
-};
+// loadRloCatalog, openRloProductPicker, closeRloProductPicker, loadMoreRloPickerProducts,
+// renderRloPickerProducts y selectRloPickerProduct son provistos por js/rlo_product_picker.js
 
 window.syncRloIncomingStockReturnUI = function(rowElement) {
   if (!rowElement) return;
@@ -29926,30 +29298,53 @@ window.setRloRowProduct = function(rowElement, product, direction) {
   rowElement.dataset.name = product.name;
   rowElement.dataset.availStock = product.available_stock || 0;
 
+  const primaryBarcode = product.barcodes?.wms || product.barcodes?.origin || product.barcode_wms || product.barcode || '';
+  const barcodeBadgeHtml = primaryBarcode
+    ? `<span class="pos-finder-barcode-tag" title="Código de barras"><i class="ri-barcode-line"></i> ${escape(primaryBarcode)}</span>`
+    : '';
+  const variantBadgesHtml = typeof window.renderRloVariantBadgesHtml === 'function'
+    ? window.renderRloVariantBadgesHtml(product)
+    : `
+      ${product.talla ? `<span class="pos-var-badge is-talla">${escape(naming.talla)}: ${escape(product.talla)}</span>` : ''}
+      ${product.color ? `<span class="badge" style="font-size: 0.7rem; background: rgba(16, 185, 129, 0.1); color: #059669; font-weight: 700; border: 1px solid rgba(16, 185, 129, 0.25);">${escape(naming.color)}: ${escape(product.color)}</span>` : ''}
+      ${product.var1 ? `<span class="pos-var-badge is-var1">${escape(naming.var1)}: ${escape(product.var1)}</span>` : ''}
+      ${product.var2 ? `<span class="pos-var-badge is-var2">${escape(naming.var2)}: ${escape(product.var2)}</span>` : ''}
+    `;
+  const thumbHtml = product.image_url
+    ? `<div class="pos-finder-thumb has-img rlo-row-thumb" style="width: 42px; height: 42px; min-width: 42px; cursor: pointer;" title="${escape(product.name)} (Click para ampliar)">
+         <img src="${escape(product.image_url)}" alt="" onerror="this.outerHTML='<i class=\\'ri-image-line\\' style=\\'color:var(--color-text-muted);font-size:1.15rem;\\'></i>'">
+       </div>`
+    : '';
+
   cell.innerHTML = `
     <input type="hidden" class="rlo-prod-id" value="${product.id || ''}">
     <input type="hidden" class="rlo-prod-sku" value="${escape(product.sku)}">
     <input type="hidden" class="rlo-prod-name" value="${escape(product.name)}">
     <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; background: var(--color-bg); padding: 0.6rem 0.85rem; border-radius: var(--radius-md); border: 1px solid var(--color-border);">
+      ${thumbHtml}
       <div style="flex: 1; min-width: 0;">
         <div style="font-weight: 700; font-size: 0.88rem; color: var(--color-text-main); word-break: break-word; line-height: 1.35;">
           ${escape(product.name)}
         </div>
-        <div style="display: flex; gap: 0.4rem; align-items: center; margin-top: 0.3rem; flex-wrap: wrap;">
-          <span style="font-family: monospace; font-size: 0.73rem; color: var(--color-text-muted); background: var(--color-surface); padding: 0.12rem 0.45rem; border-radius: 4px; border: 1px solid var(--color-border);">
-            SKU: ${escape(product.sku)}
-          </span>
-          ${product.talla ? `<span class="badge" style="font-size: 0.7rem; background: rgba(59, 130, 246, 0.1); color: var(--color-primary); font-weight: 700; border: 1px solid rgba(59, 130, 246, 0.25);">${escape(naming.talla)}: ${escape(product.talla)}</span>` : ''}
-          ${product.color ? `<span class="badge" style="font-size: 0.7rem; background: rgba(16, 185, 129, 0.1); color: #059669; font-weight: 700; border: 1px solid rgba(16, 185, 129, 0.25);">${escape(naming.color)}: ${escape(product.color)}</span>` : ''}
-          ${product.var1 ? `<span class="badge" style="font-size: 0.7rem; background: rgba(139, 92, 246, 0.1); color: #7c3aed; font-weight: 700; border: 1px solid rgba(139, 92, 246, 0.25);">${escape(naming.var1)}: ${escape(product.var1)}</span>` : ''}
-          ${product.var2 ? `<span class="badge" style="font-size: 0.7rem; background: rgba(245, 158, 11, 0.1); color: #b45309; font-weight: 700; border: 1px solid rgba(245, 158, 11, 0.25);">${escape(naming.var2)}: ${escape(product.var2)}</span>` : ''}
+        <div style="display: flex; gap: 0.35rem; align-items: center; margin-top: 0.25rem; flex-wrap: wrap;">
+          <span class="pos-finder-sku-tag">SKU: ${escape(product.sku)}</span>
+          ${barcodeBadgeHtml}
         </div>
+        ${variantBadgesHtml}
       </div>
       <button type="button" class="btn btn-outline rlo-btn-change" style="padding: 0.35rem 0.7rem; font-size: 0.76rem; font-weight: 600; white-space: nowrap; flex-shrink: 0; display: flex; align-items: center; gap: 0.25rem;">
         <i class="ri-refresh-line"></i> Cambiar
       </button>
     </div>
   `;
+
+  const rowThumb = cell.querySelector('.rlo-row-thumb');
+  if (rowThumb && product.image_url && typeof window.openRloImageLightbox === 'function') {
+    rowThumb.addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.openRloImageLightbox(product.image_url, product.name);
+    });
+  }
 
   cell.querySelector('.rlo-btn-change').addEventListener('click', () => {
     window.openRloProductPicker(direction, rowElement);
@@ -30969,16 +30364,8 @@ window.openReverseLogisticsOrderModal = async function(type) {
       });
     }
 
-    const pickerSearch = document.getElementById('rlo-picker-search');
-    if (pickerSearch) {
-      pickerSearch.addEventListener('input', (e) => {
-        window.rloPickerState.activeSearch = e.target.value;
-        window.rloPickerState.renderLimit = 150;
-        clearTimeout(window.rloPickerSearchTimer);
-        window.rloPickerSearchTimer = setTimeout(() => {
-          window.renderRloPickerProducts();
-        }, 80);
-      });
+    if (typeof window.bindRloPickerEvents === 'function') {
+      window.bindRloPickerEvents();
     }
     
     const btnNext = document.getElementById('btn-rlo-next');

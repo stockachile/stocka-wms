@@ -655,14 +655,47 @@ function renderRmaModalBody(overlay, rma, portalCfg, signedUrls) {
     const addSkuBtn = overlay.querySelector('#rma-btn-add-sku');
     if (addSkuBtn) {
       addSkuBtn.addEventListener('click', async () => {
+        // Usar el selector avanzado de catálogo (multipalabra, códigos de barra y filtros de variantes) si está disponible
+        if (typeof window.openRloProductPicker === 'function' && document.getElementById('modal-rlo-product-picker')) {
+          window.openRloProductPicker('outgoing', {
+            commerce: rma.comercio || '',
+            zIndex: 10050,
+            stockOnly: true,
+            onSelect: (product) => {
+              if (!product) return;
+              const existingIdx = editableExchangeItems.findIndex(
+                it => (product.id && it.product_id === product.id) || (product.sku && it.sku === product.sku)
+              );
+              if (existingIdx >= 0) {
+                editableExchangeItems[existingIdx].qty = (Number(editableExchangeItems[existingIdx].qty) || 1) + 1;
+                editableExchangeItems[existingIdx].line_total = editableExchangeItems[existingIdx].qty * Number(editableExchangeItems[existingIdx].effective_unit_price || 0);
+              } else {
+                const unitP = Number(product.price || 0);
+                editableExchangeItems.push({
+                  product_id: product.id,
+                  sku: product.sku || '',
+                  name: product.name || '',
+                  catalog_unit_price: unitP,
+                  effective_unit_price: unitP,
+                  line_total: unitP,
+                  qty: 1
+                });
+              }
+              renderModalContent();
+            }
+          });
+          return;
+        }
+
         const box = overlay.querySelector('#rma-sku-picker-box');
         if (!box) return;
         box.style.display = 'block';
         box.innerHTML = `<div style="font-size:0.76rem;color:#64748b;">Cargando catálogo de ${escapeHtml(rma.comercio)}...</div>`;
         const { data: prods } = await supabase
           .from('products')
-          .select('id, sku, name, price, client_name')
-          .ilike('client_name', rma.comercio || '')
+          .select('id, sku, name, price, comercio')
+          .ilike('comercio', rma.comercio || '')
+          .neq('status', 'archived')
           .limit(250);
 
         if (!prods || prods.length === 0) {
