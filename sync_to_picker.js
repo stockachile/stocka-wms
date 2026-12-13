@@ -375,34 +375,10 @@ async function syncLocationsBidirectional() {
       return;
     }
 
-    // 2. Obtener ubicaciones existentes en Picker
-    const { data: pickerLocs, error: pickerErr } = await pickerClient.from('product_locations').select('*');
-    if (pickerErr) {
-      console.warn("⚠️ [SYNC LOCS] Error al consultar product_locations de Picker:", pickerErr.message);
-      return;
-    }
-
-    const pickerLocsMap = new Map((pickerLocs || []).map(l => [String(l.id), l]));
-
-    // 3. Si en Picker se marcó '0 stock', reflejarlo en WMS
-    for (const pLoc of (pickerLocs || [])) {
-      if (pLoc.is_zero_stock) {
-        const wLoc = (wmsLocs || []).find(l => String(l.id) === String(pLoc.id));
-        if (wLoc && !wLoc.is_zero_stock) {
-          console.log(`🔄 [SYNC LOCS] Sincronizando 0 Stock desde Picker a WMS para SKU: ${pLoc.sku} en ${pLoc.bodega_nombre}`);
-          await wmsClient.from('product_locations').update({
-            is_zero_stock: true,
-            stock: 0,
-            updated_at: new Date().toISOString()
-          }).eq('id', pLoc.id);
-        }
-      }
-    }
-
-    // 4. Asegurar que todas las ubicaciones de WMS existan en Picker
+    // 2. Asegurar que todas las ubicaciones de WMS existan y estén sincronizadas en Picker
+    // (El stock real se consulta en tiempo real desde WMS en Picker; is_zero_stock ya no bloquea ubicaciones)
     if (wmsLocs && wmsLocs.length > 0) {
       const toUpsert = wmsLocs.map(l => {
-        const pExisting = pickerLocsMap.get(String(l.id));
         return {
           id: l.id,
           sku: l.sku,
@@ -411,8 +387,8 @@ async function syncLocationsBidirectional() {
           zona: l.zona,
           espacio: l.espacio,
           posicion: l.posicion || null,
-          stock: (pExisting && pExisting.is_zero_stock) ? 0 : (l.stock != null ? l.stock : 1),
-          is_zero_stock: pExisting ? Boolean(pExisting.is_zero_stock) : Boolean(l.is_zero_stock),
+          stock: Math.max(1, Number(l.stock) || 1),
+          is_zero_stock: false,
           created_at: l.created_at,
           updated_at: l.updated_at
         };
@@ -808,30 +784,22 @@ async function run() {
       };
 
       const inBranch = allLocs.filter(l => matchBodega(l.bodega_nombre));
-      const activeInBranch = inBranch.filter(l => !l.is_zero_stock);
 
       let locationInfo = '';
-      if (activeInBranch.length > 0) {
-        const loc = activeInBranch[0];
+      if (inBranch.length > 0) {
+        const loc = inBranch[0];
         const pos = loc.posicion ? ` > ${loc.posicion}` : '';
         locationInfo = `${loc.zona} > ${loc.espacio}${pos}`;
-        if (activeInBranch.length > 1) {
-          locationInfo += ` (+${activeInBranch.length - 1} más)`;
+        if (inBranch.length > 1) {
+          locationInfo += ` (+${inBranch.length - 1} más)`;
         }
-      } else if (inBranch.length > 0) {
-        locationInfo = '0 Stock';
       } else if (allLocs.length > 0) {
-        const activeLocs = allLocs.filter(l => !l.is_zero_stock);
-        if (activeLocs.length > 0) {
-          const first = activeLocs[0];
-          const pos = first.posicion ? ` > ${first.posicion}` : '';
-          const bShort = first.bodega_nombre.replace(/^(Matriz|CDD|Bodega)\s*/i, '');
-          locationInfo = `${first.zona} > ${first.espacio}${pos} (${bShort})`;
-          if (activeLocs.length > 1) {
-            locationInfo += ` (+${activeLocs.length - 1})`;
-          }
-        } else {
-          locationInfo = '0 Stock';
+        const first = allLocs[0];
+        const pos = first.posicion ? ` > ${first.posicion}` : '';
+        const bShort = first.bodega_nombre.replace(/^(Matriz|CDD|Bodega)\s*/i, '');
+        locationInfo = `${first.zona} > ${first.espacio}${pos} (${bShort})`;
+        if (allLocs.length > 1) {
+          locationInfo += ` (+${allLocs.length - 1})`;
         }
       }
 
@@ -1370,6 +1338,7 @@ async function run() {
               coverage: orderMeta.coverage,
               order_tags: orderMeta.order_tags,
               order_sla: orderMeta.order_sla,
+              platform_created_at: orderMeta.platform_created_at || null,
               is_priority: Boolean(orderMeta.is_priority),
               priority_reason: orderMeta.priority_reason || null,
               priority_at: orderMeta.priority_at || null,
@@ -1482,6 +1451,11 @@ async function run() {
             }
             if ((pi.order_sla || 'Sin info') !== (orderMeta.order_sla || 'Sin info')) {
               rowPatch.order_sla = orderMeta.order_sla;
+            }
+            const piPlatMs = pi.platform_created_at ? new Date(pi.platform_created_at).getTime() : 0;
+            const metaPlatMs = orderMeta.platform_created_at ? new Date(orderMeta.platform_created_at).getTime() : 0;
+            if (orderMeta.platform_created_at && Math.abs(piPlatMs - metaPlatMs) > 60000) {
+              rowPatch.platform_created_at = orderMeta.platform_created_at;
             }
             if (Boolean(pi.is_priority) !== Boolean(orderMeta.is_priority)) {
               rowPatch.is_priority = Boolean(orderMeta.is_priority);
@@ -1804,6 +1778,7 @@ async function run() {
               coverage: orderMeta.coverage,
               order_tags: orderMeta.order_tags,
               order_sla: orderMeta.order_sla,
+              platform_created_at: orderMeta.platform_created_at || null,
               is_priority: Boolean(orderMeta.is_priority),
               priority_reason: orderMeta.priority_reason || null,
               priority_at: orderMeta.priority_at || null,

@@ -683,6 +683,105 @@ function resolveProductImageForPicker(prod, order, syncedImagesMap = null) {
   return '';
 }
 
+function parsePlatformCreatedTimestampToIso(rawVal) {
+  if (rawVal === null || rawVal === undefined || rawVal === '') return null;
+  if (typeof rawVal === 'number' || /^\d{11,}$/.test(String(rawVal).trim())) {
+    const d = new Date(Number(rawVal));
+    return isNaN(d.getTime()) ? null : d.toISOString();
+  }
+  let s = String(rawVal).trim();
+  if (!s || s.toLowerCase() === 'sin info' || s === '-') return null;
+
+  if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(:\d{2})?\s*UTC$/i.test(s)) {
+    s = s.replace(/\s+UTC$/i, 'Z').replace(' ', 'T');
+  }
+  s = s.replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
+
+  if (/[zZ]$|[+-]\d{2}:\d{2}$/.test(s)) {
+    const d = new Date(s.includes(' ') ? s.replace(' ', 'T') : s);
+    return isNaN(d.getTime()) ? null : d.toISOString();
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?(\.\d+)?$/.test(s)) {
+    const d = new Date(s.replace(' ', 'T'));
+    return isNaN(d.getTime()) ? null : d.toISOString();
+  }
+
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+function resolveOrderPlatformCreatedAt(order) {
+  if (!order) return null;
+
+  if (order.raw_shopify_data?.created_at) {
+    const iso = parsePlatformCreatedTimestampToIso(order.raw_shopify_data.created_at);
+    if (iso) return iso;
+  }
+
+  if (order.raw_meli_data) {
+    const rm = Array.isArray(order.raw_meli_data) ? order.raw_meli_data[0] : order.raw_meli_data;
+    const rawMeliDate = rm?.date_created || rm?.orders?.[0]?.date_created || null;
+    const iso = parsePlatformCreatedTimestampToIso(rawMeliDate);
+    if (iso) return iso;
+  }
+
+  if (order.raw_paris_data) {
+    const rawParisDate =
+      order.raw_paris_data.originOrderDate ||
+      order.raw_paris_data.subOrders?.[0]?.originOrderDate ||
+      order.raw_paris_data.createdAt ||
+      null;
+    const iso = parsePlatformCreatedTimestampToIso(rawParisDate);
+    if (iso) return iso;
+  }
+
+  if (order.raw_walmart_data?.orderDate) {
+    const iso = parsePlatformCreatedTimestampToIso(order.raw_walmart_data.orderDate);
+    if (iso) return iso;
+  }
+
+  if (order.raw_ripley_data?.created_date) {
+    const iso = parsePlatformCreatedTimestampToIso(order.raw_ripley_data.created_date);
+    if (iso) return iso;
+  }
+
+  if (order.raw_woocommerce_data) {
+    const wcGmt = order.raw_woocommerce_data.date_created_gmt;
+    if (wcGmt) {
+      const gmtStr = String(wcGmt).trim();
+      const iso = parsePlatformCreatedTimestampToIso(/[zZ]|[+-]\d{2}:?\d{2}$/.test(gmtStr) ? gmtStr : `${gmtStr}Z`);
+      if (iso) return iso;
+    }
+    if (order.raw_woocommerce_data.date_created && !order.created_at) {
+      const iso = parsePlatformCreatedTimestampToIso(order.raw_woocommerce_data.date_created);
+      if (iso) return iso;
+    }
+  }
+
+  if (order.raw_tiendanube_data?.created_at) {
+    const iso = parsePlatformCreatedTimestampToIso(order.raw_tiendanube_data.created_at);
+    if (iso) return iso;
+  }
+
+  if (order.raw_jumpseller_data?.created_at) {
+    const iso = parsePlatformCreatedTimestampToIso(order.raw_jumpseller_data.created_at);
+    if (iso) return iso;
+  }
+
+  if (order.created_at) {
+    const iso = parsePlatformCreatedTimestampToIso(order.created_at);
+    if (iso) return iso;
+  }
+
+  if (order.raw_falabella_data?.CreatedAt) {
+    const iso = parsePlatformCreatedTimestampToIso(order.raw_falabella_data.CreatedAt);
+    if (iso) return iso;
+  }
+
+  return null;
+}
+
 function buildPickerOrderMeta(order) {
   const { platform, platformLogo } = resolveOrderPlatform(order);
   const shippingMethod = resolveCustomerShippingMethod(order);
@@ -690,6 +789,7 @@ function buildPickerOrderMeta(order) {
   const coverage = resolveOrderCoverage(order);
   const orderTags = buildOrderTagsForPicker(order);
   const { orderSla, hasSla } = resolveOrderSla(order);
+  const platformCreatedAt = resolveOrderPlatformCreatedAt(order);
 
   return {
     platform: String(platform || 'Manual').slice(0, 100),
@@ -699,6 +799,7 @@ function buildPickerOrderMeta(order) {
     coverage: coverage ? String(coverage).slice(0, 50) : null,
     order_tags: orderTags,
     order_sla: String(orderSla || 'Sin info').slice(0, 120),
+    platform_created_at: platformCreatedAt,
     hasSla,
     isPorPagar
   };
@@ -709,6 +810,7 @@ module.exports = {
   CHILE_ALL_COMUNAS_SET,
   resolveOrderPlatform,
   resolveOrderSla,
+  resolveOrderPlatformCreatedAt,
   resolveCustomerShippingMethod,
   resolveEffectiveCategoriaEntrega,
   resolveOrderPaymentInfo,

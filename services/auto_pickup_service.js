@@ -672,7 +672,8 @@ async function autoProcessSinglePickupOrder(orderId, options = {}) {
       payment_status: orderMeta.payment_status,
       coverage: orderMeta.coverage,
       order_tags: orderMeta.order_tags,
-      order_sla: orderMeta.order_sla
+      order_sla: orderMeta.order_sla,
+      platform_created_at: orderMeta.platform_created_at || null
     });
   });
 
