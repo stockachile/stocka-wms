@@ -9574,8 +9574,7 @@ function getClientKardexLocationsForWarehouse(locations, warehouseName) {
 function formatClientKardexLocationText(loc) {
   if (!loc) return '';
   const parts = [loc.zona, loc.espacio, loc.posicion].map(s => String(s || '').trim()).filter(Boolean);
-  const pathStr = parts.join(' > ');
-  return `${pathStr}${loc.is_zero_stock ? ' (0 Stock)' : ''}`;
+  return parts.join(' > ');
 }
 
 function renderClientKardexLocationBadgesHtml(locations, activeWarehouseFilter = '') {
@@ -9588,13 +9587,10 @@ function renderClientKardexLocationBadgesHtml(locations, activeWarehouseFilter =
   }
 
   const badgesHtml = locations.map(loc => {
-    const isZero = Boolean(loc.is_zero_stock);
     const isHighlighted = activeWarehouseFilter && getClientKardexLocationsForWarehouse([loc], activeWarehouseFilter).length > 0;
-    const borderStyle = isZero
-      ? 'border: 1px solid rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.05);'
-      : (isHighlighted
-          ? 'border: 1.5px solid #6366f1; background: rgba(99, 102, 241, 0.08); box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.12);'
-          : 'border: 1px solid var(--color-border); background: var(--color-surface);');
+    const borderStyle = isHighlighted
+      ? 'border: 1.5px solid #6366f1; background: rgba(99, 102, 241, 0.08); box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.12);'
+      : 'border: 1px solid var(--color-border); background: var(--color-surface);';
 
     return `
       <div style="display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0.55rem; border-radius: 6px; font-size: 0.78rem; ${borderStyle}">
@@ -9612,11 +9608,6 @@ function renderClientKardexLocationBadgesHtml(locations, activeWarehouseFilter =
           <i class="ri-arrow-right-s-line" style="color: var(--color-text-muted); font-size: 0.75rem;"></i>
           <span style="background: rgba(245, 158, 11, 0.12); color: #b45309; font-weight: 600; padding: 0.08rem 0.38rem; border-radius: 4px;">
             ${escapeKardexClientHtml(loc.posicion)}
-          </span>
-        ` : ''}
-        ${isZero ? `
-          <span style="background: #fee2e2; color: #ef4444; border: 1px solid #fca5a5; font-size: 0.68rem; font-weight: 700; padding: 0.05rem 0.35rem; border-radius: 4px; margin-left: 0.15rem;">
-            <i class="ri-forbid-line"></i> 0 Stock
           </span>
         ` : ''}
       </div>

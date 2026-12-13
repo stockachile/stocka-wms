@@ -805,6 +805,7 @@ window.syncEditedAlertOrderToPicker = async function(order, changesList = [], co
           coverage: baseRow.coverage || null,
           order_tags: baseRow.order_tags || null,
           order_sla: baseRow.order_sla || null,
+          platform_created_at: baseRow.platform_created_at || order.created_at || null,
           is_priority: Boolean(baseRow.is_priority),
           priority_reason: baseRow.priority_reason || null,
           priority_at: baseRow.priority_at || null,

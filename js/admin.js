@@ -14,14 +14,28 @@ import './reverse_rma_manager.js';
 import './rlo_product_picker.js?v=1.0.0';
 import './manual_order_number_validator.js?v=1.0.1';
 import { renderAdminDashboardV2 } from './admin_dashboard_v2.js?v=1.0.1';
-import { openAdminInventoryHealthModal, refreshAdminInventoryHealthBadge, formatAdminStockWithDeficit } from './inventory_health.js?v=1.0.0';
+import {
+  openAdminInventoryHealthModal,
+  refreshAdminInventoryHealthBadge,
+  refreshGlobalInventoryHealthSidebarBadge,
+  renderInventoryHealthAdmin,
+  initInventoryHealthRealtime,
+  formatAdminStockWithDeficit
+} from './inventory_health.js?v=2.0.0';
 
 window.renderSurveysAdmin = renderSurveysAdmin;
 window.renderInventoryCountAdmin = renderInventoryCountAdmin;
 window.renderReturnsWidgetCustomizer = renderReturnsWidgetCustomizer;
 window.openAdminInventoryHealthModal = openAdminInventoryHealthModal;
 window.refreshAdminInventoryHealthBadge = refreshAdminInventoryHealthBadge;
+window.refreshGlobalInventoryHealthSidebarBadge = refreshGlobalInventoryHealthSidebarBadge;
+window.renderInventoryHealthAdmin = renderInventoryHealthAdmin;
+window.initInventoryHealthRealtime = initInventoryHealthRealtime;
 window.formatAdminStockWithDeficit = formatAdminStockWithDeficit;
+window.openDirectBulkStockAdjustModal = openDirectBulkStockAdjustModal;
+window.openBulkStockTransferModal = openBulkStockTransferModal;
+window.openCommittedDetailModal = openCommittedDetailModal;
+window.openAdminProductMovementsModal = openAdminProductMovementsModal;
 
 window.ALPHA_COBERTURA_36 = [
   'cerrillos', 'cerro navia', 'conchali', 'el bosque', 'estacion central',
@@ -7466,6 +7480,77 @@ window.loadSyncedProductImagesMapForOrder = async function(items, comercio) {
   return map;
 };
 
+window.resolveOrderPlatformCreatedAtForPicker = function(order) {
+  if (!order) return null;
+  const toIso = (rawVal) => {
+    if (rawVal === null || rawVal === undefined || rawVal === '') return null;
+    if (typeof rawVal === 'number' || /^\d{11,}$/.test(String(rawVal).trim())) {
+      const d = new Date(Number(rawVal));
+      return isNaN(d.getTime()) ? null : d.toISOString();
+    }
+    let s = String(rawVal).trim();
+    if (!s || s.toLowerCase() === 'sin info' || s === '-') return null;
+    if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(:\d{2})?\s*UTC$/i.test(s)) {
+      s = s.replace(/\s+UTC$/i, 'Z').replace(' ', 'T');
+    }
+    s = s.replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
+    if (/[zZ]$|[+-]\d{2}:\d{2}$/.test(s)) {
+      const d = new Date(s.includes(' ') ? s.replace(' ', 'T') : s);
+      return isNaN(d.getTime()) ? null : d.toISOString();
+    }
+    if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?(\.\d+)?$/.test(s)) {
+      const d = new Date(s.replace(' ', 'T'));
+      return isNaN(d.getTime()) ? null : d.toISOString();
+    }
+    const d = new Date(s);
+    return isNaN(d.getTime()) ? null : d.toISOString();
+  };
+
+  if (order.raw_shopify_data?.created_at) {
+    const iso = toIso(order.raw_shopify_data.created_at);
+    if (iso) return iso;
+  }
+  if (order.raw_meli_data) {
+    const rm = Array.isArray(order.raw_meli_data) ? order.raw_meli_data[0] : order.raw_meli_data;
+    const iso = toIso(rm?.date_created || rm?.orders?.[0]?.date_created);
+    if (iso) return iso;
+  }
+  if (order.raw_paris_data) {
+    const iso = toIso(order.raw_paris_data.originOrderDate || order.raw_paris_data.subOrders?.[0]?.originOrderDate || order.raw_paris_data.createdAt);
+    if (iso) return iso;
+  }
+  if (order.raw_walmart_data?.orderDate) {
+    const iso = toIso(order.raw_walmart_data.orderDate);
+    if (iso) return iso;
+  }
+  if (order.raw_ripley_data?.created_date) {
+    const iso = toIso(order.raw_ripley_data.created_date);
+    if (iso) return iso;
+  }
+  if (order.raw_woocommerce_data?.date_created_gmt) {
+    const g = String(order.raw_woocommerce_data.date_created_gmt).trim();
+    const iso = toIso(/[zZ]|[+-]\d{2}:?\d{2}$/.test(g) ? g : `${g}Z`);
+    if (iso) return iso;
+  }
+  if (order.raw_tiendanube_data?.created_at) {
+    const iso = toIso(order.raw_tiendanube_data.created_at);
+    if (iso) return iso;
+  }
+  if (order.raw_jumpseller_data?.created_at) {
+    const iso = toIso(order.raw_jumpseller_data.created_at);
+    if (iso) return iso;
+  }
+  if (order.created_at) {
+    const iso = toIso(order.created_at);
+    if (iso) return iso;
+  }
+  if (order.raw_falabella_data?.CreatedAt) {
+    const iso = toIso(order.raw_falabella_data.CreatedAt);
+    if (iso) return iso;
+  }
+  return null;
+};
+
 window.buildPickerOrderMeta = function(order) {
   const { platform, platformLogo } = window.resolveOrderPlatformForPicker(order);
   const shippingMethod = window.resolveCustomerShippingMethodForPicker(order);
@@ -7473,6 +7558,7 @@ window.buildPickerOrderMeta = function(order) {
   const coverage = window.resolveOrderCoverageForPicker(order);
   const orderTags = window.buildOrderTagsForPicker(order);
   const { orderSla, hasSla } = window.resolveOrderSlaForPicker(order);
+  const platformCreatedAt = window.resolveOrderPlatformCreatedAtForPicker(order);
   const prioInfo = (typeof window.getOrderPrepPriorityInfo === 'function')
     ? window.getOrderPrepPriorityInfo(order)
     : { active: Boolean(order?.preparation_priority), reason: order?.preparation_priority_reason || '', setAt: order?.preparation_priority_at || null, setBy: order?.preparation_priority_by || null };
@@ -7485,6 +7571,7 @@ window.buildPickerOrderMeta = function(order) {
     coverage: coverage ? String(coverage).slice(0, 50) : null,
     order_tags: orderTags,
     order_sla: String(orderSla || 'Sin info').slice(0, 120),
+    platform_created_at: platformCreatedAt,
     is_priority: isPrio,
     priority_reason: isPrio && prioInfo.reason ? String(prioInfo.reason).trim().slice(0, 500) : null,
     priority_at: isPrio ? (prioInfo.setAt || null) : null,
@@ -11182,11 +11269,14 @@ async function init() {
         view === 'returns_admin' || view === 'pos_admin' || view === 'tickets_admin' ||
         view === 'movements_admin' || view === 'surveys_admin' || view === 'inventory_count' ||
         view === 'inventory_coverage_admin' || view === 'inventory_coverage' ||
+        view === 'inventory_health_admin' || view === 'inventory_health' ||
         view === 'picker_kpis_admin';
     };
 
     const activateAdminView = (rawView, historyOptions = {}) => {
-      let view = rawView === 'inventory_coverage' ? 'inventory_coverage_admin' : rawView;
+      let view = rawView === 'inventory_coverage'
+        ? 'inventory_coverage_admin'
+        : (rawView === 'inventory_health' ? 'inventory_health_admin' : rawView);
       if (view === 'incidencias_admin' && !window.STOCKA_INCIDENCIAS_MODULE_ENABLED) {
         view = 'dashboard';
       }
@@ -11223,6 +11313,13 @@ async function init() {
       } else if (view === 'inventory_admin') {
         viewTitle.textContent = 'Inventario';
         renderAdminInventory();
+      } else if (view === 'inventory_health_admin') {
+        viewTitle.textContent = 'Centro de Salud de Inventario';
+        const pendingOpts = window._pendingInventoryHealthOptions || {};
+        window._pendingInventoryHealthOptions = null;
+        if (typeof window.renderInventoryHealthAdmin === 'function') {
+          window.renderInventoryHealthAdmin(pendingOpts);
+        }
       } else if (view === 'inventory_coverage_admin' || view === 'inventory_coverage') {
         viewTitle.textContent = 'Cobertura de Inventario y Salud de Catálogo (30d)';
         if (typeof window.renderInventoryCoverageAdmin === 'function') {
@@ -11979,8 +12076,30 @@ window.updateAdminBadges = async function() {
       console.warn('Error fetching active inventory requests for admin badge:', err);
     }
 
+    // 13. Centro de Salud de Inventario (Global Sidebar Badge + Realtime)
+    try {
+      if (typeof refreshGlobalInventoryHealthSidebarBadge === 'function') {
+        await refreshGlobalInventoryHealthSidebarBadge();
+      }
+      if (typeof initInventoryHealthRealtime === 'function') {
+        initInventoryHealthRealtime();
+      }
+    } catch (err) {
+      console.warn('Error fetching inventory health count for admin badge:', err);
+    }
+
   } catch (e) {
     console.error('Error updating admin badges:', e);
+  }
+};
+
+window.openInventoryHealthCenter = function(options = {}) {
+  window._pendingInventoryHealthOptions = options || {};
+  const navLink = document.querySelector('.sidebar .nav-item[data-view="inventory_health_admin"]');
+  if (navLink) {
+    navLink.click();
+  } else if (typeof window.renderInventoryHealthAdmin === 'function') {
+    window.renderInventoryHealthAdmin(options || {});
   }
 };
 
@@ -38683,38 +38802,45 @@ async function renderAdminInventory() {
 
   appContent.innerHTML = `
     <!-- PESTAÑAS DE NAVEGACIÓN EN INVENTARIO ADMIN -->
-    <div style="margin-bottom: 1.5rem; display: flex; align-items: center; justify-content: space-between; border-bottom: 2px solid var(--color-border); padding-bottom: 0.5rem; flex-wrap: wrap; gap: 1rem;">
-      <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-        <button id="tab-admin-inv-stock" class="btn btn-outline" style="height: 40px; padding: 0.5rem 1.25rem; font-size: 0.9rem; font-weight: 600; border-radius: var(--radius-md); ${isStockTab ? 'background: var(--color-primary); color: #fff; border-color: var(--color-primary);' : 'background: transparent; color: var(--color-text-muted); border-color: var(--color-border);'}">
-          <i class="ri-box-3-line" style="margin-right: 0.35rem;"></i> Stock y Catálogo
+    <div class="admin-inv-topbar">
+      <div class="admin-inv-tabs-nav" role="tablist" aria-label="Secciones de Inventario">
+        <button id="tab-admin-inv-stock" type="button" role="tab" aria-selected="${isStockTab}" class="admin-inv-tab ${isStockTab ? 'is-active' : ''}">
+          <i class="ri-box-3-line"></i>
+          <span>Stock y Catálogo</span>
         </button>
-        <button id="tab-admin-inv-transfers" class="btn btn-outline" style="height: 40px; padding: 0.5rem 1.25rem; font-size: 0.9rem; font-weight: 600; border-radius: var(--radius-md); ${isTransfersTab ? 'background: #4f46e5; color: #fff; border-color: #4f46e5;' : 'background: transparent; color: var(--color-text-muted); border-color: var(--color-border);'}">
-          <i class="ri-truck-line" style="margin-right: 0.35rem;"></i> Transferencias entre Bodegas
-          <span id="badge-admin-inv-transfers" style="display: none; background: #f59e0b; color: #fff; font-size: 0.7rem; font-weight: 700; padding: 0.15rem 0.5rem; border-radius: 9999px; margin-left: 0.4rem;">0</span>
+        <button id="tab-admin-inv-transfers" type="button" role="tab" aria-selected="${isTransfersTab}" class="admin-inv-tab is-transfers ${isTransfersTab ? 'is-active' : ''}" title="Transferencias entre Bodegas">
+          <i class="ri-truck-line"></i>
+          <span>Transferencias</span>
+          <span id="badge-admin-inv-transfers" class="admin-inv-tab-badge" style="background: #f59e0b;">0</span>
         </button>
-        <button id="tab-admin-inv-locations" class="btn btn-outline" style="height: 40px; padding: 0.5rem 1.25rem; font-size: 0.9rem; font-weight: 600; border-radius: var(--radius-md); ${isLocationsTab ? 'background: var(--color-primary); color: #fff; border-color: var(--color-primary);' : 'background: transparent; color: var(--color-text-muted); border-color: var(--color-border);'}">
-          <i class="ri-map-pin-2-line" style="margin-right: 0.35rem;"></i> Ubicaciones
+        <button id="tab-admin-inv-locations" type="button" role="tab" aria-selected="${isLocationsTab}" class="admin-inv-tab ${isLocationsTab ? 'is-active' : ''}">
+          <i class="ri-map-pin-2-line"></i>
+          <span>Ubicaciones</span>
         </button>
-        <button id="tab-admin-inv-requests" class="btn btn-outline" style="height: 40px; padding: 0.5rem 1.25rem; font-size: 0.9rem; font-weight: 600; border-radius: var(--radius-md); ${isReqsTab ? 'background: var(--color-primary); color: #fff; border-color: var(--color-primary);' : 'background: transparent; color: var(--color-text-muted); border-color: var(--color-border);'}">
-          <i class="ri-survey-line" style="margin-right: 0.35rem;"></i> Solicitudes de Inventario
-          <span id="badge-admin-inv-requests" style="display: none; background: #ef4444; color: #fff; font-size: 0.7rem; font-weight: 700; padding: 0.15rem 0.5rem; border-radius: 9999px; margin-left: 0.4rem;">0</span>
+        <button id="tab-admin-inv-requests" type="button" role="tab" aria-selected="${isReqsTab}" class="admin-inv-tab ${isReqsTab ? 'is-active' : ''}" title="Solicitudes de Inventario">
+          <i class="ri-survey-line"></i>
+          <span>Solicitudes</span>
+          <span id="badge-admin-inv-requests" class="admin-inv-tab-badge" style="background: #ef4444;">0</span>
         </button>
-        <button id="tab-admin-inv-mobile-count" class="btn btn-outline" style="height: 40px; padding: 0.5rem 1.25rem; font-size: 0.9rem; font-weight: 600; border-radius: var(--radius-md); background: rgba(16, 185, 129, 0.08); color: #059669; border-color: rgba(16, 185, 129, 0.3);" title="Abrir Conteo con Teléfono / Escáner Móvil">
-          <i class="ri-qr-scan-2-line" style="margin-right: 0.35rem;"></i> Conteo con Teléfono
+        <button id="tab-admin-inv-mobile-count" type="button" role="tab" aria-selected="false" class="admin-inv-tab is-shortcut" title="Abrir Conteo con Teléfono / Escáner Móvil">
+          <i class="ri-qr-scan-2-line"></i>
+          <span>Conteo Móvil</span>
+          <i class="ri-arrow-right-up-line" style="font-size: 0.78rem; opacity: 0.75;"></i>
         </button>
       </div>
-      <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-        <button id="btn-admin-refresh-global" class="btn btn-outline" style="height: 38px; display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; border-color: var(--color-border); color: var(--color-text-main); background: transparent; font-weight: 600;" title="Actualizar y refrescar datos de inventario">
-          <i class="ri-refresh-line" id="icon-admin-refresh-global"></i> Actualizar
+
+      <div class="admin-inv-actions" aria-label="Acciones rápidas de inventario">
+        <button id="btn-admin-refresh-global" type="button" class="btn btn-outline admin-inv-action-btn is-icon-only" style="border-color: var(--color-border); color: var(--color-text-main); background: transparent;" title="Actualizar y refrescar datos de inventario">
+          <i class="ri-refresh-line" id="icon-admin-refresh-global"></i>
         </button>
-        <button id="btn-admin-open-dimensions-modal" class="btn btn-outline" style="height: 38px; display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; border-color: #059669; color: #059669; background: rgba(5, 150, 105, 0.06); font-weight: 600;" title="Generar Hoja / Planilla de Dimensiones y Pesaje para Bodega">
-          <i class="ri-ruler-2-line"></i> Solicitud de Dimensiones
+        <button id="btn-admin-open-dimensions-modal" type="button" class="btn btn-outline admin-inv-action-btn" style="border-color: rgba(5, 150, 105, 0.45); color: #059669; background: rgba(5, 150, 105, 0.06);" title="Generar Hoja / Planilla de Dimensiones y Pesaje para Bodega">
+          <i class="ri-ruler-2-line"></i> Dimensiones
         </button>
-        <button id="btn-admin-quick-new-transfer" class="btn btn-outline" style="height: 38px; display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; border-color: #4f46e5; color: #4f46e5; background: rgba(79, 70, 229, 0.06); font-weight: 700;">
-          <i class="ri-truck-line"></i> Solicitar Transferencia
+        <button id="btn-admin-quick-new-transfer" type="button" class="btn btn-outline admin-inv-action-btn" style="border-color: rgba(79, 70, 229, 0.45); color: #4f46e5; background: rgba(79, 70, 229, 0.06);" title="Solicitar Transferencia entre Bodegas">
+          <i class="ri-truck-line"></i> Transferencia
         </button>
-        <button id="btn-admin-quick-new-request" class="btn btn-primary" style="height: 38px; display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; background: #6366f1; border-color: #6366f1;">
-          <i class="ri-add-line"></i> Nueva Solicitud de Inventario
+        <button id="btn-admin-quick-new-request" type="button" class="btn btn-primary admin-inv-action-btn" style="background: #6366f1; border-color: #6366f1;" title="Crear Nueva Solicitud de Inventario">
+          <i class="ri-add-line"></i> Nueva Solicitud
         </button>
       </div>
     </div>
@@ -48694,8 +48820,7 @@ function getKardexLocationsForWarehouse(locations, warehouseName) {
 function formatKardexLocationText(loc) {
   if (!loc) return '';
   const parts = [loc.zona, loc.espacio, loc.posicion].map(s => String(s || '').trim()).filter(Boolean);
-  const pathStr = parts.join(' > ');
-  return `${pathStr}${loc.is_zero_stock ? ' (0 Stock)' : ''}`;
+  return parts.join(' > ');
 }
 
 function renderKardexLocationBadgesListHtml(locations, sku, productComercio = '', activeWarehouseFilter = '', allowAdminEdit = true) {
@@ -48717,13 +48842,10 @@ function renderKardexLocationBadgesListHtml(locations, sku, productComercio = ''
   }
 
   const badgesHtml = locations.map(loc => {
-    const isZero = Boolean(loc.is_zero_stock);
     const isHighlighted = activeWarehouseFilter && getKardexLocationsForWarehouse([loc], activeWarehouseFilter).length > 0;
-    const borderStyle = isZero
-      ? 'border: 1px solid rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.05);'
-      : (isHighlighted
-          ? 'border: 1.5px solid #6366f1; background: rgba(99, 102, 241, 0.08); box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.12);'
-          : 'border: 1px solid var(--color-border); background: var(--color-surface);');
+    const borderStyle = isHighlighted
+      ? 'border: 1.5px solid #6366f1; background: rgba(99, 102, 241, 0.08); box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.12);'
+      : 'border: 1px solid var(--color-border); background: var(--color-surface);';
 
     return `
       <div class="${canEdit ? 'kardex-loc-pill-editable' : ''}" data-loc-id="${escapeHtmlAttr(loc.id || '')}" style="display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0.55rem; border-radius: 6px; font-size: 0.78rem; ${borderStyle} ${canEdit ? 'cursor: pointer;' : ''}" title="${canEdit ? 'Haz clic para editar esta ubicación física' : 'Ubicación física registrada'}">
@@ -48741,11 +48863,6 @@ function renderKardexLocationBadgesListHtml(locations, sku, productComercio = ''
           <i class="ri-arrow-right-s-line" style="color: var(--color-text-muted); font-size: 0.75rem;"></i>
           <span style="background: rgba(245, 158, 11, 0.12); color: #b45309; font-weight: 600; padding: 0.08rem 0.38rem; border-radius: 4px;">
             ${escapeHtmlAttr(loc.posicion)}
-          </span>
-        ` : ''}
-        ${isZero ? `
-          <span style="background: #fee2e2; color: #ef4444; border: 1px solid #fca5a5; font-size: 0.68rem; font-weight: 700; padding: 0.05rem 0.35rem; border-radius: 4px; margin-left: 0.15rem;">
-            <i class="ri-forbid-line"></i> 0 Stock
           </span>
         ` : ''}
         ${canEdit ? `<i class="ri-pencil-line" style="color: var(--color-text-muted); font-size: 0.74rem; margin-left: 0.15rem; opacity: 0.75;"></i>` : ''}
@@ -49231,10 +49348,9 @@ async function openAdminProductMovementsModal(productId, sku, name) {
         const whLocationsSubHtml = whLocs.length > 0
           ? `<div style="margin-top: 0.22rem; display: flex; flex-direction: column; gap: 0.18rem;">
               ${whLocs.map(loc => {
-                const isZero = Boolean(loc.is_zero_stock);
                 return `
-                  <span style="display: inline-flex; align-items: center; gap: 0.22rem; font-size: 0.71rem; font-weight: 600; color: ${isZero ? '#ef4444' : '#6366f1'}; background: ${isZero ? 'rgba(239, 68, 68, 0.08)' : 'rgba(99, 102, 241, 0.08)'}; border: 1px solid ${isZero ? 'rgba(239, 68, 68, 0.25)' : 'rgba(99, 102, 241, 0.2)'}; padding: 0.08rem 0.38rem; border-radius: 4px; width: fit-content;" title="Ubicación física registrada en ${escapeHtmlAttr(m.warehouseName)}">
-                    <i class="ri-map-pin-2-line"></i> ${escapeHtmlAttr(loc.zona)} › ${escapeHtmlAttr(loc.espacio)}${loc.posicion ? ` › ${escapeHtmlAttr(loc.posicion)}` : ''}${isZero ? ' (0 Stock)' : ''}
+                  <span style="display: inline-flex; align-items: center; gap: 0.22rem; font-size: 0.71rem; font-weight: 600; color: #6366f1; background: rgba(99, 102, 241, 0.08); border: 1px solid rgba(99, 102, 241, 0.2); padding: 0.08rem 0.38rem; border-radius: 4px; width: fit-content;" title="Ubicación física registrada en ${escapeHtmlAttr(m.warehouseName)}">
+                    <i class="ri-map-pin-2-line"></i> ${escapeHtmlAttr(loc.zona)} › ${escapeHtmlAttr(loc.espacio)}${loc.posicion ? ` › ${escapeHtmlAttr(loc.posicion)}` : ''}
                   </span>
                 `;
               }).join('')}
@@ -111367,7 +111483,8 @@ window.editWmsOrderShippingDetails = async function(orderId) {
                   ...(pickerMeta ? {
                     coverage: pickerMeta.coverage,
                     order_tags: pickerMeta.order_tags,
-                    order_sla: pickerMeta.order_sla
+                    order_sla: pickerMeta.order_sla,
+                    ...(pickerMeta.platform_created_at ? { platform_created_at: pickerMeta.platform_created_at } : {})
                   } : {})
                 })
                 .eq('order_number', orderNumber);
@@ -114020,6 +114137,7 @@ window.propagateOrderUpdateToPicker = async function(order, options = {}) {
         coverage: pickerMeta.coverage,
         order_tags: pickerMeta.order_tags,
         order_sla: pickerMeta.order_sla,
+        ...(pickerMeta.platform_created_at ? { platform_created_at: pickerMeta.platform_created_at } : {}),
         is_priority: Boolean(pickerMeta.is_priority),
         priority_reason: pickerMeta.priority_reason || null,
         priority_at: pickerMeta.priority_at || null,
@@ -114233,6 +114351,7 @@ window.propagateOrderUpdateToPicker = async function(order, options = {}) {
       coverage: propPickerMeta.coverage,
       order_tags: propPickerMeta.order_tags,
       order_sla: propPickerMeta.order_sla,
+      platform_created_at: propPickerMeta.platform_created_at || order.created_at || null,
       is_priority: Boolean(propPickerMeta.is_priority),
       priority_reason: propPickerMeta.priority_reason || null,
       priority_at: propPickerMeta.priority_at || null,
@@ -114845,6 +114964,7 @@ window.sendSingleOrderToPicker = async function(order, options = {}) {
       coverage: sendPickerMeta.coverage,
       order_tags: sendPickerMeta.order_tags,
       order_sla: sendPickerMeta.order_sla,
+      platform_created_at: sendPickerMeta.platform_created_at || order.created_at || null,
       is_priority: Boolean(sendPickerMeta.is_priority),
       priority_reason: sendPickerMeta.priority_reason || null,
       priority_at: sendPickerMeta.priority_at || null,
@@ -114913,6 +115033,7 @@ window.sendSingleOrderToPicker = async function(order, options = {}) {
       coverage: sendPickerMeta.coverage,
       order_tags: sendPickerMeta.order_tags,
       order_sla: sendPickerMeta.order_sla,
+      platform_created_at: sendPickerMeta.platform_created_at || order.created_at || null,
       is_priority: Boolean(sendPickerMeta.is_priority),
       priority_reason: sendPickerMeta.priority_reason || null,
       priority_at: sendPickerMeta.priority_at || null,

@@ -15,7 +15,6 @@
  * 5. Carga masiva por planilla (Excel/CSV/Pegado directo) con validación previa y vista previa interactiva
  * 6. Soporte multi-bodega y multi-ubicación por producto dentro de la misma bodega
  * 7. Sincronización en tiempo real con la pantalla del operario en el sistema Picker
- * 8. Marcado y desmarcado de 0 Stock en ubicaciones
  */
 
 // Configuración Supabase (WMS y Picker)
@@ -64,8 +63,17 @@ window.locationsState = {
   activeCommerce: '',        // Comercio seleccionado
   activeBodega: '',          // Bodega de trabajo seleccionada
   searchFilter: '',          // Filtro de búsqueda textual
-  statusFilter: 'ALL',       // ALL | WITH_LOCATION | WITHOUT_LOCATION | WITH_STOCK_WITHOUT_LOCATION | WITH_STOCK | ZERO
+  statusFilter: 'ALL',       // ALL | WITH_LOCATION | WITHOUT_LOCATION | WITH_STOCK_WITHOUT_LOCATION | WITH_STOCK
   sortBy: 'DEFAULT',         // DEFAULT | STOCK_DESC | STOCK_ASC
+  variantConfig: null,       // Configuración de variantes del comercio (naming, options, colors)
+  positionsConfig: null,     // Configuración de posiciones pre-creadas del comercio (rangos/listas/exclusividad)
+  positionsConfigCommerce: '', // Comercio al que pertenece positionsConfig cargado
+  variantFilters: {          // Filtros activos por variante del catálogo
+    color: '',
+    talla: '',
+    var1: '',
+    var2: ''
+  },
   quickEditMode: false,      // Modo de edición rápida tipo planilla
   quickEditDrafts: {},       // Borradores en memoria del modo Edición Rápida (persisten al buscar o filtrar)
   locations: [],             // Lista de registros de product_locations
@@ -125,6 +133,1080 @@ function normalizeCommerceName(name) {
   if (!name) return '';
   return String(name).trim().toLowerCase()
     .normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+/**
+ * Helpers de búsqueda inteligente de productos (SKU, código de barras, alias, nombre y palabras separadas por coma/espacio)
+ */
+function normalizeLocationSearchText(str) {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
+function normalizeLocationSearchLoose(str) {
+  return normalizeLocationSearchText(str)
+    .replace(/[/\\|_,;:+()\[\]·\-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function tokenizeLocationSearchQuery(rawQuery) {
+  const norm = normalizeLocationSearchText(rawQuery);
+  if (!norm) return [];
+  return norm
+    .split(/[\s,;]+/)
+    .map(t => t.replace(/^[/|]+|[/|]+$/g, '').trim())
+    .filter(Boolean);
+}
+
+function escapeLocationRegExp(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function parseLocationProductOptions(rawOptions) {
+  if (!rawOptions) return null;
+  if (typeof rawOptions === 'string') {
+    try { return JSON.parse(rawOptions); } catch (_) { return null; }
+  }
+  return typeof rawOptions === 'object' ? rawOptions : null;
+}
+
+function extractLocationProductBarcodes(p) {
+  const parsedOpts = parseLocationProductOptions(p?.options);
+  const origin = String(p?.barcode || '').trim();
+  const wms = String(p?.barcode_wms || '').trim();
+  const altRaw = [
+    ...(Array.isArray(p?.alternate_barcodes) ? p.alternate_barcodes : []),
+    ...(Array.isArray(parsedOpts?.alternate_barcodes) ? parsedOpts.alternate_barcodes : []),
+    ...(Array.isArray(parsedOpts?.barcodes) ? parsedOpts.barcodes : [])
+  ];
+
+  const seenNorm = new Set();
+  const all = [];
+  const addCode = (val) => {
+    const clean = String(val || '').trim();
+    if (!clean) return;
+    const norm = normalizeLocationSearchText(clean);
+    if (!norm || seenNorm.has(norm)) return;
+    seenNorm.add(norm);
+    all.push(clean);
+  };
+
+  addCode(wms);
+  addCode(origin);
+  altRaw.forEach(addCode);
+
+  return { origin, wms, all, allNorm: Array.from(seenNorm) };
+}
+
+function buildLocationProductSearchIndex(p) {
+  if (!p) return { skuNorm: '', barcodes: { origin: '', wms: '', all: [], allNorm: [] }, searchText: '', searchTextLoose: '' };
+  const barcodes = extractLocationProductBarcodes(p);
+  const parsedOpts = parseLocationProductOptions(p.options);
+  const optValues = [];
+  if (parsedOpts && typeof parsedOpts === 'object') {
+    const vals = Array.isArray(parsedOpts)
+      ? parsedOpts.map(e => e?.value)
+      : Object.entries(parsedOpts)
+          .filter(([k]) => !/image|img|color_bg|color_text|price|cost|weight|send_|barcode/i.test(k))
+          .map(([, v]) => v);
+    vals.forEach(v => {
+      if (v !== null && v !== undefined && typeof v !== 'object' && typeof v !== 'boolean') {
+        const s = String(v).trim();
+        if (s && s.toLowerCase() !== 'default title' && !/^#[0-9a-f]{3,8}$/i.test(s)) optValues.push(s);
+      }
+    });
+  }
+
+  const rawParts = [
+    p.sku,
+    p.name,
+    p.alias,
+    p.color,
+    p.talla,
+    p.variable_1,
+    p.variable_2,
+    ...optValues,
+    ...barcodes.all
+  ].filter(Boolean).join(' ');
+
+  return {
+    skuNorm: normalizeLocationSearchText(p.sku),
+    barcodes,
+    searchText: normalizeLocationSearchText(rawParts),
+    searchTextLoose: normalizeLocationSearchLoose(rawParts)
+  };
+}
+
+function highlightLocationSearchTokens(rawText, tokens, strictSingleChar = false) {
+  const text = String(rawText || '');
+  if (!text) return '';
+  if (!Array.isArray(tokens) || tokens.length === 0) return escapeHtml(text);
+
+  const normChars = [];
+  const origIdxMap = [];
+  for (let i = 0; i < text.length; i++) {
+    const base = text[i].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    for (let j = 0; j < base.length; j++) {
+      normChars.push(base[j]);
+      origIdxMap.push(i);
+    }
+  }
+  const normStr = normChars.join('');
+  if (!normStr) return escapeHtml(text);
+
+  const ranges = [];
+  const boundaryRe = /^[\s\-/_.,()\[\]|·:]$/;
+
+  for (const tok of tokens) {
+    if (!tok) continue;
+    let startAt = 0;
+    while (startAt < normStr.length) {
+      const idx = normStr.indexOf(tok, startAt);
+      if (idx === -1) break;
+      const endNorm = idx + tok.length;
+
+      let valid = true;
+      if (strictSingleChar && tok.length === 1) {
+        const prevCh = idx > 0 ? normStr[idx - 1] : '';
+        const nextCh = endNorm < normStr.length ? normStr[endNorm] : '';
+        const prevOk = idx === 0 || boundaryRe.test(prevCh);
+        const nextOk = endNorm === normStr.length || boundaryRe.test(nextCh);
+        valid = prevOk && nextOk;
+      }
+
+      if (valid) {
+        ranges.push([origIdxMap[idx], origIdxMap[endNorm - 1] + 1]);
+      }
+      startAt = idx + 1;
+    }
+  }
+
+  if (ranges.length === 0) return escapeHtml(text);
+
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged = [ranges[0]];
+  for (let i = 1; i < ranges.length; i++) {
+    const last = merged[merged.length - 1];
+    if (ranges[i][0] <= last[1]) {
+      last[1] = Math.max(last[1], ranges[i][1]);
+    } else {
+      merged.push(ranges[i]);
+    }
+  }
+
+  let out = '';
+  let cursor = 0;
+  for (const [s, e] of merged) {
+    if (s > cursor) out += escapeHtml(text.slice(cursor, s));
+    out += `<mark style="background: rgba(99, 102, 241, 0.22); color: inherit; border-radius: 3px; padding: 0 2px; font-weight: 700;">${escapeHtml(text.slice(s, e))}</mark>`;
+    cursor = e;
+  }
+  if (cursor < text.length) out += escapeHtml(text.slice(cursor));
+  return out;
+}
+
+function findExactLocationProduct(catalog, rawInput) {
+  const queryNorm = normalizeLocationSearchText(rawInput);
+  if (!queryNorm || !Array.isArray(catalog) || catalog.length === 0) return null;
+
+  // 1. Coincidencia exacta por SKU
+  const bySku = catalog.find(p => normalizeLocationSearchText(p.sku) === queryNorm);
+  if (bySku) return { product: bySku, matchType: 'sku' };
+
+  // 2. Coincidencia exacta por código de barras (origin, WMS o alternativos)
+  const byBarcode = catalog.find(p => {
+    const bcs = extractLocationProductBarcodes(p);
+    return bcs.allNorm.includes(queryNorm);
+  });
+  if (byBarcode) return { product: byBarcode, matchType: 'barcode' };
+
+  return null;
+}
+
+function searchLocationProducts(catalog, rawQuery, activeBodega, warehouses) {
+  const list = Array.isArray(catalog) ? catalog : [];
+  const queryNorm = normalizeLocationSearchText(rawQuery);
+  const tokens = tokenizeLocationSearchQuery(rawQuery);
+
+  const enriched = list.map(p => {
+    const idx = buildLocationProductSearchIndex(p);
+    const stInfo = computeProductStockForBodega(p, activeBodega, warehouses);
+    const effStock = (activeBodega && activeBodega !== 'ALL') ? (stInfo.bodegaPhysical || 0) : (stInfo.totalPhysical || 0);
+    return { product: p, idx, stInfo, effStock };
+  });
+
+  if (tokens.length === 0) {
+    enriched.sort((a, b) => {
+      const ha = a.effStock > 0 ? 1 : 0;
+      const hb = b.effStock > 0 ? 1 : 0;
+      if (ha !== hb) return hb - ha;
+      if (b.effStock !== a.effStock) return b.effStock - a.effStock;
+      return String(a.product.name || '').localeCompare(String(b.product.name || ''), 'es', { numeric: true, sensitivity: 'base' });
+    });
+    return { results: enriched.map(e => ({ ...e, score: 100, matchedBarcode: false })), tokens: [], strictSingleChar: false, queryNorm: '' };
+  }
+
+  const wordReCache = new Map();
+  const getWordRe = (tok) => {
+    if (!wordReCache.has(tok)) {
+      wordReCache.set(tok, new RegExp(`(?:^|[\\s\\-/_.,()\\[\\]|·:])${escapeLocationRegExp(tok)}(?:$|[\\s\\-/_.,()\\[\\]|·:])`));
+    }
+    return wordReCache.get(tok);
+  };
+
+  const matchTokens = (idx, strictSingleChar) => {
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (strictSingleChar && tok.length === 1) {
+        const re = getWordRe(tok);
+        if (!re.test(idx.searchText) && !re.test(idx.searchTextLoose)) return false;
+      } else {
+        if (!idx.searchText.includes(tok) && !idx.searchTextLoose.includes(tok)) return false;
+      }
+    }
+    return true;
+  };
+
+  let strictSingleChar = tokens.length >= 2 && tokens.some(t => t.length === 1);
+  let matched = enriched.filter(e => matchTokens(e.idx, strictSingleChar));
+  if (strictSingleChar && matched.length === 0) {
+    strictSingleChar = false;
+    matched = enriched.filter(e => matchTokens(e.idx, false));
+  }
+
+  const scored = matched.map(e => {
+    let score = 200;
+    let matchedBarcode = false;
+
+    if (queryNorm && e.idx.barcodes.allNorm.includes(queryNorm)) {
+      score = 1000;
+      matchedBarcode = true;
+    } else if (queryNorm && e.idx.skuNorm === queryNorm) {
+      score = 920;
+    } else if (queryNorm && e.idx.barcodes.allNorm.some(bc => bc.includes(queryNorm))) {
+      score = 780;
+      matchedBarcode = true;
+    } else if (queryNorm && e.idx.skuNorm.startsWith(queryNorm)) {
+      score = 720;
+    } else if (tokens.every(tok => getWordRe(tok).test(e.idx.searchText) || getWordRe(tok).test(e.idx.searchTextLoose))) {
+      score = 500;
+    }
+
+    return { ...e, score, matchedBarcode };
+  });
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    const ha = a.effStock > 0 ? 1 : 0;
+    const hb = b.effStock > 0 ? 1 : 0;
+    if (ha !== hb) return hb - ha;
+    if (b.effStock !== a.effStock) return b.effStock - a.effStock;
+    return String(a.product.name || '').localeCompare(String(b.product.name || ''), 'es', { numeric: true, sensitivity: 'base' });
+  });
+
+  return { results: scored, tokens, strictSingleChar, queryNorm };
+}
+
+/**
+ * Helpers de Variantes del Catálogo para filtros dinámicos en Ubicaciones
+ */
+const LOC_DEFAULT_VARIANT_NAMING = {
+  color: 'Color',
+  talla: 'Talla',
+  var1: 'Variable 1',
+  var2: 'Variable 2'
+};
+
+const LOC_IGNORED_OPTION_KEYS = new Set([
+  'color_bg', 'color_text', 'alternate_barcodes', 'barcodes', 'barcode', 'barcode_wms',
+  'image', 'image_url', 'img', 'price', 'cost', 'weight', 'sku', 'id', 'alias', 'status',
+  'length', 'width', 'height', 'volumen', 'updated_at', 'created_at',
+  'send_alias_to_picker', 'send_barcode_to_picker', 'send_barcode_wms_to_picker', 'picking_match_strict'
+]);
+
+const LOC_SIZE_ORDER_RANK = {
+  'XXXS': 1, 'XXS': 2, 'XS': 3, 'S': 4, 'M': 5, 'L': 6,
+  'XL': 7, 'XXL': 8, '2XL': 9, '3XL': 10, '4XL': 11, '5XL': 12,
+  'TU': 90, 'UNICA': 91, 'ÚNICA': 91, 'TALLA UNICA': 92, 'TALLA ÚNICA': 92
+};
+
+async function loadLocationsVariantConfig(commerce = '') {
+  const defaultCfg = {
+    naming: { ...LOC_DEFAULT_VARIANT_NAMING },
+    options: { color: [], talla: [], var1: [], var2: [] },
+    colors: {}
+  };
+  if (!commerce) {
+    window.locationsState.variantConfig = defaultCfg;
+    return defaultCfg;
+  }
+
+  try {
+    if (typeof window.getCommerceVariantConfig === 'function') {
+      const cfg = await window.getCommerceVariantConfig(commerce);
+      if (cfg && typeof cfg === 'object') {
+        const merged = {
+          naming: { ...LOC_DEFAULT_VARIANT_NAMING, ...(cfg.naming || {}) },
+          options: { color: [], talla: [], var1: [], var2: [], ...(cfg.options || {}) },
+          colors: { ...(cfg.colors || {}) }
+        };
+        window.locationsState.variantConfig = merged;
+        return merged;
+      }
+    }
+  } catch (e) {
+    console.warn('Error cargando getCommerceVariantConfig:', e);
+  }
+
+  const supa = getLocationsClient();
+  if (supa && typeof supa.from === 'function') {
+    try {
+      const { data, error } = await supa
+        .from('comercios_adicional_config')
+        .select('plat_siglas_config')
+        .ilike('comercio', commerce)
+        .maybeSingle();
+      if (!error && data?.plat_siglas_config?.variant_config) {
+        const dbCfg = data.plat_siglas_config.variant_config;
+        const merged = {
+          naming: { ...LOC_DEFAULT_VARIANT_NAMING, ...(dbCfg.naming || {}) },
+          options: { color: [], talla: [], var1: [], var2: [], ...(dbCfg.options || {}) },
+          colors: { ...(dbCfg.colors || {}) }
+        };
+        window.locationsState.variantConfig = merged;
+        return merged;
+      }
+    } catch (_) {}
+  }
+
+  try {
+    const raw = localStorage.getItem('wms_variant_config_' + commerce);
+    if (raw) {
+      const localCfg = JSON.parse(raw);
+      const merged = {
+        naming: { ...LOC_DEFAULT_VARIANT_NAMING, ...(localCfg.naming || {}) },
+        options: { color: [], talla: [], var1: [], var2: [], ...(localCfg.options || {}) },
+        colors: { ...(localCfg.colors || {}) }
+      };
+      window.locationsState.variantConfig = merged;
+      return merged;
+    }
+  } catch (_) {}
+
+  window.locationsState.variantConfig = defaultCfg;
+  return defaultCfg;
+}
+
+/**
+ * ============================================================================
+ * MOTOR DE POSICIONES PRE-CREADAS POR COMERCIO Y SUGERENCIAS DE USO RÁPIDO
+ * ============================================================================
+ */
+function stripLocationAccentsLower(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function getDefaultLocationsPositionsConfig(commerce = '') {
+  const normCom = normalizeCommerceName(commerce);
+  if (normCom === 'back in time') {
+    return {
+      enabled: true,
+      mode: 'range',
+      prefix: 'Caja ',
+      suffix: '',
+      start: 1,
+      end: 300,
+      padLength: 0,
+      customList: [],
+      exclusive: true,
+      scope: 'bodega',
+      isDefaultPreset: true
+    };
+  }
+  return {
+    enabled: false,
+    mode: 'range',
+    prefix: 'Caja ',
+    suffix: '',
+    start: 1,
+    end: 100,
+    padLength: 0,
+    customList: [],
+    exclusive: true,
+    scope: 'bodega',
+    isDefaultPreset: false
+  };
+}
+
+function normalizeLocationsPositionsConfig(raw, commerce = '') {
+  const base = getDefaultLocationsPositionsConfig(commerce);
+  if (!raw || typeof raw !== 'object') return base;
+
+  const mode = ['range', 'list', 'both'].includes(raw.mode) ? raw.mode : base.mode;
+  const scope = ['bodega', 'espacio'].includes(raw.scope) ? raw.scope : 'bodega';
+  const startRaw = Number.parseInt(raw.start, 10);
+  const endRaw = Number.parseInt(raw.end, 10);
+  const start = Number.isFinite(startRaw) ? Math.max(0, Math.min(99999, startRaw)) : base.start;
+  const endClamped = Number.isFinite(endRaw) ? Math.max(start, Math.min(start + 1999, endRaw)) : Math.max(start, base.end);
+  const padRaw = Number.parseInt(raw.padLength, 10);
+  const padLength = Number.isFinite(padRaw) ? Math.max(0, Math.min(5, padRaw)) : 0;
+
+  let customList = [];
+  if (Array.isArray(raw.customList)) {
+    customList = raw.customList;
+  } else if (typeof raw.customList === 'string') {
+    customList = raw.customList.split(/[\n,;]+/);
+  }
+  const seenCustom = new Set();
+  const cleanCustom = [];
+  customList.forEach(item => {
+    const t = String(item || '').trim();
+    if (!t) return;
+    const k = stripLocationAccentsLower(t);
+    if (!seenCustom.has(k)) {
+      seenCustom.add(k);
+      cleanCustom.push(t);
+    }
+  });
+
+  return {
+    enabled: Boolean(raw.enabled),
+    mode,
+    prefix: typeof raw.prefix === 'string' ? raw.prefix : base.prefix,
+    suffix: typeof raw.suffix === 'string' ? raw.suffix : '',
+    start,
+    end: endClamped,
+    padLength,
+    customList: cleanCustom,
+    exclusive: raw.exclusive !== undefined ? Boolean(raw.exclusive) : true,
+    scope,
+    isDefaultPreset: Boolean(raw.isDefaultPreset),
+    updated_at: raw.updated_at || null
+  };
+}
+
+async function loadLocationsPositionsConfig(commerce = '', forceReload = false) {
+  const defaultCfg = getDefaultLocationsPositionsConfig(commerce);
+  if (!commerce) {
+    window.locationsState.positionsConfig = defaultCfg;
+    window.locationsState.positionsConfigCommerce = '';
+    return defaultCfg;
+  }
+
+  if (
+    !forceReload &&
+    window.locationsState.positionsConfig &&
+    normalizeCommerceName(window.locationsState.positionsConfigCommerce) === normalizeCommerceName(commerce)
+  ) {
+    return window.locationsState.positionsConfig;
+  }
+
+  const lsKey = 'wms_locations_positions_config_' + normalizeCommerceName(commerce);
+
+  // 1. Intentar cargar desde Supabase (comercios_adicional_config.plat_siglas_config.locations_positions_config)
+  const supa = getLocationsClient();
+  if (supa && typeof supa.from === 'function') {
+    try {
+      const { data, error } = await supa
+        .from('comercios_adicional_config')
+        .select('comercio, plat_siglas_config')
+        .ilike('comercio', commerce)
+        .maybeSingle();
+
+      if (!error && data?.plat_siglas_config?.locations_positions_config) {
+        const merged = normalizeLocationsPositionsConfig(
+          { ...data.plat_siglas_config.locations_positions_config, isDefaultPreset: false },
+          commerce
+        );
+        window.locationsState.positionsConfig = merged;
+        window.locationsState.positionsConfigCommerce = commerce;
+        try { localStorage.setItem(lsKey, JSON.stringify(merged)); } catch (_) {}
+        return merged;
+      }
+    } catch (e) {
+      console.warn('Error cargando locations_positions_config desde Supabase:', e);
+    }
+  }
+
+  // 2. Fallback a caché en memoria (loadedCommerceConfigsMap) o localStorage
+  try {
+    const cachedMap = window.loadedCommerceConfigsMap && window.loadedCommerceConfigsMap[commerce];
+    if (cachedMap?.plat_siglas_config?.locations_positions_config) {
+      const merged = normalizeLocationsPositionsConfig(
+        { ...cachedMap.plat_siglas_config.locations_positions_config, isDefaultPreset: false },
+        commerce
+      );
+      window.locationsState.positionsConfig = merged;
+      window.locationsState.positionsConfigCommerce = commerce;
+      return merged;
+    }
+  } catch (_) {}
+
+  try {
+    const raw = localStorage.getItem(lsKey);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const merged = normalizeLocationsPositionsConfig({ ...parsed, isDefaultPreset: false }, commerce);
+      window.locationsState.positionsConfig = merged;
+      window.locationsState.positionsConfigCommerce = commerce;
+      return merged;
+    }
+  } catch (_) {}
+
+  window.locationsState.positionsConfig = defaultCfg;
+  window.locationsState.positionsConfigCommerce = commerce;
+  return defaultCfg;
+}
+
+async function saveLocationsPositionsConfig(commerce, rawConfig) {
+  if (!commerce) throw new Error('Comercio no especificado.');
+  const cleanCfg = normalizeLocationsPositionsConfig(
+    { ...rawConfig, isDefaultPreset: false, updated_at: new Date().toISOString() },
+    commerce
+  );
+
+  const lsKey = 'wms_locations_positions_config_' + normalizeCommerceName(commerce);
+  window.locationsState.positionsConfig = cleanCfg;
+  window.locationsState.positionsConfigCommerce = commerce;
+  try { localStorage.setItem(lsKey, JSON.stringify(cleanCfg)); } catch (_) {}
+
+  let savedRemote = false;
+  const supa = getLocationsClient();
+  if (supa && typeof supa.from === 'function') {
+    try {
+      const { data: existingRow } = await supa
+        .from('comercios_adicional_config')
+        .select('comercio, plat_siglas_config')
+        .ilike('comercio', commerce)
+        .maybeSingle();
+
+      const targetComercioKey = existingRow?.comercio || commerce;
+      const currentPlat = (existingRow && existingRow.plat_siglas_config && typeof existingRow.plat_siglas_config === 'object')
+        ? { ...existingRow.plat_siglas_config }
+        : {};
+      currentPlat.locations_positions_config = cleanCfg;
+
+      const { error: upsertErr } = await supa
+        .from('comercios_adicional_config')
+        .upsert({
+          comercio: targetComercioKey,
+          plat_siglas_config: currentPlat
+        }, { onConflict: 'comercio' });
+
+      if (upsertErr) {
+        console.warn('No se pudo persistir locations_positions_config en Supabase:', upsertErr);
+      } else {
+        savedRemote = true;
+        if (window.loadedCommerceConfigsMap && window.loadedCommerceConfigsMap[targetComercioKey]) {
+          window.loadedCommerceConfigsMap[targetComercioKey].plat_siglas_config = currentPlat;
+        }
+      }
+    } catch (err) {
+      console.warn('Error guardando locations_positions_config:', err);
+    }
+  }
+
+  return { config: cleanCfg, savedRemote };
+}
+
+/**
+ * Genera el universo ordenado de posiciones pre-creadas según la configuración del comercio
+ */
+function generatePrecreatedPositions(config) {
+  if (!config || !config.enabled) return [];
+  const slots = [];
+  const seen = new Set();
+
+  if (config.mode === 'range' || config.mode === 'both') {
+    const start = Math.max(0, Number(config.start) || 0);
+    const end = Math.min(start + 1999, Math.max(start, Number(config.end) || start));
+    const prefix = typeof config.prefix === 'string' ? config.prefix : '';
+    const suffix = typeof config.suffix === 'string' ? config.suffix : '';
+    const pad = Math.max(0, Math.min(5, Number(config.padLength) || 0));
+
+    for (let n = start; n <= end; n++) {
+      const numStr = pad > 0 ? String(n).padStart(pad, '0') : String(n);
+      const label = `${prefix}${numStr}${suffix}`;
+      const key = stripLocationAccentsLower(label);
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        slots.push({ key, label, num: n, source: 'range' });
+      }
+    }
+  }
+
+  if (config.mode === 'list' || config.mode === 'both') {
+    const list = Array.isArray(config.customList) ? config.customList : [];
+    list.forEach(item => {
+      const label = String(item || '').trim();
+      const key = stripLocationAccentsLower(label);
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        slots.push({ key, label, num: null, source: 'custom' });
+      }
+    });
+  }
+
+  return slots;
+}
+
+/**
+ * Precompila expresiones y mapas para identificar posiciones pre-creadas dentro de textos libres o compuestos
+ * (ej: "Caja 167", "N5-D (Caja 41)", "N5-C (Cajas 70, 71)", sin confundir "Caja AUX0426-47" con "Caja 47")
+ */
+function buildPrecreatedPositionMatcher(config, slots) {
+  const numToSlot = new Map();
+  const keyToSlot = new Map();
+  const customMatchers = [];
+
+  slots.forEach(s => {
+    keyToSlot.set(s.key, s);
+    if (s.source === 'range' && s.num !== null && s.num !== undefined) {
+      numToSlot.set(s.num, s);
+    } else if (s.source === 'custom') {
+      customMatchers.push({
+        slot: s,
+        regex: new RegExp(`(?:^|[^a-z0-9])${escapeLocationRegExp(s.key)}(?=$|[^a-z0-9])`, 'i')
+      });
+    }
+  });
+
+  const cleanPrefix = stripLocationAccentsLower(config?.prefix || '');
+  const cleanSuffix = stripLocationAccentsLower(config?.suffix || '');
+  let rangeRegex = null;
+  let rangeMode = 'none';
+
+  if (numToSlot.size > 0) {
+    if (cleanPrefix && !cleanSuffix) {
+      rangeMode = 'prefix_multi';
+      const prefRe = `${escapeLocationRegExp(cleanPrefix)}(?:s|es)?`;
+      rangeRegex = new RegExp(`(?:^|[^a-z0-9])${prefRe}\\s*#?\\s*(\\d+(?:\\s*(?:,|\\/|&|\\by\\b)\\s*#?\\s*\\d+)*)(?=$|[^a-z0-9-])`, 'gi');
+    } else if (cleanPrefix && cleanSuffix) {
+      rangeMode = 'prefix_suffix';
+      const prefRe = `${escapeLocationRegExp(cleanPrefix)}(?:s|es)?`;
+      rangeRegex = new RegExp(`(?:^|[^a-z0-9])${prefRe}\\s*#?\\s*(\\d+)\\s*${escapeLocationRegExp(cleanSuffix)}(?=$|[^a-z0-9])`, 'gi');
+    } else if (!cleanPrefix && cleanSuffix) {
+      rangeMode = 'suffix_only';
+      rangeRegex = new RegExp(`(?:^|[^a-z0-9])(\\d+)\\s*${escapeLocationRegExp(cleanSuffix)}(?=$|[^a-z0-9])`, 'gi');
+    } else {
+      rangeMode = 'pure_num';
+      rangeRegex = /^\d+(?:\s*(?:,|\/|&|\by\b)\s*\d+)*$/i;
+    }
+  }
+
+  return { numToSlot, keyToSlot, customMatchers, rangeRegex, rangeMode };
+}
+
+function extractMatchedSlotKeysFromPosicion(posicionText, config, matcher) {
+  const normPos = stripLocationAccentsLower(posicionText);
+  if (!normPos || !matcher) return [];
+
+  const matched = new Set();
+
+  // 1. Coincidencia exacta por etiqueta normalizada
+  if (matcher.keyToSlot.has(normPos)) {
+    matched.add(matcher.keyToSlot.get(normPos).key);
+  }
+
+  // 2. Coincidencia por patrón de rango (incluye compuestas como "N5-D (Caja 41)" y plurales "N5-C (Cajas 70, 71)")
+  if (matcher.rangeRegex && matcher.numToSlot.size > 0) {
+    if (matcher.rangeMode === 'pure_num') {
+      if (matcher.rangeRegex.test(normPos)) {
+        const nums = normPos.match(/\d+/g) || [];
+        nums.forEach(nStr => {
+          const slot = matcher.numToSlot.get(Number(nStr));
+          if (slot) matched.add(slot.key);
+        });
+      }
+    } else {
+      matcher.rangeRegex.lastIndex = 0;
+      let m;
+      while ((m = matcher.rangeRegex.exec(normPos)) !== null) {
+        const nums = (m[1] || '').match(/\d+/g) || [];
+        nums.forEach(nStr => {
+          const slot = matcher.numToSlot.get(Number(nStr));
+          if (slot) matched.add(slot.key);
+        });
+      }
+    }
+  }
+
+  // 3. Coincidencia por lista personalizada (respetando límites de token)
+  if (matcher.customMatchers.length > 0) {
+    matcher.customMatchers.forEach(({ slot, regex }) => {
+      if (regex.test(normPos)) {
+        matched.add(slot.key);
+      }
+    });
+  }
+
+  return Array.from(matched);
+}
+
+/**
+ * Calcula qué posiciones pre-creadas están ocupadas y cuáles están vacías/disponibles
+ */
+function computePrecreatedPositionsStatus(allLocations, config, context = {}) {
+  const slots = generatePrecreatedPositions(config);
+  const matcher = buildPrecreatedPositionMatcher(config, slots);
+  const occupiedMap = new Map();
+
+  if (slots.length === 0) {
+    return {
+      slots,
+      availableSlots: [],
+      occupiedSlots: [],
+      occupiedMap,
+      matcher,
+      totalCount: 0,
+      availableCount: 0,
+      occupiedCount: 0
+    };
+  }
+
+  const targetBodegaNorm = context.bodega && context.bodega !== 'ALL' ? normalizeBodegaName(context.bodega) : '';
+  const targetZonaNorm = stripLocationAccentsLower(context.zona || '');
+  const targetEspacioNorm = stripLocationAccentsLower(context.espacio || '');
+  const excludeId = context.excludeLocationId ? String(context.excludeLocationId) : '';
+  const excludeIdsSet = context.excludeLocationIds instanceof Set ? context.excludeLocationIds : null;
+  const scopeByEspacio = config.scope === 'espacio';
+
+  (Array.isArray(allLocations) ? allLocations : []).forEach(loc => {
+    if (!loc || !loc.posicion) return;
+    if (excludeId && String(loc.id) === excludeId) return;
+    if (excludeIdsSet && loc.id && excludeIdsSet.has(String(loc.id))) return;
+
+    if (targetBodegaNorm && normalizeBodegaName(loc.bodega_nombre) !== targetBodegaNorm) return;
+    if (scopeByEspacio) {
+      if (!targetZonaNorm || !targetEspacioNorm) return;
+      if (stripLocationAccentsLower(loc.zona) !== targetZonaNorm) return;
+      if (stripLocationAccentsLower(loc.espacio) !== targetEspacioNorm) return;
+    }
+
+    const keys = extractMatchedSlotKeysFromPosicion(loc.posicion, config, matcher);
+    keys.forEach(k => {
+      if (!occupiedMap.has(k)) occupiedMap.set(k, []);
+      occupiedMap.get(k).push(loc);
+    });
+  });
+
+  const availableSlots = [];
+  const occupiedSlots = [];
+  slots.forEach(s => {
+    if (occupiedMap.has(s.key)) {
+      occupiedSlots.push(s);
+    } else {
+      availableSlots.push(s);
+    }
+  });
+
+  return {
+    slots,
+    availableSlots,
+    occupiedSlots,
+    occupiedMap,
+    matcher,
+    totalCount: slots.length,
+    availableCount: availableSlots.length,
+    occupiedCount: occupiedSlots.length
+  };
+}
+
+/**
+ * Revisa si un texto de posición ingresado entra en conflicto con alguna posición ya ocupada
+ */
+function findOccupiedPositionConflicts(posicionText, config, status) {
+  if (!posicionText || !config?.enabled || !status || !status.matcher) return [];
+  const matchedKeys = extractMatchedSlotKeysFromPosicion(posicionText, config, status.matcher);
+  const conflicts = [];
+  matchedKeys.forEach(k => {
+    const records = status.occupiedMap.get(k);
+    if (records && records.length > 0) {
+      const slot = status.matcher.keyToSlot.get(k);
+      conflicts.push({ slot, records });
+    }
+  });
+  return conflicts;
+}
+
+/**
+ * Calcula las zonas más usadas (ordenadas por frecuencia descendente)
+ */
+function computeFrequentZonas(allLocations, bodega = '') {
+  const locs = Array.isArray(allLocations) ? allLocations : [];
+  const bodegaNorm = bodega && bodega !== 'ALL' ? normalizeBodegaName(bodega) : '';
+  let scoped = bodegaNorm
+    ? locs.filter(l => normalizeBodegaName(l.bodega_nombre) === bodegaNorm)
+    : locs;
+  if (scoped.length === 0) scoped = locs;
+
+  const counts = new Map();
+  scoped.forEach(l => {
+    const raw = String(l.zona || '').trim();
+    if (!raw) return;
+    const k = stripLocationAccentsLower(raw);
+    const cur = counts.get(k) || { key: k, label: raw, count: 0, labelVotes: new Map() };
+    cur.count++;
+    cur.labelVotes.set(raw, (cur.labelVotes.get(raw) || 0) + 1);
+    counts.set(k, cur);
+  });
+
+  const items = Array.from(counts.values()).map(entry => {
+    let bestLabel = entry.label;
+    let bestVotes = -1;
+    entry.labelVotes.forEach((v, lbl) => {
+      if (v > bestVotes) { bestVotes = v; bestLabel = lbl; }
+    });
+    return { key: entry.key, label: bestLabel, count: entry.count };
+  });
+
+  items.sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label, 'es', { numeric: true, sensitivity: 'base' }));
+
+  if (items.length === 0) {
+    return ['Salón', 'Subterráneo', 'Altillo', 'Exterior'].map(lbl => ({
+      key: stripLocationAccentsLower(lbl),
+      label: lbl,
+      count: 0,
+      isFallback: true
+    }));
+  }
+  return items;
+}
+
+/**
+ * Calcula los espacios más usados (contextualizados a la Zona elegida, con fallback a bodega)
+ */
+function computeFrequentEspacios(allLocations, bodega = '', zona = '') {
+  const locs = Array.isArray(allLocations) ? allLocations : [];
+  const bodegaNorm = bodega && bodega !== 'ALL' ? normalizeBodegaName(bodega) : '';
+  const zonaNorm = stripLocationAccentsLower(zona);
+
+  let bodegaScoped = bodegaNorm
+    ? locs.filter(l => normalizeBodegaName(l.bodega_nombre) === bodegaNorm)
+    : locs;
+  if (bodegaScoped.length === 0) bodegaScoped = locs;
+
+  let scoped = bodegaScoped;
+  let scopedToZona = false;
+  if (zonaNorm) {
+    const byZona = bodegaScoped.filter(l => stripLocationAccentsLower(l.zona) === zonaNorm);
+    if (byZona.length > 0) {
+      scoped = byZona;
+      scopedToZona = true;
+    }
+  }
+
+  const counts = new Map();
+  scoped.forEach(l => {
+    const raw = String(l.espacio || '').trim();
+    if (!raw) return;
+    const k = stripLocationAccentsLower(raw);
+    const cur = counts.get(k) || { key: k, label: raw, count: 0, labelVotes: new Map(), zonaVotes: new Map() };
+    cur.count++;
+    cur.labelVotes.set(raw, (cur.labelVotes.get(raw) || 0) + 1);
+    const zRaw = String(l.zona || '').trim();
+    if (zRaw) cur.zonaVotes.set(zRaw, (cur.zonaVotes.get(zRaw) || 0) + 1);
+    counts.set(k, cur);
+  });
+
+  const items = Array.from(counts.values()).map(entry => {
+    let bestLabel = entry.label;
+    let bestVotes = -1;
+    entry.labelVotes.forEach((v, lbl) => {
+      if (v > bestVotes) { bestVotes = v; bestLabel = lbl; }
+    });
+    let dominantZona = '';
+    let bestZV = -1;
+    entry.zonaVotes.forEach((v, zLbl) => {
+      if (v > bestZV) { bestZV = v; dominantZona = zLbl; }
+    });
+    return { key: entry.key, label: bestLabel, count: entry.count, dominantZona };
+  });
+
+  items.sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label, 'es', { numeric: true, sensitivity: 'base' }));
+
+  if (items.length === 0) {
+    return {
+      scopedToZona: false,
+      items: ['ESTANTE 1', 'ESTANTE 2', 'ESTANTE 3', 'Mesón Principal'].map(lbl => ({
+        key: stripLocationAccentsLower(lbl),
+        label: lbl,
+        count: 0,
+        dominantZona: '',
+        isFallback: true
+      }))
+    };
+  }
+  return { scopedToZona, items };
+}
+
+/**
+ * Calcula las posiciones más usadas (para comercios sin posiciones pre-creadas activas)
+ */
+function computeFrequentPosiciones(allLocations, bodega = '', zona = '', espacio = '') {
+  const locs = Array.isArray(allLocations) ? allLocations : [];
+  const bodegaNorm = bodega && bodega !== 'ALL' ? normalizeBodegaName(bodega) : '';
+  const zonaNorm = stripLocationAccentsLower(zona);
+  const espacioNorm = stripLocationAccentsLower(espacio);
+
+  let scoped = bodegaNorm
+    ? locs.filter(l => normalizeBodegaName(l.bodega_nombre) === bodegaNorm)
+    : locs;
+  if (scoped.length === 0) scoped = locs;
+
+  let scopedLabel = 'en esta bodega';
+  if (espacioNorm) {
+    const byEsp = scoped.filter(l =>
+      stripLocationAccentsLower(l.espacio) === espacioNorm &&
+      (!zonaNorm || stripLocationAccentsLower(l.zona) === zonaNorm)
+    );
+    if (byEsp.length > 0) {
+      scoped = byEsp;
+      scopedLabel = `en ${espacio}`;
+    }
+  } else if (zonaNorm) {
+    const byZona = scoped.filter(l => stripLocationAccentsLower(l.zona) === zonaNorm);
+    if (byZona.length > 0) {
+      scoped = byZona;
+      scopedLabel = `en ${zona}`;
+    }
+  }
+
+  const counts = new Map();
+  scoped.forEach(l => {
+    const raw = String(l.posicion || '').trim();
+    if (!raw) return;
+    const k = stripLocationAccentsLower(raw);
+    const cur = counts.get(k) || { key: k, label: raw, count: 0, labelVotes: new Map() };
+    cur.count++;
+    cur.labelVotes.set(raw, (cur.labelVotes.get(raw) || 0) + 1);
+    counts.set(k, cur);
+  });
+
+  const items = Array.from(counts.values()).map(entry => {
+    let bestLabel = entry.label;
+    let bestVotes = -1;
+    entry.labelVotes.forEach((v, lbl) => {
+      if (v > bestVotes) { bestVotes = v; bestLabel = lbl; }
+    });
+    return { key: entry.key, label: bestLabel, count: entry.count };
+  });
+
+  items.sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label, 'es', { numeric: true, sensitivity: 'base' }));
+
+  return { scopedLabel, items };
+}
+
+function extractLocationProductVariants(p, variantConfig = null) {
+  if (!p) return { color: '', talla: '', var1: '', var2: '' };
+  const naming = variantConfig?.naming || LOC_DEFAULT_VARIANT_NAMING;
+  const parsedOpts = parseLocationProductOptions(p.options);
+
+  let color = String(p.color || '').trim();
+  let talla = String(p.talla || '').trim();
+  let var1 = String(p.variable_1 || '').trim();
+  let var2 = String(p.variable_2 || '').trim();
+
+  const colorLabelNorm = normalizeLocationSearchText(naming.color || 'color');
+  const tallaLabelNorm = normalizeLocationSearchText(naming.talla || 'talla');
+  const var1LabelNorm = normalizeLocationSearchText(naming.var1 || 'variable 1');
+  const var2LabelNorm = normalizeLocationSearchText(naming.var2 || 'variable 2');
+
+  const assignEntry = (rawKey, rawVal) => {
+    if (rawVal === null || rawVal === undefined || typeof rawVal === 'object' || typeof rawVal === 'boolean') return;
+    const valStr = String(rawVal).trim();
+    if (!valStr || valStr.toLowerCase() === 'default title' || /^#[0-9a-f]{3,8}$/i.test(valStr)) return;
+
+    const lk = normalizeLocationSearchText(rawKey);
+    if (!lk || LOC_IGNORED_OPTION_KEYS.has(lk) || lk.includes('barcode') || lk.includes('img') || lk.includes('image') || lk.includes('price') || lk.startsWith('send_')) {
+      return;
+    }
+
+    if (lk === 'color' || lk === 'colour' || (colorLabelNorm && lk === colorLabelNorm)) {
+      if (!color) color = valStr;
+    } else if (lk === 'talla' || lk === 'size' || (tallaLabelNorm && lk === tallaLabelNorm)) {
+      if (!talla) talla = valStr;
+    } else if (lk === 'variable_1' || lk === 'var1' || (var1LabelNorm && lk === var1LabelNorm)) {
+      if (!var1) var1 = valStr;
+    } else if (lk === 'variable_2' || lk === 'var2' || (var2LabelNorm && lk === var2LabelNorm)) {
+      if (!var2) var2 = valStr;
+    } else if (!var1) {
+      var1 = valStr;
+    } else if (!var2) {
+      var2 = valStr;
+    }
+  };
+
+  if (parsedOpts) {
+    if (Array.isArray(parsedOpts)) {
+      parsedOpts.forEach(entry => {
+        if (entry && typeof entry === 'object' && entry.name && entry.value !== undefined) {
+          assignEntry(entry.name, entry.value);
+        }
+      });
+    } else if (typeof parsedOpts === 'object') {
+      Object.entries(parsedOpts).forEach(([k, v]) => assignEntry(k, v));
+    }
+  }
+
+  return { color, talla, var1, var2 };
+}
+
+function sortLocationVariantValues(values, field) {
+  return [...values].sort((a, b) => {
+    if (field === 'talla') {
+      const upA = String(a).toUpperCase().trim();
+      const upB = String(b).toUpperCase().trim();
+      const baseA = upA.split(/[-:\s]/)[0];
+      const baseB = upB.split(/[-:\s]/)[0];
+      const rankA = LOC_SIZE_ORDER_RANK[upA] ?? LOC_SIZE_ORDER_RANK[baseA];
+      const rankB = LOC_SIZE_ORDER_RANK[upB] ?? LOC_SIZE_ORDER_RANK[baseB];
+      if (rankA !== undefined && rankB !== undefined && rankA !== rankB) return rankA - rankB;
+      if (rankA !== undefined && rankB === undefined) return -1;
+      if (rankB !== undefined && rankA === undefined) return 1;
+    }
+    return String(a).localeCompare(String(b), 'es', { numeric: true, sensitivity: 'base' });
+  });
+}
+
+function renderLocationVariantBadgesHtml(item, variantConfig = null) {
+  const v = item?.variants;
+  if (!v || (!v.color && !v.talla && !v.var1 && !v.var2)) return '';
+  const opts = parseLocationProductOptions(item.options) || {};
+  const parts = [];
+
+  if (v.color) {
+    let bg = opts.color_bg || '';
+    let fg = opts.color_text || '';
+    if (!bg && typeof window.getVariantColorStyle === 'function') {
+      const st = window.getVariantColorStyle(v.color, variantConfig, opts);
+      if (st?.bg) { bg = st.bg; fg = st.text || '#ffffff'; }
+    }
+    if (bg) {
+      parts.push(`<span style="display:inline-flex; align-items:center; gap:0.22rem; font-size:0.67rem; font-weight:700; padding:0.06rem 0.38rem; border-radius:4px; background:${escapeHtml(bg)}; color:${escapeHtml(fg || '#ffffff')}; border:1px solid rgba(0,0,0,0.12);">${escapeHtml(v.color)}</span>`);
+    } else {
+      parts.push(`<span style="display:inline-flex; align-items:center; font-size:0.67rem; font-weight:600; padding:0.06rem 0.36rem; border-radius:4px; background:rgba(99,102,241,0.08); color:#4f46e5; border:1px solid rgba(99,102,241,0.2);">${escapeHtml(v.color)}</span>`);
+    }
+  }
+  if (v.talla) {
+    parts.push(`<span style="display:inline-flex; align-items:center; font-size:0.67rem; font-weight:700; padding:0.06rem 0.36rem; border-radius:4px; background:var(--color-bg); color:var(--color-text-main); border:1px solid var(--color-border);">${escapeHtml(v.talla)}</span>`);
+  }
+  if (v.var1) {
+    parts.push(`<span style="display:inline-flex; align-items:center; font-size:0.67rem; font-weight:600; padding:0.06rem 0.36rem; border-radius:4px; background:rgba(14,165,233,0.08); color:#0284c7; border:1px solid rgba(14,165,233,0.2);">${escapeHtml(v.var1)}</span>`);
+  }
+  if (v.var2) {
+    parts.push(`<span style="display:inline-flex; align-items:center; font-size:0.67rem; font-weight:600; padding:0.06rem 0.36rem; border-radius:4px; background:rgba(168,85,247,0.08); color:#7e22ce; border:1px solid rgba(168,85,247,0.2);">${escapeHtml(v.var2)}</span>`);
+  }
+
+  return `<div style="display:flex; flex-wrap:wrap; gap:0.25rem; margin-top:0.2rem;">${parts.join('')}</div>`;
 }
 
 /**
@@ -323,7 +1405,7 @@ async function loadProductsCatalog(commerce = '') {
   if (!commerce) return [];
   const supa = getLocationsClient();
   const selectWithInv = `
-    id, sku, name, comercio, barcode, barcode_wms, image_url, status, is_virtual, is_pack,
+    id, sku, name, alias, comercio, barcode, barcode_wms, color, talla, variable_1, variable_2, options, image_url, status, is_virtual, is_pack,
     inventory (
       warehouse_id,
       quantity,
@@ -534,32 +1616,6 @@ async function deleteProductLocation(locationId) {
   return true;
 }
 
-/**
- * Actualiza el estado de 0 stock de una ubicación física
- */
-async function updateLocationZeroStock(locationId, isZero) {
-  const supa = getLocationsClient();
-  const pickerClient = getPickerClient();
-  const payload = {
-    is_zero_stock: isZero,
-    stock: isZero ? 0 : 1,
-    updated_at: new Date().toISOString()
-  };
-
-  if (supa && typeof supa.from === 'function') {
-    try {
-      await supa.from('product_locations').update(payload).eq('id', locationId);
-    } catch (_) {}
-  }
-
-  if (pickerClient) {
-    try {
-      await pickerClient.from('product_locations').update(payload).eq('id', locationId);
-    } catch (_) {}
-  }
-  return true;
-}
-
 // =========================================================================
 // RENDERIZADO PRINCIPAL DE LA PESTAÑA "UBICACIONES" EN EL MÓDULO DE INVENTARIO
 // =========================================================================
@@ -641,11 +1697,14 @@ window.renderAdminLocationsTab = async function(container) {
   }
   window.locationsState.activeCommerce = activeCommerce;
   window.activeAdminInventoryCommerce = activeCommerce;
+  window.locationsState.variantFilters = { color: '', talla: '', var1: '', var2: '' };
 
-  // 3. Cargar Catálogo del Comercio y sus Ubicaciones
+  // 3. Cargar Catálogo del Comercio, sus Ubicaciones, Variantes y Reglas de Posiciones
   await Promise.all([
     loadProductsCatalog(activeCommerce),
-    loadProductLocations({ comercio: activeCommerce })
+    loadProductLocations({ comercio: activeCommerce }),
+    loadLocationsVariantConfig(activeCommerce),
+    loadLocationsPositionsConfig(activeCommerce, true)
   ]);
 
   // 4. Determinar Bodega Activa Inicial (priorizando la bodega donde el comercio tenga ubicaciones o stock)
@@ -665,7 +1724,6 @@ function syncRowToQuickEditDraft(row) {
   const zonaInput = row.querySelector('.quick-loc-zona');
   const espacioInput = row.querySelector('.quick-loc-espacio');
   const posicionInput = row.querySelector('.quick-loc-posicion');
-  const zeroInput = row.querySelector('.quick-loc-zero');
 
   if (!zonaInput || !espacioInput) return;
 
@@ -675,18 +1733,15 @@ function syncRowToQuickEditDraft(row) {
   const oldZona = (zonaInput.getAttribute('data-old') || '').trim();
   const oldEspacio = (espacioInput.getAttribute('data-old') || '').trim();
   const oldPosicion = (posicionInput ? posicionInput.getAttribute('data-old') || '' : '').trim();
-  const oldZero = zeroInput ? zeroInput.getAttribute('data-old') === 'true' : false;
 
   const newZona = zonaInput.value.trim();
   const newEspacio = espacioInput.value.trim();
   const newPosicion = posicionInput ? posicionInput.value.trim() : '';
-  const newZero = zeroInput ? zeroInput.checked : false;
 
   const isChanged = (
     newZona !== oldZona ||
     newEspacio !== oldEspacio ||
-    newPosicion !== oldPosicion ||
-    newZero !== oldZero
+    newPosicion !== oldPosicion
   );
 
   if (isChanged) {
@@ -699,11 +1754,9 @@ function syncRowToQuickEditDraft(row) {
       oldZona,
       oldEspacio,
       oldPosicion,
-      oldZero,
       newZona,
       newEspacio,
-      newPosicion,
-      newZero
+      newPosicion
     };
   } else {
     delete window.locationsState.quickEditDrafts[draftKey];
@@ -729,13 +1782,12 @@ function getQuickEditChanges() {
   const wh = warehouses.find(w => normalizeBodegaName(w.name) === normalizeBodegaName(activeBodega));
 
   drafts.forEach(draft => {
-    const { draftKey, sku, locId, generatedId, oldZona, oldEspacio, oldPosicion, oldZero, newZona, newEspacio, newPosicion, newZero } = draft;
+    const { draftKey, sku, locId, generatedId, oldZona, oldEspacio, oldPosicion, newZona, newEspacio, newPosicion } = draft;
 
     const isChanged = (
       newZona !== oldZona ||
       newEspacio !== oldEspacio ||
-      newPosicion !== oldPosicion ||
-      newZero !== oldZero
+      newPosicion !== oldPosicion
     );
 
     if (!isChanged) return;
@@ -793,12 +1845,72 @@ function getQuickEditChanges() {
         zona: newZona,
         espacio: newEspacio,
         posicion: newPosicion,
-        stock: newZero ? 0 : 1,
-        is_zero_stock: newZero,
+        stock: 1,
+        is_zero_stock: false,
         updated_at: new Date().toISOString()
       }
     });
   });
+
+  // Validar posiciones exclusivas pre-creadas en el lote de Edición Rápida
+  const posCfg = window.locationsState.positionsConfig;
+  if (posCfg && posCfg.enabled && posCfg.exclusive && changes.length > 0) {
+    const editedIds = new Set(changes.map(c => String(c.locId || '')).filter(Boolean));
+    const existingLocs = Array.isArray(window.locationsState.locations) ? window.locationsState.locations : [];
+    const batchClaimed = new Map(); // scopeKey -> { sku, draftKey, label }
+    const validChanges = [];
+
+    changes.forEach(ch => {
+      if (ch.type === 'DELETE' || !ch.payload?.posicion) {
+        validChanges.push(ch);
+        return;
+      }
+
+      const status = computePrecreatedPositionsStatus(existingLocs, posCfg, {
+        bodega: ch.payload.bodega_nombre,
+        zona: ch.payload.zona,
+        espacio: ch.payload.espacio,
+        excludeLocationIds: editedIds
+      });
+
+      const conflicts = findOccupiedPositionConflicts(ch.payload.posicion, posCfg, status);
+      let conflictMsg = '';
+
+      if (conflicts.length > 0) {
+        const first = conflicts[0];
+        const holder = first.records[0];
+        conflictMsg = `La posición "${first.slot?.label || ch.payload.posicion}" ya está ocupada por ${holder?.sku || 'otro producto'} (${holder?.zona || ''} › ${holder?.espacio || ''}). Elige una posición vacía.`;
+      } else {
+        const matchedKeys = extractMatchedSlotKeysFromPosicion(ch.payload.posicion, posCfg, status.matcher);
+        for (const k of matchedKeys) {
+          const scopeKey = posCfg.scope === 'espacio'
+            ? `${normalizeBodegaName(ch.payload.bodega_nombre)}|${stripLocationAccentsLower(ch.payload.zona)}|${stripLocationAccentsLower(ch.payload.espacio)}|${k}`
+            : `${normalizeBodegaName(ch.payload.bodega_nombre)}|${k}`;
+          if (batchClaimed.has(scopeKey)) {
+            const prev = batchClaimed.get(scopeKey);
+            const slotLabel = status.matcher.keyToSlot.get(k)?.label || ch.payload.posicion;
+            conflictMsg = `La posición "${slotLabel}" está duplicada en esta planilla entre ${prev.sku} y ${ch.sku}. Cada posición exclusiva solo puede tener 1 producto.`;
+            break;
+          }
+          batchClaimed.set(scopeKey, { sku: ch.sku, draftKey: ch.draftKey });
+        }
+      }
+
+      if (conflictMsg) {
+        let element = null;
+        if (container) {
+          const row = Array.from(container.querySelectorAll('tr[data-quick-row="true"]'))
+            .find(r => (r.getAttribute('data-draft-key') || '') === ch.draftKey);
+          if (row) element = row.querySelector('.quick-loc-posicion');
+        }
+        errors.push({ sku: ch.sku, draftKey: ch.draftKey, element, msg: conflictMsg });
+      } else {
+        validChanges.push(ch);
+      }
+    });
+
+    return { changes: validChanges, errors };
+  }
 
   return { changes, errors };
 }
@@ -867,7 +1979,6 @@ function updateRowHighlight(row) {
   const zonaInput = row.querySelector('.quick-loc-zona');
   const espacioInput = row.querySelector('.quick-loc-espacio');
   const posicionInput = row.querySelector('.quick-loc-posicion');
-  const zeroInput = row.querySelector('.quick-loc-zero');
   const statusCol = row.querySelector('.quick-loc-status-col');
 
   if (!zonaInput || !espacioInput) return;
@@ -879,13 +1990,11 @@ function updateRowHighlight(row) {
   const oldZona = (zonaInput.getAttribute('data-old') || '').trim();
   const oldEspacio = (espacioInput.getAttribute('data-old') || '').trim();
   const oldPosicion = (posicionInput ? posicionInput.getAttribute('data-old') || '' : '').trim();
-  const oldZero = zeroInput ? zeroInput.getAttribute('data-old') === 'true' : false;
 
   const isChanged = (
     zonaInput.value.trim() !== oldZona ||
     espacioInput.value.trim() !== oldEspacio ||
-    (posicionInput ? posicionInput.value.trim() !== oldPosicion : false) ||
-    (zeroInput ? zeroInput.checked !== oldZero : false)
+    (posicionInput ? posicionInput.value.trim() !== oldPosicion : false)
   );
 
   if (isChanged) {
@@ -893,7 +2002,7 @@ function updateRowHighlight(row) {
     [zonaInput, espacioInput, posicionInput].filter(Boolean).forEach(inp => {
       const isFieldChanged = inp.value.trim() !== (inp.getAttribute('data-old') || '').trim();
       inp.style.borderColor = isFieldChanged ? '#6366f1' : 'var(--color-border)';
-      inp.style.background = isFieldChanged ? '#f5f3ff' : 'var(--color-surface)';
+      inp.style.background = isFieldChanged ? 'rgba(99, 102, 241, 0.12)' : 'var(--color-surface)';
     });
   } else {
     row.style.background = !locId ? 'rgba(245, 158, 11, 0.02)' : '';
@@ -914,7 +2023,8 @@ function updateRowHighlight(row) {
  * Construye la lista unificada de productos, niveles de stock, métricas y filtrado reactivo
  */
 function buildLocationsItemsAndMetrics() {
-  const { warehouses, locations, productsCatalog, activeCommerce, activeBodega, searchFilter, statusFilter, sortBy } = window.locationsState;
+  const { warehouses, locations, productsCatalog, activeCommerce, activeBodega, searchFilter, statusFilter, sortBy, variantConfig } = window.locationsState;
+  const variantFilters = window.locationsState.variantFilters || { color: '', talla: '', var1: '', var2: '' };
 
   const catalogSkus = new Set();
   const allItems = [];
@@ -937,14 +2047,28 @@ function buildLocationsItemsAndMetrics() {
     });
 
     const stockInfo = computeProductStockForBodega(prod, activeBodega, warehouses);
+    const variants = extractLocationProductVariants(prod, variantConfig);
 
     allItems.push({
       id: prod.id,
       sku: prod.sku,
       name: prod.name || 'Producto WMS',
+      alias: prod.alias || '',
       comercio: prod.comercio || activeCommerce,
       barcode: prod.barcode,
       barcode_wms: prod.barcode_wms,
+      color: variants.color,
+      talla: variants.talla,
+      variable_1: variants.var1,
+      variable_2: variants.var2,
+      options: prod.options || null,
+      variants,
+      variantsNorm: {
+        color: normalizeLocationSearchText(variants.color),
+        talla: normalizeLocationSearchText(variants.talla),
+        var1: normalizeLocationSearchText(variants.var1),
+        var2: normalizeLocationSearchText(variants.var2)
+      },
       image_url: prod.image_url,
       status: prod.status,
       allLocations: allProdLocs,
@@ -1013,6 +2137,8 @@ function buildLocationsItemsAndMetrics() {
       bodegaLocations: bodegaLocs,
       otherLocations: otherLocs,
       hasBodegaLocation: bodegaLocs.length > 0,
+      variants: { color: '', talla: '', var1: '', var2: '' },
+      variantsNorm: { color: '', talla: '', var1: '', var2: '' },
       stockInfo: emptyStockInfo,
       isCatalog: false
     });
@@ -1033,39 +2159,112 @@ function buildLocationsItemsAndMetrics() {
   const withoutLocationCount = allItems.filter(i => !i.hasBodegaLocation).length;
   const withStockCount = allItems.filter(i => i.hasStock).length;
   const withStockWithoutLocationCount = allItems.filter(i => i.hasStock && !i.hasBodegaLocation).length;
-  const zeroStockCount = allItems.filter(i => i.bodegaLocations.some(l => l.is_zero_stock)).length;
 
-  // Filtrado reactivo de items a mostrar
-  let filteredItems = allItems.filter(item => {
-    // Filtro por Estado (Tabs / Chips)
+  // Filtrado reactivo de items por Estado (Tabs / Chips) y Búsqueda de texto
+  let statusAndSearchItems = allItems.filter(item => {
     if (statusFilter === 'WITH_LOCATION' && !item.hasBodegaLocation) return false;
     if (statusFilter === 'WITHOUT_LOCATION' && item.hasBodegaLocation) return false;
     if (statusFilter === 'WITH_STOCK' && !item.hasStock) return false;
     if (statusFilter === 'WITH_STOCK_WITHOUT_LOCATION' && (!item.hasStock || item.hasBodegaLocation)) return false;
-    if (statusFilter === 'ZERO' && (!item.hasBodegaLocation || !item.bodegaLocations.some(l => l.is_zero_stock))) return false;
-
-    // Filtro por Búsqueda de texto
-    if (searchFilter) {
-      const q = searchFilter.toLowerCase().trim();
-      const sku = (item.sku || '').toLowerCase();
-      const name = (item.name || '').toLowerCase();
-      const bc = (item.barcode || '').toLowerCase();
-      const bcwms = (item.barcode_wms || '').toLowerCase();
-      const matchInLocations = item.allLocations.some(loc => {
-        const zona = (loc.zona || '').toLowerCase();
-        const espacio = (loc.espacio || '').toLowerCase();
-        const pos = (loc.posicion || '').toLowerCase();
-        const bname = (loc.bodega_nombre || '').toLowerCase();
-        return zona.includes(q) || espacio.includes(q) || pos.includes(q) || bname.includes(q);
-      });
-
-      if (!sku.includes(q) && !name.includes(q) && !bc.includes(q) && !bcwms.includes(q) && !matchInLocations) {
-        return false;
-      }
-    }
-
     return true;
   });
+
+  if (searchFilter) {
+    const tokens = tokenizeLocationSearchQuery(searchFilter);
+    if (tokens.length > 0) {
+      const wordReCache = new Map();
+      const getWordRe = (tok) => {
+        if (!wordReCache.has(tok)) {
+          wordReCache.set(tok, new RegExp(`(?:^|[\\s\\-/_.,()\\[\\]|·:])${escapeLocationRegExp(tok)}(?:$|[\\s\\-/_.,()\\[\\]|·:])`));
+        }
+        return wordReCache.get(tok);
+      };
+
+      const itemMatchesTokens = (item, useStrictSingleChar) => {
+        const idx = buildLocationProductSearchIndex(item);
+        const locParts = item.allLocations.map(loc =>
+          [loc.bodega_nombre, loc.zona, loc.espacio, loc.posicion].filter(Boolean).join(' ')
+        ).join(' ');
+        const combinedNorm = `${idx.searchText} ${normalizeLocationSearchText(locParts)}`;
+        const combinedLoose = `${idx.searchTextLoose} ${normalizeLocationSearchLoose(locParts)}`;
+
+        return tokens.every(tok => {
+          if (useStrictSingleChar && tok.length === 1) {
+            const re = getWordRe(tok);
+            return re.test(combinedNorm) || re.test(combinedLoose);
+          }
+          return combinedNorm.includes(tok) || combinedLoose.includes(tok);
+        });
+      };
+
+      const hasSingleCharMulti = tokens.length >= 2 && tokens.some(t => t.length === 1);
+      let matched = statusAndSearchItems.filter(item => itemMatchesTokens(item, hasSingleCharMulti));
+      if (hasSingleCharMulti && matched.length === 0) {
+        matched = statusAndSearchItems.filter(item => itemMatchesTokens(item, false));
+      }
+      statusAndSearchItems = matched;
+    }
+  }
+
+  // Construir dimensiones dinámicas de variantes solo si el catálogo del comercio tiene variantes definidas
+  const vNaming = variantConfig?.naming || LOC_DEFAULT_VARIANT_NAMING;
+  const fColor = normalizeLocationSearchText(variantFilters.color);
+  const fTalla = normalizeLocationSearchText(variantFilters.talla);
+  const fVar1 = normalizeLocationSearchText(variantFilters.var1);
+  const fVar2 = normalizeLocationSearchText(variantFilters.var2);
+  const filterNormByDim = { color: fColor, talla: fTalla, var1: fVar1, var2: fVar2 };
+
+  const applyVariantFilters = (list, skipDim = null) => {
+    return list.filter(item => {
+      const vn = item.variantsNorm || {};
+      if (skipDim !== 'color' && fColor && vn.color !== fColor) return false;
+      if (skipDim !== 'talla' && fTalla && vn.talla !== fTalla) return false;
+      if (skipDim !== 'var1' && fVar1 && vn.var1 !== fVar1) return false;
+      if (skipDim !== 'var2' && fVar2 && vn.var2 !== fVar2) return false;
+      return true;
+    });
+  };
+
+  const dimSpecs = [
+    { key: 'color', label: vNaming.color || 'Color', allText: 'Todos' },
+    { key: 'talla', label: vNaming.talla || 'Talla', allText: 'Todas' },
+    { key: 'var1', label: vNaming.var1 || 'Variable 1', allText: 'Todas' },
+    { key: 'var2', label: vNaming.var2 || 'Variable 2', allText: 'Todas' }
+  ];
+
+  const availableVariantDims = dimSpecs.map(spec => {
+    const valMap = new Map();
+    allItems.forEach(item => {
+      const rawVal = item.variants?.[spec.key];
+      const normVal = item.variantsNorm?.[spec.key];
+      if (rawVal && normVal && !valMap.has(normVal)) {
+        valMap.set(normVal, rawVal);
+      }
+    });
+    const values = sortLocationVariantValues(Array.from(valMap.values()), spec.key);
+    if (values.length === 0) return null;
+
+    // Conteos en cascada respetando estado, búsqueda y las demás variantes seleccionadas
+    const pool = applyVariantFilters(statusAndSearchItems, spec.key);
+    const counts = new Map();
+    pool.forEach(item => {
+      const nv = item.variantsNorm?.[spec.key];
+      if (nv) counts.set(nv, (counts.get(nv) || 0) + 1);
+    });
+
+    return {
+      ...spec,
+      activeValue: variantFilters[spec.key] || '',
+      activeNorm: filterNormByDim[spec.key] || '',
+      options: values.map(val => {
+        const nv = normalizeLocationSearchText(val);
+        return { value: val, norm: nv, count: counts.get(nv) || 0 };
+      })
+    };
+  }).filter(Boolean);
+
+  let filteredItems = applyVariantFilters(statusAndSearchItems, null);
+  const hasActiveVariantFilters = Boolean(fColor || fTalla || fVar1 || fVar2);
 
   if (sortBy === 'STOCK_DESC') {
     filteredItems = [...filteredItems].sort((a, b) => (b.effectiveStock - a.effectiveStock) || String(a.name || '').localeCompare(String(b.name || '')));
@@ -1081,7 +2280,8 @@ function buildLocationsItemsAndMetrics() {
     withoutLocationCount,
     withStockCount,
     withStockWithoutLocationCount,
-    zeroStockCount
+    availableVariantDims,
+    hasActiveVariantFilters
   };
 }
 
@@ -1098,27 +2298,27 @@ function renderStockCellHtml(item, activeBodega, compact = false) {
   const bodegaLabel = activeBodega === 'ALL' ? 'todas las bodegas' : activeBodega;
 
   const badgeHtml = bPhys > 0
-    ? `<span class="badge" style="background: rgba(16, 185, 129, 0.12); color: #059669; border: 1px solid rgba(16, 185, 129, 0.3); font-weight: 700; padding: ${compact ? '0.18rem 0.5rem' : '0.25rem 0.65rem'}; border-radius: 6px; font-size: ${compact ? '0.76rem' : '0.82rem'}; display: inline-flex; align-items: center; gap: 0.3rem; white-space: nowrap;" title="Stock físico actual en ${escapeHtml(bodegaLabel)}: ${bPhys} unid. (Disponible: ${bAvail})">
+    ? `<span class="badge" style="background: rgba(16, 185, 129, 0.12); color: #059669; border: 1px solid rgba(16, 185, 129, 0.3); font-weight: 700; padding: ${compact ? '0.14rem 0.45rem' : '0.18rem 0.52rem'}; border-radius: 6px; font-size: ${compact ? '0.74rem' : '0.78rem'}; display: inline-flex; align-items: center; gap: 0.26rem; white-space: nowrap;" title="Stock físico actual en ${escapeHtml(bodegaLabel)}: ${bPhys} unid. (Disponible: ${bAvail})">
         <i class="ri-stack-line"></i> ${bPhys} unid.
       </span>`
-    : `<span class="badge" style="background: rgba(156, 163, 175, 0.1); color: var(--color-text-muted); border: 1px solid var(--color-border); font-weight: 600; padding: ${compact ? '0.15rem 0.45rem' : '0.22rem 0.55rem'}; border-radius: 6px; font-size: ${compact ? '0.73rem' : '0.78rem'}; display: inline-flex; align-items: center; gap: 0.25rem; white-space: nowrap;" title="Sin stock físico en ${escapeHtml(bodegaLabel)}">
+    : `<span class="badge" style="background: rgba(156, 163, 175, 0.1); color: var(--color-text-muted); border: 1px solid var(--color-border); font-weight: 600; padding: ${compact ? '0.12rem 0.4rem' : '0.16rem 0.48rem'}; border-radius: 6px; font-size: ${compact ? '0.71rem' : '0.75rem'}; display: inline-flex; align-items: center; gap: 0.22rem; white-space: nowrap;" title="Sin stock físico en ${escapeHtml(bodegaLabel)}">
         0 unid.
       </span>`;
 
   const detailHtml = (!compact && (bComm > 0 || bRes > 0))
-    ? `<div style="font-size: 0.68rem; color: var(--color-text-muted); white-space: nowrap;" title="Disponible: ${bAvail} | Comprometido: ${bComm} | En mesa: ${bRes}">
+    ? `<div style="font-size: 0.67rem; color: var(--color-text-muted); white-space: nowrap;" title="Disponible: ${bAvail} | Comprometido: ${bComm} | En mesa: ${bRes}">
         Disp: <strong style="color: var(--color-text-main);">${bAvail}</strong>${bComm > 0 ? ` · Comp: <strong style="color: #d97706;">${bComm}</strong>` : ''}${bRes > 0 ? ` · Mesa: <strong style="color: #f59e0b;">${bRes}</strong>` : ''}
       </div>`
     : '';
 
   const otherHtml = others.length > 0
-    ? `<div style="font-size: 0.68rem; color: #6366f1; white-space: nowrap;" title="Stock físico en otras bodegas: ${escapeHtml(others.map(o => `${o.name}: ${o.qty}`).join(', '))}">
+    ? `<div style="font-size: 0.67rem; color: #6366f1; white-space: nowrap;" title="Stock físico en otras bodegas: ${escapeHtml(others.map(o => `${o.name}: ${o.qty}`).join(', '))}">
         <i class="ri-building-2-line"></i> ${others.map(o => `${escapeHtml(o.name)}: <strong>${o.qty}</strong>`).join(', ')}
       </div>`
     : '';
 
   return `
-    <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.18rem;">
+    <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.14rem;">
       ${badgeHtml}
       ${detailHtml}
       ${otherHtml}
@@ -1131,23 +2331,26 @@ function renderStockCellHtml(item, activeBodega, compact = false) {
  */
 function renderLocationsTableRowsHtml(filteredItems) {
   const { activeCommerce, activeBodega, searchFilter, statusFilter, quickEditMode } = window.locationsState;
+  const showBodegaCol = activeBodega === 'ALL';
+  const emptyColspan = quickEditMode ? (showBodegaCol ? 8 : 7) : (showBodegaCol ? 6 : 5);
 
   if (filteredItems.length === 0) {
+    const hasVariantFilter = Object.values(window.locationsState.variantFilters || {}).some(Boolean);
     return `
       <tr>
-        <td colspan="${quickEditMode ? 9 : 7}" style="padding: 3.5rem 1.5rem; text-align: center; color: var(--color-text-muted);">
-          <div style="font-size: 2.6rem; color: var(--color-gray); margin-bottom: 0.75rem;"><i class="ri-inbox-line"></i></div>
-          <div style="font-weight: 700; font-size: 1.05rem; color: var(--color-text-main);">No se encontraron productos coincidentes</div>
-          <div style="font-size: 0.85rem; margin-top: 0.35rem; max-width: 450px; margin-left: auto; margin-right: auto;">
-            ${searchFilter || statusFilter !== 'ALL' 
-              ? 'Intenta modificar tus filtros de búsqueda o cambiar de pestaña.' 
+        <td colspan="${emptyColspan}" style="padding: 2.5rem 1.25rem; text-align: center; color: var(--color-text-muted);">
+          <div style="font-size: 2.2rem; color: var(--color-gray); margin-bottom: 0.5rem;"><i class="ri-inbox-line"></i></div>
+          <div style="font-weight: 700; font-size: 0.98rem; color: var(--color-text-main);">No se encontraron productos coincidentes</div>
+          <div style="font-size: 0.82rem; margin-top: 0.3rem; max-width: 450px; margin-left: auto; margin-right: auto;">
+            ${searchFilter || statusFilter !== 'ALL' || hasVariantFilter
+              ? 'Intenta modificar tus filtros de búsqueda, variantes o cambiar de pestaña.'
               : `El comercio <strong>${escapeHtml(activeCommerce)}</strong> no tiene productos cargados en catálogo aún.`}
           </div>
-          <div style="margin-top: 1.25rem; display: flex; gap: 0.6rem; justify-content: center;">
-            <button onclick="window.openBulkLocationsUploadModal()" class="btn btn-primary" style="font-size: 0.85rem; background: #6366f1; border-color: #6366f1;">
-              <i class="ri-file-upload-line"></i> Cargar Planilla de Ubicaciones
+          <div style="margin-top: 1rem; display: flex; gap: 0.55rem; justify-content: center;">
+            <button onclick="window.openBulkLocationsUploadModal()" class="btn btn-primary" style="height: 32px; font-size: 0.8rem; background: #6366f1; border-color: #6366f1;">
+              <i class="ri-file-upload-line"></i> Cargar Planilla
             </button>
-            <button onclick="window.openSingleLocationModal(null, '', '${escapeHtml(activeBodega)}', '${escapeHtml(activeCommerce)}')" class="btn btn-outline" style="font-size: 0.85rem;">
+            <button onclick="window.openSingleLocationModal(null, '', '${escapeHtml(activeBodega)}', '${escapeHtml(activeCommerce)}')" class="btn btn-outline" style="height: 32px; font-size: 0.8rem;">
               <i class="ri-add-line"></i> Asignar Manual
             </button>
           </div>
@@ -1160,7 +2363,6 @@ function renderLocationsTableRowsHtml(filteredItems) {
     const hasLoc = item.hasBodegaLocation;
     const bLocs = item.bodegaLocations;
     const oLocs = item.otherLocations;
-    const isAllZero = hasLoc && bLocs.every(l => l.is_zero_stock);
 
     if (quickEditMode) {
       const primaryLoc = bLocs[0] || null;
@@ -1171,68 +2373,67 @@ function renderLocationsTableRowsHtml(filteredItems) {
       const oldZona = (primaryLoc?.zona || '').trim();
       const oldEspacio = (primaryLoc?.espacio || '').trim();
       const oldPosicion = (primaryLoc?.posicion || '').trim();
-      const oldZero = Boolean(primaryLoc?.is_zero_stock);
 
       const curZona = draft ? draft.newZona : oldZona;
       const curEspacio = draft ? draft.newEspacio : oldEspacio;
       const curPosicion = draft ? draft.newPosicion : oldPosicion;
-      const curZero = draft ? Boolean(draft.newZero) : oldZero;
 
       const isZonaChanged = curZona !== oldZona;
       const isEspacioChanged = curEspacio !== oldEspacio;
       const isPosicionChanged = curPosicion !== oldPosicion;
-      const isZeroChanged = curZero !== oldZero;
-      const isRowChanged = isZonaChanged || isEspacioChanged || isPosicionChanged || isZeroChanged;
+      const isRowChanged = isZonaChanged || isEspacioChanged || isPosicionChanged;
 
       const rowBg = isRowChanged
-        ? 'background: rgba(99, 102, 241, 0.05);'
-        : (!primaryLoc ? 'background: rgba(245, 158, 11, 0.02);' : '');
+        ? 'background: rgba(99, 102, 241, 0.06);'
+        : (!primaryLoc ? 'background: rgba(245, 158, 11, 0.025);' : '');
 
       return `
         <tr data-quick-row="true" data-sku="${escapeHtml(item.sku)}" data-draft-key="${escapeHtml(draftKey)}" data-extra-loc-count="${extraLocCount}" style="border-bottom: 1px solid var(--color-border); ${rowBg}">
           <!-- SKU -->
-          <td style="padding: 0.65rem 0.75rem; vertical-align: middle;">
-            <div style="font-weight: 700; color: var(--color-text-main); font-family: monospace; font-size: 0.88rem;">
+          <td style="padding: 0.42rem 0.65rem; vertical-align: middle;">
+            <div style="font-weight: 700; color: var(--color-text-main); font-family: monospace; font-size: 0.84rem; white-space: nowrap;">
               ${escapeHtml(item.sku)}
             </div>
-            ${item.comercio ? `
-              <span class="badge" style="font-size: 0.65rem; background: rgba(99, 102, 241, 0.08); color: #6366f1; padding: 0.1rem 0.3rem; border-radius: 4px; margin-top: 0.2rem; display: inline-block;">
-                ${escapeHtml(item.comercio)}
+            ${!item.isCatalog ? `
+              <span class="badge" style="font-size: 0.63rem; background: rgba(107, 114, 128, 0.12); color: var(--color-text-muted); padding: 0.06rem 0.28rem; border-radius: 4px; display: inline-block; margin-top: 0.12rem;">
+                No catalogado
               </span>
             ` : ''}
           </td>
 
           <!-- Producto -->
-          <td style="padding: 0.65rem 0.75rem; vertical-align: middle;">
-            <div style="display: flex; align-items: center; gap: 0.6rem;">
+          <td style="padding: 0.42rem 0.65rem; vertical-align: middle;">
+            <div style="display: flex; align-items: center; gap: 0.5rem;">
               ${item.image_url ? `
-                <img src="${escapeHtml(item.image_url)}" alt="" style="width: 32px; height: 32px; object-fit: cover; border-radius: 4px; border: 1px solid var(--color-border); background: var(--color-bg); flex-shrink: 0;" onerror="this.onerror=null; this.src='img/no-image.png';">
+                <img src="${escapeHtml(item.image_url)}" alt="" style="width: 30px; height: 30px; object-fit: cover; border-radius: 4px; border: 1px solid var(--color-border); background: var(--color-bg); flex-shrink: 0;" onerror="this.onerror=null; this.src='img/no-image.png';">
               ` : `
-                <div style="width: 32px; height: 32px; border-radius: 4px; border: 1px solid var(--color-border); background: var(--color-bg); display: flex; align-items: center; justify-content: center; color: var(--color-text-muted); font-size: 1rem; flex-shrink: 0;"><i class="ri-image-line"></i></div>
+                <div style="width: 30px; height: 30px; border-radius: 4px; border: 1px solid var(--color-border); background: var(--color-bg); display: flex; align-items: center; justify-content: center; color: var(--color-text-muted); font-size: 0.95rem; flex-shrink: 0;"><i class="ri-image-line"></i></div>
               `}
               <div style="overflow: hidden;">
-                <div style="font-weight: 600; color: var(--color-text-main); font-size: 0.82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 190px;" title="${escapeHtml(item.name || item.sku)}">
+                <div style="font-weight: 600; color: var(--color-text-main); font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px;" title="${escapeHtml(item.name || item.sku)}">
                   ${escapeHtml(item.name)}
                 </div>
-                ${item.barcode_wms ? `<div style="font-size: 0.7rem; color: var(--color-text-muted); font-family: monospace;">WMS: ${escapeHtml(item.barcode_wms)}</div>` : ''}
+                ${item.barcode_wms ? `<div style="font-size: 0.68rem; color: var(--color-text-muted); font-family: monospace;">WMS: ${escapeHtml(item.barcode_wms)}</div>` : ''}
               </div>
             </div>
           </td>
 
+          ${showBodegaCol ? `
           <!-- Bodega -->
-          <td style="padding: 0.65rem 0.75rem; vertical-align: middle;">
-            <span class="badge" style="background: rgba(37, 99, 235, 0.08); color: #1d4ed8; border: 1px solid rgba(37, 99, 235, 0.25); font-weight: 600; padding: 0.2rem 0.45rem; border-radius: 4px; font-size: 0.74rem;">
+          <td style="padding: 0.42rem 0.65rem; vertical-align: middle;">
+            <span class="badge" style="background: rgba(37, 99, 235, 0.08); color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.25); font-weight: 600; padding: 0.16rem 0.42rem; border-radius: 4px; font-size: 0.72rem; white-space: nowrap;">
               🏢 ${escapeHtml(activeBodega)}
             </span>
           </td>
+          ` : ''}
 
           <!-- Stock Actual -->
-          <td style="padding: 0.55rem 0.65rem; vertical-align: middle; text-align: center;">
+          <td style="padding: 0.42rem 0.55rem; vertical-align: middle; text-align: center;">
             ${renderStockCellHtml(item, activeBodega, true)}
           </td>
 
           <!-- 2. Zona -->
-          <td style="padding: 0.55rem 0.75rem; vertical-align: middle;">
+          <td style="padding: 0.42rem 0.6rem; vertical-align: middle;">
             <input type="text" class="quick-loc-zona" 
               data-sku="${escapeHtml(item.sku)}" 
               data-loc-id="${primaryLoc?.id || ''}" 
@@ -1240,11 +2441,11 @@ function renderLocationsTableRowsHtml(filteredItems) {
               value="${escapeHtml(curZona)}" 
               placeholder="Ej: Salón" 
               list="quick-zonas-datalist" 
-              style="width: 100%; height: 32px; padding: 0 8px; font-size: 0.83rem; border-radius: 4px; border: 1px solid ${isZonaChanged ? '#6366f1' : 'var(--color-border)'}; background: ${isZonaChanged ? '#f5f3ff' : 'var(--color-surface)'}; color: var(--color-text-main); transition: border-color 0.2s, background 0.2s;">
+              style="width: 100%; height: 30px; padding: 0 8px; font-size: 0.8rem; border-radius: 4px; border: 1px solid ${isZonaChanged ? '#6366f1' : 'var(--color-border)'}; background: ${isZonaChanged ? 'rgba(99, 102, 241, 0.12)' : 'var(--color-surface)'}; color: var(--color-text-main); transition: border-color 0.2s, background 0.2s;">
           </td>
 
           <!-- 3. Espacio -->
-          <td style="padding: 0.55rem 0.75rem; vertical-align: middle;">
+          <td style="padding: 0.42rem 0.6rem; vertical-align: middle;">
             <input type="text" class="quick-loc-espacio" 
               data-sku="${escapeHtml(item.sku)}" 
               data-loc-id="${primaryLoc?.id || ''}" 
@@ -1252,11 +2453,11 @@ function renderLocationsTableRowsHtml(filteredItems) {
               value="${escapeHtml(curEspacio)}" 
               placeholder="Ej: Estante 1" 
               list="quick-espacios-datalist" 
-              style="width: 100%; height: 32px; padding: 0 8px; font-size: 0.83rem; border-radius: 4px; border: 1px solid ${isEspacioChanged ? '#6366f1' : 'var(--color-border)'}; background: ${isEspacioChanged ? '#f5f3ff' : 'var(--color-surface)'}; color: var(--color-text-main); transition: border-color 0.2s, background 0.2s;">
+              style="width: 100%; height: 30px; padding: 0 8px; font-size: 0.8rem; border-radius: 4px; border: 1px solid ${isEspacioChanged ? '#6366f1' : 'var(--color-border)'}; background: ${isEspacioChanged ? 'rgba(99, 102, 241, 0.12)' : 'var(--color-surface)'}; color: var(--color-text-main); transition: border-color 0.2s, background 0.2s;">
           </td>
 
           <!-- 4. Posición -->
-          <td style="padding: 0.55rem 0.75rem; vertical-align: middle;">
+          <td style="padding: 0.42rem 0.6rem; vertical-align: middle;">
             <input type="text" class="quick-loc-posicion" 
               data-sku="${escapeHtml(item.sku)}" 
               data-loc-id="${primaryLoc?.id || ''}" 
@@ -1264,22 +2465,11 @@ function renderLocationsTableRowsHtml(filteredItems) {
               value="${escapeHtml(curPosicion)}" 
               placeholder="Ej: Nivel 2" 
               list="quick-posiciones-datalist" 
-              style="width: 100%; height: 32px; padding: 0 8px; font-size: 0.83rem; border-radius: 4px; border: 1px solid ${isPosicionChanged ? '#6366f1' : 'var(--color-border)'}; background: ${isPosicionChanged ? '#f5f3ff' : 'var(--color-surface)'}; color: var(--color-text-main); transition: border-color 0.2s, background 0.2s;">
-          </td>
-
-          <!-- 0 Stock -->
-          <td style="padding: 0.55rem 0.75rem; vertical-align: middle; text-align: center;">
-            <input type="checkbox" class="quick-loc-zero" 
-              data-sku="${escapeHtml(item.sku)}" 
-              data-loc-id="${primaryLoc?.id || ''}" 
-              data-old="${oldZero}" 
-              ${curZero ? 'checked' : ''} 
-              title="Marcar con 0 stock (evita recomendación en Picker)" 
-              style="width: 17px; height: 17px; accent-color: #ef4444; cursor: pointer;">
+              style="width: 100%; height: 30px; padding: 0 8px; font-size: 0.8rem; border-radius: 4px; border: 1px solid ${isPosicionChanged ? '#6366f1' : 'var(--color-border)'}; background: ${isPosicionChanged ? 'rgba(99, 102, 241, 0.12)' : 'var(--color-surface)'}; color: var(--color-text-main); transition: border-color 0.2s, background 0.2s;">
           </td>
 
           <!-- Estado -->
-          <td style="padding: 0.55rem 0.75rem; vertical-align: middle; text-align: center;" class="quick-loc-status-col">
+          <td style="padding: 0.42rem 0.6rem; vertical-align: middle; text-align: center;" class="quick-loc-status-col">
             ${renderQuickRowStatusHtml(isRowChanged, Boolean(primaryLoc?.id), extraLocCount, activeBodega, draftKey)}
           </td>
         </tr>
@@ -1287,84 +2477,75 @@ function renderLocationsTableRowsHtml(filteredItems) {
     }
 
     return `
-      <tr style="border-bottom: 1px solid var(--color-border); ${!hasLoc ? 'background: rgba(245, 158, 11, 0.02);' : (isAllZero ? 'background: rgba(239, 68, 68, 0.03);' : '')}">
+      <tr style="border-bottom: 1px solid var(--color-border); ${!hasLoc ? 'background: rgba(245, 158, 11, 0.02);' : ''}">
         
         <!-- SKU & Identificadores -->
-        <td style="padding: 0.85rem 1rem; vertical-align: middle;">
-          <div style="font-weight: 700; color: var(--color-text-main); font-family: monospace; font-size: 0.92rem;">
+        <td style="padding: 0.46rem 0.75rem; vertical-align: middle;">
+          <div style="font-weight: 700; color: var(--color-text-main); font-family: monospace; font-size: 0.85rem; white-space: nowrap;">
             ${escapeHtml(item.sku)}
           </div>
-          ${item.comercio ? `
-            <span class="badge" style="font-size: 0.68rem; background: rgba(99, 102, 241, 0.08); color: #6366f1; border: 1px solid rgba(99, 102, 241, 0.2); padding: 0.1rem 0.35rem; border-radius: 4px; margin-top: 0.25rem; display: inline-block;">
-              ${escapeHtml(item.comercio)}
-            </span>
-          ` : ''}
           ${!item.isCatalog ? `
-            <span class="badge" style="font-size: 0.65rem; background: rgba(107, 114, 128, 0.1); color: #4b5563; padding: 0.1rem 0.3rem; border-radius: 4px; display: block; margin-top: 0.2rem;">
+            <span class="badge" style="font-size: 0.64rem; background: rgba(107, 114, 128, 0.12); color: var(--color-text-muted); padding: 0.06rem 0.3rem; border-radius: 4px; display: inline-block; margin-top: 0.15rem;">
               No catalogado
             </span>
           ` : ''}
         </td>
 
-        <!-- Producto (Imagen + Nombre + Código de Barras) -->
-        <td style="padding: 0.85rem 1rem; vertical-align: middle;">
-          <div style="display: flex; align-items: center; gap: 0.75rem;">
+        <!-- Producto (Imagen + Nombre + Código de Barras + Variantes) -->
+        <td style="padding: 0.46rem 0.75rem; vertical-align: middle;">
+          <div style="display: flex; align-items: center; gap: 0.6rem;">
             ${item.image_url ? `
-              <img src="${escapeHtml(item.image_url)}" alt="" style="width: 38px; height: 38px; object-fit: cover; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-bg); flex-shrink: 0;" onerror="this.onerror=null; this.src='img/no-image.png';">
+              <img src="${escapeHtml(item.image_url)}" alt="" style="width: 32px; height: 32px; object-fit: cover; border-radius: 5px; border: 1px solid var(--color-border); background: var(--color-bg); flex-shrink: 0;" onerror="this.onerror=null; this.src='img/no-image.png';">
             ` : `
-              <div style="width: 38px; height: 38px; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-bg); display: flex; align-items: center; justify-content: center; color: var(--color-text-muted); font-size: 1.2rem; flex-shrink: 0;"><i class="ri-image-line"></i></div>
+              <div style="width: 32px; height: 32px; border-radius: 5px; border: 1px solid var(--color-border); background: var(--color-bg); display: flex; align-items: center; justify-content: center; color: var(--color-text-muted); font-size: 1rem; flex-shrink: 0;"><i class="ri-image-line"></i></div>
             `}
-            <div>
-              <div style="font-weight: 600; color: var(--color-text-main); max-width: 270px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(item.name || item.sku)}">
+            <div style="min-width: 0;">
+              <div style="font-weight: 600; color: var(--color-text-main); font-size: 0.83rem; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.25;" title="${escapeHtml(item.name || item.sku)}">
                 ${escapeHtml(item.name)}
               </div>
-              <div style="font-size: 0.74rem; color: var(--color-text-muted); margin-top: 0.15rem;">
-                ${item.barcode_wms ? `<span style="font-family: monospace;"><i class="ri-barcode-line"></i> ${escapeHtml(item.barcode_wms)}</span>` : (item.barcode ? `<span style="font-family: monospace;"><i class="ri-barcode-line"></i> ${escapeHtml(item.barcode)}</span>` : '')}
+              <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; margin-top: 0.1rem;">
+                ${item.barcode_wms ? `<span style="font-size: 0.7rem; color: var(--color-text-muted); font-family: monospace;"><i class="ri-barcode-line"></i> ${escapeHtml(item.barcode_wms)}</span>` : (item.barcode ? `<span style="font-size: 0.7rem; color: var(--color-text-muted); font-family: monospace;"><i class="ri-barcode-line"></i> ${escapeHtml(item.barcode)}</span>` : '')}
+                ${renderLocationVariantBadgesHtml(item, window.locationsState.variantConfig)}
               </div>
             </div>
           </div>
         </td>
 
-        <!-- Bodega de Trabajo -->
-        <td style="padding: 0.85rem 1rem; vertical-align: middle;">
-          <span class="badge" style="background: rgba(37, 99, 235, 0.08); color: #1d4ed8; border: 1px solid rgba(37, 99, 235, 0.25); font-weight: 600; padding: 0.25rem 0.6rem; border-radius: 6px; display: inline-flex; align-items: center; gap: 0.3rem;">
-            <i class="ri-building-line"></i> ${escapeHtml(activeBodega === 'ALL' ? 'Todas las Bodegas' : activeBodega)}
+        ${showBodegaCol ? `
+        <!-- Bodega (solo en vista consolidada "Todas las Bodegas") -->
+        <td style="padding: 0.46rem 0.75rem; vertical-align: middle;">
+          <span class="badge" style="background: rgba(37, 99, 235, 0.08); color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.25); font-weight: 600; padding: 0.18rem 0.5rem; border-radius: 5px; font-size: 0.75rem; display: inline-flex; align-items: center; gap: 0.25rem; white-space: nowrap;">
+            <i class="ri-building-line"></i> ${escapeHtml(bLocs.length > 0 ? Array.from(new Set(bLocs.map(l => l.bodega_nombre).filter(Boolean))).join(', ') : 'Todas')}
           </span>
         </td>
+        ` : ''}
 
         <!-- Nivel de Stock Actual -->
-        <td style="padding: 0.85rem 1rem; vertical-align: middle; text-align: center;">
+        <td style="padding: 0.46rem 0.75rem; vertical-align: middle; text-align: center;">
           ${renderStockCellHtml(item, activeBodega, false)}
         </td>
 
         <!-- Ubicación Física en esta Bodega -->
-        <td style="padding: 0.85rem 1rem; vertical-align: middle;">
+        <td style="padding: 0.46rem 0.75rem; vertical-align: middle;">
           ${hasLoc ? `
-            <div style="display: flex; flex-direction: column; gap: 0.4rem;">
+            <div style="display: flex; flex-direction: column; gap: 0.28rem;">
               ${bLocs.map(loc => {
-                const isZero = Boolean(loc.is_zero_stock);
                 return `
-                  <div style="display: inline-flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;">
+                  <div style="display: inline-flex; align-items: center; gap: 0.28rem; flex-wrap: wrap;">
                     <!-- Zona -->
-                    <span class="badge" style="background: rgba(147, 51, 234, 0.08); color: #7e22ce; border: 1px solid rgba(147, 51, 234, 0.2); font-weight: 600; padding: 0.2rem 0.5rem; border-radius: 4px;" title="Zona">
-                      <i class="ri-treasure-map-line" style="font-size: 0.75rem;"></i> ${escapeHtml(loc.zona)}
+                    <span class="badge" style="background: rgba(147, 51, 234, 0.09); color: #7e22ce; border: 1px solid rgba(147, 51, 234, 0.22); font-weight: 600; font-size: 0.75rem; padding: 0.14rem 0.45rem; border-radius: 4px;" title="Zona">
+                      <i class="ri-treasure-map-line" style="font-size: 0.72rem;"></i> ${escapeHtml(loc.zona)}
                     </span>
-                    <i class="ri-arrow-right-s-line" style="color: var(--color-text-muted); font-size: 0.8rem;"></i>
+                    <i class="ri-arrow-right-s-line" style="color: var(--color-text-muted); font-size: 0.75rem;"></i>
                     <!-- Espacio -->
-                    <span class="badge" style="background: rgba(14, 165, 233, 0.08); color: #0284c7; border: 1px solid rgba(14, 165, 233, 0.25); font-weight: 600; padding: 0.2rem 0.5rem; border-radius: 4px;" title="Espacio / Estante">
-                      <i class="ri-inbox-line" style="font-size: 0.75rem;"></i> ${escapeHtml(loc.espacio)}
+                    <span class="badge" style="background: rgba(14, 165, 233, 0.09); color: #0284c7; border: 1px solid rgba(14, 165, 233, 0.25); font-weight: 600; font-size: 0.75rem; padding: 0.14rem 0.45rem; border-radius: 4px;" title="Espacio / Estante">
+                      <i class="ri-inbox-line" style="font-size: 0.72rem;"></i> ${escapeHtml(loc.espacio)}
                     </span>
                     ${loc.posicion ? `
-                      <i class="ri-arrow-right-s-line" style="color: var(--color-text-muted); font-size: 0.8rem;"></i>
+                      <i class="ri-arrow-right-s-line" style="color: var(--color-text-muted); font-size: 0.75rem;"></i>
                       <!-- Posición -->
-                      <span class="badge" style="background: rgba(245, 158, 11, 0.08); color: #b45309; border: 1px solid rgba(245, 158, 11, 0.25); font-weight: 600; padding: 0.2rem 0.5rem; border-radius: 4px;" title="Posición específica">
-                        <i class="ri-align-item-bottom-line" style="font-size: 0.75rem;"></i> ${escapeHtml(loc.posicion)}
-                      </span>
-                    ` : ''}
-
-                    ${isZero ? `
-                      <span class="badge" style="background:#fee2e2; color:#ef4444; border:1px solid #fca5a5; font-size:0.7rem; font-weight:700; padding: 0.15rem 0.4rem; border-radius: 4px;">
-                        <i class="ri-forbid-line"></i> 0 Stock
+                      <span class="badge" style="background: rgba(245, 158, 11, 0.09); color: #b45309; border: 1px solid rgba(245, 158, 11, 0.25); font-weight: 600; font-size: 0.75rem; padding: 0.14rem 0.45rem; border-radius: 4px;" title="Posición específica">
+                        <i class="ri-align-item-bottom-line" style="font-size: 0.72rem;"></i> ${escapeHtml(loc.posicion)}
                       </span>
                     ` : ''}
                   </div>
@@ -1372,18 +2553,18 @@ function renderLocationsTableRowsHtml(filteredItems) {
               }).join('')}
 
               ${oLocs.length > 0 ? `
-                <div style="font-size: 0.73rem; color: var(--color-text-muted); margin-top: 0.15rem; display: flex; align-items: center; gap: 0.3rem;">
-                  <i class="ri-global-line" style="color: #6366f1;"></i> Presente también en: <strong>${escapeHtml(Array.from(new Set(oLocs.map(l => l.bodega_nombre))).join(', '))}</strong>
+                <div style="font-size: 0.7rem; color: var(--color-text-muted); display: flex; align-items: center; gap: 0.25rem;">
+                  <i class="ri-global-line" style="color: #6366f1;"></i> También en: <strong>${escapeHtml(Array.from(new Set(oLocs.map(l => l.bodega_nombre))).join(', '))}</strong>
                 </div>
               ` : ''}
             </div>
           ` : `
             <div>
-              <span class="badge" style="background: rgba(245, 158, 11, 0.08); color: #d97706; border: 1px solid rgba(245, 158, 11, 0.25); font-weight: 600; padding: 0.25rem 0.6rem; border-radius: 6px; font-size: 0.78rem; display: inline-flex; align-items: center; gap: 0.35rem;">
-                <i class="ri-alert-line"></i> Sin ubicación en ${escapeHtml(activeBodega === 'ALL' ? 'WMS' : activeBodega)}
+              <span class="badge" style="background: rgba(245, 158, 11, 0.09); color: #d97706; border: 1px solid rgba(245, 158, 11, 0.26); font-weight: 600; padding: 0.16rem 0.5rem; border-radius: 5px; font-size: 0.75rem; display: inline-flex; align-items: center; gap: 0.28rem;">
+                <i class="ri-alert-line"></i> Sin ubicación${activeBodega === 'ALL' ? '' : ` en ${escapeHtml(activeBodega)}`}
               </span>
               ${oLocs.length > 0 ? `
-                <div style="font-size: 0.73rem; color: #4b5563; margin-top: 0.25rem; display: flex; align-items: center; gap: 0.3rem;">
+                <div style="font-size: 0.7rem; color: var(--color-text-muted); margin-top: 0.18rem; display: flex; align-items: center; gap: 0.25rem;">
                   <i class="ri-information-line" style="color: #6366f1;"></i> Ubicado en: <strong>${escapeHtml(Array.from(new Set(oLocs.map(l => l.bodega_nombre))).join(', '))}</strong>
                 </div>
               ` : ''}
@@ -1391,54 +2572,25 @@ function renderLocationsTableRowsHtml(filteredItems) {
           `}
         </td>
 
-        <!-- Estado en Picker -->
-        <td style="padding: 0.85rem 1rem; vertical-align: middle; text-align: center;">
-          ${hasLoc ? (
-            isAllZero ? `
-              <span class="badge" style="background: rgba(239, 68, 68, 0.1); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.3); font-weight: 700; padding: 0.25rem 0.6rem; border-radius: 9999px; display: inline-flex; align-items: center; gap: 0.3rem;" title="Ubicación marcada como agotada">
-                <i class="ri-error-warning-fill"></i> 0 Stock (Agotada)
-              </span>
-            ` : `
-              <span class="badge" style="background: rgba(16, 185, 129, 0.1); color: #059669; border: 1px solid rgba(16, 185, 129, 0.25); font-weight: 600; padding: 0.25rem 0.6rem; border-radius: 9999px; display: inline-flex; align-items: center; gap: 0.3rem;">
-                <i class="ri-checkbox-circle-fill"></i> Disponible
-              </span>
-            `
-          ) : `
-            <span class="badge" style="background: rgba(156, 163, 175, 0.1); color: var(--color-text-muted); border: 1px solid var(--color-border); font-size: 0.75rem; padding: 0.2rem 0.5rem; border-radius: 9999px;">
-              Sin asignación
-            </span>
-          `}
-        </td>
-
         <!-- Acciones -->
-        <td style="padding: 0.85rem 1rem; vertical-align: middle; text-align: right;">
+        <td style="padding: 0.46rem 0.75rem; vertical-align: middle; text-align: right; white-space: nowrap;">
           ${!hasLoc ? `
-            <button type="button" class="btn btn-primary btn-assign-loc" data-sku="${escapeHtml(item.sku)}" data-bodega="${escapeHtml(activeBodega)}" data-commerce="${escapeHtml(item.comercio)}" onclick="window.openSingleLocationModal(null, this.dataset.sku, this.dataset.bodega, this.dataset.commerce); event.stopPropagation();" style="height: 32px; padding: 0 0.85rem; font-size: 0.8rem; font-weight: 600; background: #6366f1; border-color: #6366f1; display: inline-flex; align-items: center; gap: 0.35rem; box-shadow: 0 1px 3px rgba(99, 102, 241, 0.25); cursor: pointer;" title="Asignar ubicación física a este producto en ${escapeHtml(activeBodega)}">
-              <i class="ri-add-line"></i> Asignar Ubicación
+            <button type="button" class="btn btn-primary btn-assign-loc" data-sku="${escapeHtml(item.sku)}" data-bodega="${escapeHtml(activeBodega)}" data-commerce="${escapeHtml(item.comercio)}" onclick="window.openSingleLocationModal(null, this.dataset.sku, this.dataset.bodega, this.dataset.commerce); event.stopPropagation();" style="height: 28px; padding: 0 0.68rem; font-size: 0.76rem; font-weight: 600; background: #6366f1; border-color: #6366f1; display: inline-flex; align-items: center; gap: 0.28rem; box-shadow: 0 1px 2px rgba(99, 102, 241, 0.22); cursor: pointer;" title="Asignar ubicación física a este producto en ${escapeHtml(activeBodega)}">
+              <i class="ri-add-line"></i> Asignar
             </button>
           ` : `
-            <div style="display: inline-flex; gap: 0.35rem; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
+            <div style="display: inline-flex; gap: 0.28rem; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
               ${bLocs.map(loc => {
-                const isZero = Boolean(loc.is_zero_stock);
                 return `
-                  ${isZero ? `
-                    <button type="button" class="btn btn-outline btn-toggle-zero-loc" data-loc-id="${loc.id}" data-zero="false" onclick="window.toggleLocationZeroStock('${loc.id}', false); event.stopPropagation();" style="height: 30px; padding: 0 0.5rem; font-size: 0.74rem; color: #10b981; border-color: rgba(16, 185, 129, 0.3); cursor: pointer;" title="Restablecer stock disponible">
-                      <i class="ri-restart-line"></i>
-                    </button>
-                  ` : `
-                    <button type="button" class="btn btn-outline btn-toggle-zero-loc" data-loc-id="${loc.id}" data-zero="true" onclick="window.toggleLocationZeroStock('${loc.id}', true); event.stopPropagation();" style="height: 30px; padding: 0 0.5rem; font-size: 0.74rem; color: #ef4444; border-color: rgba(239, 68, 68, 0.3); cursor: pointer;" title="Marcar con 0 stock (evita que el Picker recomiende esta ubicación)">
-                      <i class="ri-forbid-line"></i>
-                    </button>
-                  `}
-                  <button type="button" class="btn btn-outline btn-edit-loc" data-loc-id="${loc.id}" onclick="window.openLocationByIdForEdit('${loc.id}'); event.stopPropagation();" style="height: 30px; padding: 0 0.5rem; font-size: 0.74rem; border-color: var(--color-border); color: var(--color-text-main); cursor: pointer;" title="Editar esta ubicación">
+                  <button type="button" class="btn btn-outline btn-edit-loc" data-loc-id="${loc.id}" onclick="window.openLocationByIdForEdit('${loc.id}'); event.stopPropagation();" style="height: 27px; padding: 0 0.45rem; font-size: 0.73rem; border-color: var(--color-border); color: var(--color-text-main); cursor: pointer;" title="Editar esta ubicación">
                     <i class="ri-pencil-line"></i>
                   </button>
-                  <button type="button" class="btn btn-outline btn-delete-loc" data-loc-id="${loc.id}" onclick="window.confirmDeleteLocation('${loc.id}'); event.stopPropagation();" style="height: 30px; padding: 0 0.5rem; font-size: 0.74rem; color: #9ca3af; border-color: var(--color-border); cursor: pointer;" title="Eliminar ubicación">
+                  <button type="button" class="btn btn-outline btn-delete-loc" data-loc-id="${loc.id}" onclick="window.confirmDeleteLocation('${loc.id}'); event.stopPropagation();" style="height: 27px; padding: 0 0.45rem; font-size: 0.73rem; color: #9ca3af; border-color: var(--color-border); cursor: pointer;" title="Eliminar ubicación">
                     <i class="ri-delete-bin-line"></i>
                   </button>
                 `;
               }).join('')}
-              <button type="button" class="btn btn-outline btn-assign-loc" data-sku="${escapeHtml(item.sku)}" data-bodega="${escapeHtml(activeBodega)}" data-commerce="${escapeHtml(item.comercio)}" onclick="window.openSingleLocationModal(null, this.dataset.sku, this.dataset.bodega, this.dataset.commerce); event.stopPropagation();" style="height: 30px; padding: 0 0.55rem; font-size: 0.74rem; color: #6366f1; border-color: rgba(99, 102, 241, 0.3); background: rgba(99, 102, 241, 0.05); cursor: pointer;" title="Agregar otra ubicación física para este producto (multi-ubicación en ${escapeHtml(activeBodega)})">
+              <button type="button" class="btn btn-outline btn-assign-loc" data-sku="${escapeHtml(item.sku)}" data-bodega="${escapeHtml(activeBodega)}" data-commerce="${escapeHtml(item.comercio)}" onclick="window.openSingleLocationModal(null, this.dataset.sku, this.dataset.bodega, this.dataset.commerce); event.stopPropagation();" style="height: 27px; padding: 0 0.48rem; font-size: 0.72rem; color: #6366f1; border-color: rgba(99, 102, 241, 0.3); background: rgba(99, 102, 241, 0.06); cursor: pointer;" title="Agregar otra ubicación física para este producto (multi-ubicación en ${escapeHtml(activeBodega)})">
                 <i class="ri-add-line"></i> Otra
               </button>
             </div>
@@ -1451,7 +2603,96 @@ function renderLocationsTableRowsHtml(filteredItems) {
 }
 
 /**
- * Actualiza únicamente las filas de la tabla y contadores inferiores al escribir en el buscador,
+ * Renderiza la barra de filtros por variantes del catálogo (solo si el comercio tiene variantes definidas)
+ */
+function renderLocationsVariantFiltersBarHtml(availableVariantDims, hasActiveVariantFilters) {
+  if (!Array.isArray(availableVariantDims) || availableVariantDims.length === 0) return '';
+
+  const selectsHtml = availableVariantDims.map(dim => {
+    const isActive = Boolean(dim.activeValue);
+    const optsHtml = dim.options.map(opt => {
+      const selected = Boolean(dim.activeNorm && opt.norm === dim.activeNorm);
+      return `<option value="${escapeHtml(opt.value)}" ${selected ? 'selected' : ''}>${escapeHtml(opt.value)} (${opt.count})</option>`;
+    }).join('');
+
+    return `
+      <div style="display: inline-flex; align-items: center; gap: 0.35rem; background: ${isActive ? 'rgba(99, 102, 241, 0.1)' : 'var(--color-bg)'}; border: 1px solid ${isActive ? '#6366f1' : 'var(--color-border)'}; border-radius: 7px; padding: 0 0.5rem; height: 29px;">
+        <label for="loc-variant-select-${escapeHtml(dim.key)}" style="font-size: 0.74rem; font-weight: 700; color: ${isActive ? '#6366f1' : 'var(--color-text-muted)'}; white-space: nowrap; cursor: pointer;">
+          ${escapeHtml(dim.label)}:
+        </label>
+        <select id="loc-variant-select-${escapeHtml(dim.key)}" class="loc-variant-filter-select" data-variant-key="${escapeHtml(dim.key)}" style="border: none; background: transparent; color: var(--color-text-main); font-size: 0.77rem; font-weight: ${isActive ? '700' : '600'}; outline: none; cursor: pointer; padding-right: 0.2rem; max-width: 165px;">
+          <option value="">${escapeHtml(dim.allText)} (${dim.options.length})</option>
+          ${optsHtml}
+        </select>
+      </div>
+    `;
+  }).join('');
+
+  const activeChipsHtml = availableVariantDims
+    .filter(d => d.activeValue)
+    .map(d => `
+      <button type="button" class="loc-variant-chip-remove" data-variant-key="${escapeHtml(d.key)}" title="Quitar filtro de ${escapeHtml(d.label)}" style="display: inline-flex; align-items: center; gap: 0.25rem; height: 24px; padding: 0 0.5rem; border-radius: 9999px; border: 1px solid rgba(99, 102, 241, 0.35); background: rgba(99, 102, 241, 0.12); color: #6366f1; font-size: 0.72rem; font-weight: 700; cursor: pointer;">
+        <span>${escapeHtml(d.label)}: ${escapeHtml(d.activeValue)}</span>
+        <i class="ri-close-line" style="font-size: 0.82rem;"></i>
+      </button>
+    `).join('');
+
+  return `
+    <div style="width: 100%; border-top: 1px solid var(--color-border); padding-top: 0.5rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem;">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem;">
+        <span style="font-size: 0.74rem; font-weight: 700; color: var(--color-text-muted); display: inline-flex; align-items: center; gap: 0.25rem; margin-right: 0.1rem;">
+          <i class="ri-equalizer-line" style="color: #6366f1; font-size: 0.9rem;"></i> Variantes:
+        </span>
+        ${selectsHtml}
+      </div>
+      ${hasActiveVariantFilters ? `
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem;">
+          ${activeChipsHtml}
+          <button type="button" id="btn-loc-clear-variants" class="btn btn-outline" style="height: 25px; padding: 0 0.5rem; font-size: 0.72rem; font-weight: 600; color: var(--color-text-muted); border-color: var(--color-border); display: inline-flex; align-items: center; gap: 0.22rem; cursor: pointer;">
+            <i class="ri-filter-off-line"></i> Limpiar
+          </button>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+function bindLocationsVariantFilterListeners(container) {
+  const bar = container?.querySelector('#loc-variant-filters-wrapper');
+  if (!bar) return;
+
+  bar.querySelectorAll('.loc-variant-filter-select').forEach(sel => {
+    sel.addEventListener('change', (e) => {
+      const key = sel.getAttribute('data-variant-key');
+      if (!window.locationsState.variantFilters) {
+        window.locationsState.variantFilters = { color: '', talla: '', var1: '', var2: '' };
+      }
+      window.locationsState.variantFilters[key] = e.target.value || '';
+      refreshLocationsTableOnly(container);
+    });
+  });
+
+  bar.querySelectorAll('.loc-variant-chip-remove').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const key = btn.getAttribute('data-variant-key');
+      if (window.locationsState.variantFilters && key) {
+        window.locationsState.variantFilters[key] = '';
+      }
+      refreshLocationsTableOnly(container);
+    });
+  });
+
+  const clearBtn = bar.querySelector('#btn-loc-clear-variants');
+  if (clearBtn) {
+    clearBtn.addEventListener('click', () => {
+      window.locationsState.variantFilters = { color: '', talla: '', var1: '', var2: '' };
+      refreshLocationsTableOnly(container);
+    });
+  }
+}
+
+/**
+ * Actualiza únicamente las filas de la tabla, contadores y barra de variantes al escribir o filtrar,
  * sin recrear el campo de búsqueda para no perder nunca el foco ni la posición del cursor.
  */
 function refreshLocationsTableOnly(container) {
@@ -1463,7 +2704,7 @@ function refreshLocationsTableOnly(container) {
     existingRows.forEach(row => syncRowToQuickEditDraft(row));
   }
 
-  const { filteredItems, totalCatalogCount } = buildLocationsItemsAndMetrics();
+  const { filteredItems, totalCatalogCount, availableVariantDims, hasActiveVariantFilters } = buildLocationsItemsAndMetrics();
   const { activeCommerce, searchFilter } = window.locationsState;
 
   const tbody = container.querySelector('#locations-table-tbody');
@@ -1471,9 +2712,16 @@ function refreshLocationsTableOnly(container) {
     tbody.innerHTML = renderLocationsTableRowsHtml(filteredItems);
   }
 
+  const variantWrapper = container.querySelector('#loc-variant-filters-wrapper');
+  if (variantWrapper) {
+    variantWrapper.style.display = availableVariantDims.length > 0 ? 'block' : 'none';
+    variantWrapper.innerHTML = renderLocationsVariantFiltersBarHtml(availableVariantDims, hasActiveVariantFilters);
+    bindLocationsVariantFilterListeners(container);
+  }
+
   const footerSummary = container.querySelector('#locations-footer-summary');
   if (footerSummary) {
-    footerSummary.innerHTML = `Mostrando ${filteredItems.length} de ${totalCatalogCount} productos en catálogo de <strong>${escapeHtml(activeCommerce)}</strong>`;
+    footerSummary.innerHTML = `Mostrando <strong>${filteredItems.length}</strong> de ${totalCatalogCount} productos de <strong>${escapeHtml(activeCommerce)}</strong>`;
   }
 
   const clearBtn = container.querySelector('#loc-clear-search-btn');
@@ -1501,7 +2749,7 @@ function renderLocationsWorkspace(container) {
   const searchSelStart = wasSearchFocused ? activeEl.selectionStart : null;
   const searchSelEnd = wasSearchFocused ? activeEl.selectionEnd : null;
 
-  const { warehouses, locations, comerciosList, activeCommerce, activeBodega, searchFilter, statusFilter, sortBy, quickEditMode } = window.locationsState;
+  const { warehouses, locations, comerciosList, activeCommerce, activeBodega, searchFilter, statusFilter, sortBy, quickEditMode, positionsConfig } = window.locationsState;
 
   const {
     filteredItems,
@@ -1510,8 +2758,17 @@ function renderLocationsWorkspace(container) {
     withoutLocationCount,
     withStockCount,
     withStockWithoutLocationCount,
-    zeroStockCount
+    availableVariantDims,
+    hasActiveVariantFilters
   } = buildLocationsItemsAndMetrics();
+
+  // Estado de posiciones pre-creadas del comercio activo (para indicador en toolbar y autocompletado Quick Edit)
+  const activePosCfg = (positionsConfig && normalizeCommerceName(window.locationsState.positionsConfigCommerce) === normalizeCommerceName(activeCommerce))
+    ? positionsConfig
+    : getDefaultLocationsPositionsConfig(activeCommerce);
+  const activePosStatus = activePosCfg?.enabled
+    ? computePrecreatedPositionsStatus(locations, activePosCfg, { bodega: activeBodega })
+    : null;
 
   // Extraer listas únicas de zonas, espacios y posiciones existentes en el sistema para autocompletado en Quick Edit
   const existingZonas = [...new Set(locations.map(l => (l.zona || '').trim()).filter(Boolean))];
@@ -1522,248 +2779,192 @@ function renderLocationsWorkspace(container) {
   const defaultEspacios = ['Estante 1', 'Estante 2', 'Estante 3', 'Estante 4', 'Mesón 1', 'Mesón 2', 'Rack A', 'Rack B', 'Rack C', 'Mueble Principal'];
   const defaultPosiciones = ['Nivel 1', 'Nivel 2', 'Nivel 3', 'Nivel 4', 'Bandeja 1', 'Bandeja 2', 'Suelo', 'Casilla 1', 'Casilla 2'];
 
-  const allZonas = [...new Set([...defaultZonas, ...existingZonas])];
-  const allEspacios = [...new Set([...defaultEspacios, ...existingEspacios])];
-  const allPosiciones = [...new Set([...defaultPosiciones, ...existingPosiciones])];
+  const allZonas = [...new Set([...existingZonas, ...defaultZonas])];
+  const allEspacios = [...new Set([...existingEspacios, ...defaultEspacios])];
+  const allPosiciones = (activePosCfg?.enabled && activePosStatus)
+    ? (activePosCfg.exclusive ? activePosStatus.availableSlots : activePosStatus.slots).slice(0, 300).map(s => s.label)
+    : [...new Set([...existingPosiciones, ...defaultPosiciones])];
 
   const sortIconHtml = sortBy === 'STOCK_DESC'
-    ? '<i class="ri-arrow-down-line" style="color: #6366f1; font-size: 0.9rem;"></i>'
+    ? '<i class="ri-arrow-down-line" style="color: #6366f1; font-size: 0.85rem;"></i>'
     : (sortBy === 'STOCK_ASC'
-        ? '<i class="ri-arrow-up-line" style="color: #6366f1; font-size: 0.9rem;"></i>'
-        : '<i class="ri-arrow-up-down-line" style="opacity: 0.55; font-size: 0.85rem;"></i>');
+        ? '<i class="ri-arrow-up-line" style="color: #6366f1; font-size: 0.85rem;"></i>'
+        : '<i class="ri-arrow-up-down-line" style="opacity: 0.55; font-size: 0.8rem;"></i>');
+
+  const showBodegaCol = activeBodega === 'ALL';
+  const bodegaTooltip = activeBodega === 'ALL' ? 'todas las bodegas' : activeBodega;
 
   container.innerHTML = `
-    <div class="locations-module-container" style="display: flex; flex-direction: column; gap: 1.25rem;">
+    <div class="locations-module-container" style="display: flex; flex-direction: column; gap: 0.65rem;">
       
-      <!-- BARRA SUPERIOR DE ACCIONES Y SELECTORES DE TRABAJO -->
-      <div style="background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 1.25rem 1.5rem; display: flex; flex-direction: column; gap: 1.25rem; box-shadow: var(--shadow-sm);">
+      <!-- PANEL DE CONTROL UNIFICADO (CONTEXTO + ACCIONES + FILTROS/MÉTRICAS + BÚSQUEDA + VARIANTES) -->
+      <div style="background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 0.65rem 0.9rem; display: flex; flex-direction: column; gap: 0.55rem; box-shadow: var(--shadow-sm);">
         
-        <!-- CABECERA: TÍTULO Y BOTONES GLOBALES -->
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
-          <div>
-            <h3 style="margin: 0; font-size: 1.15rem; font-weight: 700; color: var(--color-text-main); display: flex; align-items: center; gap: 0.5rem;">
-              <i class="ri-map-pin-2-fill" style="color: #6366f1;"></i>
-              Ubicaciones Físicas de Productos
-              <span class="badge" style="background: rgba(99, 102, 241, 0.1); color: #6366f1; border: 1px solid rgba(99, 102, 241, 0.25); font-size: 0.75rem; padding: 0.2rem 0.6rem; border-radius: 9999px;">
+        <!-- FILA 1: TÍTULO + SELECTORES INLINE DE COMERCIO Y BODEGA + ACCIONES -->
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.55rem 0.75rem;">
+          
+          <!-- IZQUIERDA: TÍTULO COMPACTO + SELECTORES COMERCIO Y BODEGA -->
+          <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.55rem; flex: 1 1 520px; min-width: 0;">
+            <div style="display: inline-flex; align-items: center; gap: 0.4rem; margin-right: 0.15rem; white-space: nowrap;" title="Asigna y gestiona la posición física de cada producto (Bodega ➔ Zona ➔ Espacio ➔ Posición). La información se sincroniza en tiempo real con el Picker.">
+              <i class="ri-map-pin-2-fill" style="color: #6366f1; font-size: 1.05rem;"></i>
+              <h3 style="margin: 0; font-size: 0.96rem; font-weight: 700; color: var(--color-text-main);">Ubicaciones</h3>
+              <span class="badge" style="background: rgba(99, 102, 241, 0.1); color: #6366f1; border: 1px solid rgba(99, 102, 241, 0.22); font-size: 0.68rem; font-weight: 700; padding: 0.1rem 0.42rem; border-radius: 9999px;">
                 WMS ➔ Picker
               </span>
-            </h3>
-            <p style="margin: 0.35rem 0 0 0; font-size: 0.82rem; color: var(--color-text-muted);">
-              Asigna y gestiona la posición física de cada producto (Bodega ➔ Zona ➔ Espacio ➔ Posición). La información se transmite en tiempo real a los operarios en el Picker.
-            </p>
+            </div>
+
+            <!-- SELECTOR 1: COMERCIO (CLIENTE) -->
+            <div style="display: flex; align-items: center; gap: 0.35rem; flex: 0 1 245px; min-width: 190px;" title="Comercio (Cliente)">
+              <i class="ri-store-2-line" style="color: #6366f1; font-size: 0.95rem; flex-shrink: 0;"></i>
+              <div id="loc-commerce-dropdown-container" style="width: 100%; min-width: 0;"></div>
+            </div>
+
+            <!-- SELECTOR 2: BODEGA DONDE TRABAJAR -->
+            <div style="display: flex; align-items: center; gap: 0.35rem; flex: 0 1 225px; min-width: 175px;" title="Bodega de trabajo activa">
+              <i class="ri-building-line" style="color: #2563eb; font-size: 0.95rem; flex-shrink: 0;"></i>
+              <select id="loc-select-bodega" style="width: 100%; height: 34px; padding: 0 0.55rem; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); font-size: 0.82rem; font-weight: 600; cursor: pointer;">
+                ${warehouses.map(w => `
+                  <option value="${escapeHtml(w.name)}" ${normalizeBodegaName(w.name) === normalizeBodegaName(activeBodega) ? 'selected' : ''}>
+                    ${escapeHtml(w.name)} ${w.comuna ? `(${escapeHtml(w.comuna)})` : ''}
+                  </option>
+                `).join('')}
+                <option value="ALL" ${activeBodega === 'ALL' ? 'selected' : ''}>Todas las Bodegas</option>
+              </select>
+            </div>
           </div>
 
-          <!-- BOTONES DE ACCIÓN PRINCIPALES -->
-          <div style="display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap;">
+          <!-- DERECHA: BOTONES DE ACCIÓN PRINCIPALES -->
+          <div style="display: flex; gap: 0.38rem; align-items: center; flex-wrap: wrap;">
             ${!quickEditMode ? `
-              <button id="btn-loc-toggle-quick-edit" class="btn btn-outline" style="height: 38px; font-size: 0.85rem; font-weight: 600; border-color: #6366f1; color: #6366f1; background: rgba(99, 102, 241, 0.08); display: inline-flex; align-items: center; gap: 0.35rem;" title="Activar modo planilla para editar ubicaciones directamente en la tabla">
+              <button id="btn-loc-config-positions" class="btn btn-outline" style="height: 32px; padding: 0 0.62rem; font-size: 0.78rem; font-weight: 600; display: inline-flex; align-items: center; gap: 0.3rem; ${activePosCfg?.enabled ? 'border-color: rgba(16, 185, 129, 0.45); color: #059669; background: rgba(16, 185, 129, 0.08);' : 'border-color: var(--color-border); color: var(--color-text-main);'}" title="${activePosCfg?.enabled && activePosStatus ? `Posiciones pre-creadas activas (${activePosStatus.availableCount} vacías / ${activePosStatus.totalCount}) · Clic para configurar` : `Configurar posiciones pre-creadas para ${escapeHtml(activeCommerce)} (ej: Cajas 1 a 300)`}">
+                <i class="ri-settings-3-line"></i> Posiciones${activePosCfg?.enabled && activePosStatus && activePosCfg.exclusive && activePosCfg.scope === 'bodega' ? ` <span style="font-size: 0.69rem; font-weight: 800; background: rgba(16, 185, 129, 0.16); padding: 0.02rem 0.34rem; border-radius: 9999px;">${activePosStatus.availableCount}</span>` : ''}
+              </button>
+              <button id="btn-loc-toggle-quick-edit" class="btn btn-outline" style="height: 32px; padding: 0 0.65rem; font-size: 0.78rem; font-weight: 600; border-color: rgba(99, 102, 241, 0.45); color: #6366f1; background: rgba(99, 102, 241, 0.08); display: inline-flex; align-items: center; gap: 0.3rem;" title="Activar modo planilla para editar ubicaciones directamente en la tabla">
                 <i class="ri-edit-box-line"></i> Edición Rápida
               </button>
-              <button id="btn-loc-download-template" class="btn btn-outline" style="height: 38px; font-size: 0.85rem; font-weight: 600; display: inline-flex; align-items: center; gap: 0.35rem; border-color: var(--color-border); color: var(--color-text-main);" title="Descargar plantilla Excel para rellenar">
-                <i class="ri-file-excel-2-line" style="color: #10b981;"></i> Descargar Plantilla
+              <button id="btn-loc-download-template" class="btn btn-outline" style="height: 32px; padding: 0 0.65rem; font-size: 0.78rem; font-weight: 600; display: inline-flex; align-items: center; gap: 0.3rem; border-color: var(--color-border); color: var(--color-text-main);" title="Descargar plantilla Excel para rellenar">
+                <i class="ri-file-excel-2-line" style="color: #10b981;"></i> Plantilla
               </button>
-              <button id="btn-loc-bulk-upload" class="btn btn-primary" style="height: 38px; font-size: 0.85rem; font-weight: 600; background: #6366f1; border-color: #6366f1; display: inline-flex; align-items: center; gap: 0.4rem; box-shadow: 0 2px 4px rgba(99, 102, 241, 0.25);" title="Cargar masivamente ubicaciones vía Excel o CSV">
-                <i class="ri-file-upload-line"></i> Carga Masiva (Planilla)
+              <button id="btn-loc-bulk-upload" class="btn btn-primary" style="height: 32px; padding: 0 0.7rem; font-size: 0.78rem; font-weight: 600; background: #6366f1; border-color: #6366f1; display: inline-flex; align-items: center; gap: 0.32rem; box-shadow: 0 1px 3px rgba(99, 102, 241, 0.25);" title="Cargar masivamente ubicaciones vía Excel o CSV">
+                <i class="ri-file-upload-line"></i> Carga Masiva
               </button>
-              <button id="btn-loc-add-single" class="btn btn-outline" style="height: 38px; font-size: 0.85rem; font-weight: 600; border-color: #6366f1; color: #6366f1; background: rgba(99, 102, 241, 0.06); display: inline-flex; align-items: center; gap: 0.35rem;" title="Asignar una ubicación física a un producto de forma individual">
-                <i class="ri-add-line"></i> Asignar Manual
+              <button id="btn-loc-add-single" class="btn btn-outline" style="height: 32px; padding: 0 0.65rem; font-size: 0.78rem; font-weight: 600; border-color: rgba(99, 102, 241, 0.45); color: #6366f1; background: rgba(99, 102, 241, 0.06); display: inline-flex; align-items: center; gap: 0.28rem;" title="Asignar una ubicación física a un producto de forma individual">
+                <i class="ri-add-line"></i> Asignar
               </button>
             ` : `
-              <button id="btn-loc-save-quick-edit" class="btn btn-success" style="height: 38px; font-size: 0.85rem; font-weight: 700; background: #10b981; border-color: #10b981; color: white; display: inline-flex; align-items: center; gap: 0.4rem; box-shadow: 0 2px 5px rgba(16, 185, 129, 0.35);" title="Guardar todos los cambios realizados en la planilla">
+              <button id="btn-loc-save-quick-edit" class="btn btn-success" style="height: 32px; padding: 0 0.75rem; font-size: 0.79rem; font-weight: 700; background: #10b981; border-color: #10b981; color: white; display: inline-flex; align-items: center; gap: 0.35rem; box-shadow: 0 2px 5px rgba(16, 185, 129, 0.3);" title="Guardar todos los cambios realizados en la planilla">
                 <i class="ri-save-line"></i> Guardar Cambios Rápidos
               </button>
-              <button id="btn-loc-cancel-quick-edit" class="btn btn-outline" style="height: 38px; font-size: 0.85rem; font-weight: 600; border-color: var(--color-border); color: var(--color-text-muted); display: inline-flex; align-items: center; gap: 0.35rem;" title="Salir del modo edición sin guardar">
+              <button id="btn-loc-cancel-quick-edit" class="btn btn-outline" style="height: 32px; padding: 0 0.65rem; font-size: 0.78rem; font-weight: 600; border-color: var(--color-border); color: var(--color-text-muted); display: inline-flex; align-items: center; gap: 0.3rem;" title="Salir del modo edición sin guardar">
                 <i class="ri-close-line"></i> Cancelar
               </button>
             `}
-            <button id="btn-loc-refresh" class="btn btn-outline" style="height: 38px; font-size: 0.85rem; border-color: var(--color-border); color: var(--color-text-main); display: inline-flex; align-items: center; gap: 0.3rem;" title="Actualizar datos">
+            <button id="btn-loc-refresh" class="btn btn-outline" style="height: 32px; width: 32px; padding: 0; font-size: 0.85rem; border-color: var(--color-border); color: var(--color-text-main); display: inline-flex; align-items: center; justify-content: center;" title="Actualizar ubicaciones y stock">
               <i class="ri-refresh-line" id="icon-loc-refresh"></i>
             </button>
           </div>
+
         </div>
 
-        <!-- SELECTORES DE ENTORNO DE TRABAJO (COMERCIO Y BODEGA DE TRABAJO) -->
-        <div style="background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 1.1rem 1.25rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 1.25rem; align-items: start;">
+        <!-- FILA 2: MÉTRICAS / FILTROS RÁPIDOS + BUSCADOR EN TIEMPO REAL -->
+        <div style="border-top: 1px solid var(--color-border); padding-top: 0.55rem; display: flex; gap: 0.55rem 0.75rem; align-items: center; justify-content: space-between; flex-wrap: wrap;">
           
-          <!-- SELECTOR 1: COMERCIO (CLIENTE) -->
-          <div>
-            <label style="font-size: 0.82rem; font-weight: 700; color: var(--color-text-main); display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.45rem;">
-              <i class="ri-store-2-line" style="color: #6366f1; font-size: 1.05rem;"></i>
-              1. Comercio (Cliente):
-            </label>
-            <div id="loc-commerce-dropdown-container" style="width: 100%;"></div>
+          <!-- PÍLDORAS DE MÉTRICAS Y FILTRADO RÁPIDO -->
+          <div style="display: flex; gap: 0.35rem; flex-wrap: wrap; align-items: center;">
+            <button type="button" class="loc-filter-chip loc-filter-pill is-all ${statusFilter === 'ALL' ? 'is-active' : ''}" data-status="ALL" title="Ver todos los productos del catálogo (${totalCatalogCount})">
+              <span>Todos</span>
+              <span class="loc-filter-pill-count">${totalCatalogCount}</span>
+            </button>
+            
+            <button type="button" class="loc-filter-chip loc-filter-pill is-with-loc ${statusFilter === 'WITH_LOCATION' ? 'is-active' : ''}" data-status="WITH_LOCATION" title="Productos con ubicación asignada en ${escapeHtml(bodegaTooltip)}">
+              <i class="ri-checkbox-circle-line"></i>
+              <span>Con Ubicación</span>
+              <span class="loc-filter-pill-count">${withLocationCount}</span>
+            </button>
+
+            <button type="button" class="loc-filter-chip loc-filter-pill is-stock-no-loc ${statusFilter === 'WITH_STOCK_WITHOUT_LOCATION' ? 'is-active' : ''}" data-status="WITH_STOCK_WITHOUT_LOCATION" title="Prioridad operativa: productos con stock físico disponible que aún no tienen ubicación asignada en ${escapeHtml(bodegaTooltip)}">
+              <i class="ri-stack-line"></i>
+              <span>Stock sin Ubic.</span>
+              <span class="loc-filter-pill-count">${withStockWithoutLocationCount}</span>
+            </button>
+
+            <button type="button" class="loc-filter-chip loc-filter-pill is-with-stock ${statusFilter === 'WITH_STOCK' ? 'is-active' : ''}" data-status="WITH_STOCK" title="Todos los productos con stock físico mayor a 0">
+              <i class="ri-inbox-archive-line"></i>
+              <span>Con Stock</span>
+              <span class="loc-filter-pill-count">${withStockCount}</span>
+            </button>
+
+            <button type="button" class="loc-filter-chip loc-filter-pill is-no-loc ${statusFilter === 'WITHOUT_LOCATION' ? 'is-active' : ''}" data-status="WITHOUT_LOCATION" title="Todos los productos sin ubicación asignada en ${escapeHtml(bodegaTooltip)}">
+              <i class="ri-alert-line"></i>
+              <span>Sin Ubicación</span>
+              <span class="loc-filter-pill-count">${withoutLocationCount}</span>
+            </button>
           </div>
 
-          <!-- SELECTOR 2: BODEGA DONDE TRABAJAR -->
-          <div>
-            <label style="font-size: 0.82rem; font-weight: 700; color: var(--color-text-main); display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.45rem;">
-              <i class="ri-building-line" style="color: #2563eb; font-size: 1.05rem;"></i>
-              2. Bodega donde trabajar:
-              <span class="badge" style="background: rgba(37, 99, 235, 0.1); color: #2563eb; font-size: 0.72rem; padding: 0.1rem 0.4rem; border-radius: 4px; font-weight: 700;">Área Activa</span>
-            </label>
-            <select id="loc-select-bodega" style="width: 100%; height: 42px; padding: 0 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text-main); font-size: 0.9rem; font-weight: 600; box-shadow: var(--shadow-sm); cursor: pointer;">
-              ${warehouses.map(w => `
-                <option value="${escapeHtml(w.name)}" ${normalizeBodegaName(w.name) === normalizeBodegaName(activeBodega) ? 'selected' : ''}>
-                  🏢 ${escapeHtml(w.name)} ${w.comuna ? `(${escapeHtml(w.comuna)})` : ''}
-                </option>
-              `).join('')}
-              <option value="ALL" ${activeBodega === 'ALL' ? 'selected' : ''}>🌐 Todas las Bodegas (Vista Consolidada)</option>
-            </select>
+          <!-- BUSCADOR EN TIEMPO REAL -->
+          <div style="flex: 1 1 250px; min-width: 220px; max-width: 410px; position: relative;">
+            <i class="ri-search-line" style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--color-text-muted); font-size: 0.9rem; pointer-events: none;"></i>
+            <input type="text" id="loc-filter-search" autocomplete="off" spellcheck="false" value="${escapeHtml(searchFilter)}" placeholder="Buscar por código de barras, SKU, nombre (ej: pima, negro, L) o ubicación..." style="width: 100%; height: 30px; padding-left: 32px; padding-right: 28px; border-radius: 7px; border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); font-size: 0.8rem;">
+            <button type="button" id="loc-clear-search-btn" style="position: absolute; right: 7px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--color-text-muted); cursor: pointer; padding: 2px; display: ${searchFilter ? 'flex' : 'none'}; align-items: center; justify-content: center;" title="Limpiar búsqueda"><i class="ri-close-line"></i></button>
           </div>
 
         </div>
 
-      </div>
-
-      <!-- CHIPS DE MÉTRICAS -->
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 0.85rem;">
-        
-        <!-- Total Catálogo -->
-        <div class="loc-filter-chip" data-status="ALL" style="background: var(--color-surface); border: 1px solid ${statusFilter === 'ALL' ? '#6366f1' : 'var(--color-border)'}; border-radius: var(--radius-md); padding: 0.95rem 1.15rem; display: flex; align-items: center; gap: 0.85rem; cursor: pointer; transition: all 0.15s;" title="Ver todos los productos del catálogo">
-          <div style="width: 42px; height: 42px; border-radius: 10px; background: rgba(99, 102, 241, 0.12); color: #6366f1; display: flex; align-items: center; justify-content: center; font-size: 1.25rem; flex-shrink: 0;">
-            <i class="ri-box-3-line"></i>
-          </div>
-          <div>
-            <div style="font-size: 1.25rem; font-weight: 700; color: var(--color-text-main);">${totalCatalogCount}</div>
-            <div style="font-size: 0.76rem; color: var(--color-text-muted); font-weight: 500;">Productos en Catálogo</div>
-          </div>
-        </div>
-
-        <!-- Con Ubicación en esta Bodega -->
-        <div class="loc-filter-chip" data-status="WITH_LOCATION" style="background: var(--color-surface); border: 1px solid ${statusFilter === 'WITH_LOCATION' ? '#10b981' : 'var(--color-border)'}; border-radius: var(--radius-md); padding: 0.95rem 1.15rem; display: flex; align-items: center; gap: 0.85rem; cursor: pointer; transition: all 0.15s;" title="Filtrar productos con ubicación asignada">
-          <div style="width: 42px; height: 42px; border-radius: 10px; background: rgba(16, 185, 129, 0.12); color: #10b981; display: flex; align-items: center; justify-content: center; font-size: 1.25rem; flex-shrink: 0;">
-            <i class="ri-checkbox-circle-line"></i>
-          </div>
-          <div>
-            <div style="font-size: 1.25rem; font-weight: 700; color: #10b981;">${withLocationCount}</div>
-            <div style="font-size: 0.76rem; color: var(--color-text-muted); font-weight: 500;">Con Ubicación en ${escapeHtml(activeBodega === 'ALL' ? 'WMS' : activeBodega)}</div>
-          </div>
-        </div>
-
-        <!-- Con Stock y Sin Ubicación (Prioridad Operativa) -->
-        <div class="loc-filter-chip" data-status="WITH_STOCK_WITHOUT_LOCATION" style="background: var(--color-surface); border: 1px solid ${statusFilter === 'WITH_STOCK_WITHOUT_LOCATION' ? '#ea580c' : (withStockWithoutLocationCount > 0 ? '#fdba74' : 'var(--color-border)')}; border-radius: var(--radius-md); padding: 0.95rem 1.15rem; display: flex; align-items: center; gap: 0.85rem; cursor: pointer; transition: all 0.15s;" title="Filtrar productos que tienen stock físico actual pero aún no tienen ubicación asignada">
-          <div style="width: 42px; height: 42px; border-radius: 10px; background: ${withStockWithoutLocationCount > 0 ? 'rgba(234, 88, 12, 0.14)' : 'rgba(156, 163, 175, 0.1)'}; color: ${withStockWithoutLocationCount > 0 ? '#ea580c' : 'var(--color-text-muted)'}; display: flex; align-items: center; justify-content: center; font-size: 1.25rem; flex-shrink: 0;">
-            <i class="ri-stack-line"></i>
-          </div>
-          <div>
-            <div style="font-size: 1.25rem; font-weight: 700; color: ${withStockWithoutLocationCount > 0 ? '#ea580c' : 'var(--color-text-main)'};">${withStockWithoutLocationCount}</div>
-            <div style="font-size: 0.76rem; color: var(--color-text-muted); font-weight: 600;">Con Stock y Sin Ubicación</div>
-          </div>
-        </div>
-
-        <!-- Sin Ubicación en esta Bodega (Total) -->
-        <div class="loc-filter-chip" data-status="WITHOUT_LOCATION" style="background: var(--color-surface); border: 1px solid ${statusFilter === 'WITHOUT_LOCATION' ? '#f59e0b' : (withoutLocationCount > 0 ? '#fde68a' : 'var(--color-border)')}; border-radius: var(--radius-md); padding: 0.95rem 1.15rem; display: flex; align-items: center; gap: 0.85rem; cursor: pointer; transition: all 0.15s;" title="Filtrar todos los productos sin ubicación en esta bodega">
-          <div style="width: 42px; height: 42px; border-radius: 10px; background: ${withoutLocationCount > 0 ? 'rgba(245, 158, 11, 0.14)' : 'rgba(156, 163, 175, 0.1)'}; color: ${withoutLocationCount > 0 ? '#d97706' : 'var(--color-text-muted)'}; display: flex; align-items: center; justify-content: center; font-size: 1.25rem; flex-shrink: 0;">
-            <i class="ri-alert-line"></i>
-          </div>
-          <div>
-            <div style="font-size: 1.25rem; font-weight: 700; color: ${withoutLocationCount > 0 ? '#d97706' : 'var(--color-text-main)'};">${withoutLocationCount}</div>
-            <div style="font-size: 0.76rem; color: var(--color-text-muted); font-weight: 500;">Sin Ubicación en Bodega</div>
-          </div>
-        </div>
-
-        <!-- Marcadas 0 Stock -->
-        <div class="loc-filter-chip" data-status="ZERO" style="background: var(--color-surface); border: 1px solid ${statusFilter === 'ZERO' ? '#ef4444' : (zeroStockCount > 0 ? '#fca5a5' : 'var(--color-border)')}; border-radius: var(--radius-md); padding: 0.95rem 1.15rem; display: flex; align-items: center; gap: 0.85rem; cursor: pointer; transition: all 0.15s;" title="Filtrar ubicaciones marcadas manualmente con 0 stock">
-          <div style="width: 42px; height: 42px; border-radius: 10px; background: ${zeroStockCount > 0 ? 'rgba(239, 68, 68, 0.12)' : 'rgba(156, 163, 175, 0.1)'}; color: ${zeroStockCount > 0 ? '#ef4444' : 'var(--color-text-muted)'}; display: flex; align-items: center; justify-content: center; font-size: 1.25rem; flex-shrink: 0;">
-            <i class="ri-forbid-line"></i>
-          </div>
-          <div>
-            <div style="font-size: 1.25rem; font-weight: 700; color: ${zeroStockCount > 0 ? '#ef4444' : 'var(--color-text-main)'};">${zeroStockCount}</div>
-            <div style="font-size: 0.76rem; color: var(--color-text-muted); font-weight: 500;">Marcadas con 0 Stock</div>
-          </div>
-        </div>
-
-      </div>
-
-      <!-- BARRA DE FILTROS RÁPIDOS Y BÚSQUEDA -->
-      <div style="background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 1rem 1.25rem; display: flex; gap: 1rem; align-items: center; justify-content: space-between; flex-wrap: wrap;">
-        
-        <!-- PESTAÑAS / BOTONES DE FILTRADO RÁPIDO -->
-        <div style="display: flex; gap: 0.45rem; flex-wrap: wrap; align-items: center;">
-          <button class="loc-filter-chip btn ${statusFilter === 'ALL' ? 'btn-primary' : 'btn-outline'}" data-status="ALL" style="height: 36px; font-size: 0.82rem; font-weight: 600; padding: 0 0.85rem; border-radius: var(--radius-md);">
-            Todos (${totalCatalogCount})
-          </button>
-          
-          <button class="loc-filter-chip btn ${statusFilter === 'WITH_LOCATION' ? 'btn-primary' : 'btn-outline'}" data-status="WITH_LOCATION" style="height: 36px; font-size: 0.82rem; font-weight: 600; padding: 0 0.85rem; border-radius: var(--radius-md); ${statusFilter !== 'WITH_LOCATION' ? 'color: #059669; border-color: rgba(16, 185, 129, 0.3);' : 'background: #10b981; border-color: #10b981;'}">
-            <i class="ri-checkbox-circle-line"></i> Con Ubicación (${withLocationCount})
-          </button>
-
-          <button class="loc-filter-chip btn ${statusFilter === 'WITH_STOCK_WITHOUT_LOCATION' ? 'btn-primary' : 'btn-outline'}" data-status="WITH_STOCK_WITHOUT_LOCATION" style="height: 36px; font-size: 0.82rem; font-weight: 600; padding: 0 0.85rem; border-radius: var(--radius-md); ${statusFilter !== 'WITH_STOCK_WITHOUT_LOCATION' ? 'color: #ea580c; border-color: rgba(234, 88, 12, 0.4); background: rgba(234, 88, 12, 0.06);' : 'background: #ea580c; border-color: #ea580c; color: #fff;'}" title="Productos con stock físico disponible que no tienen ubicación asignada en esta bodega">
-            <i class="ri-stack-line"></i> Con Stock y Sin Ubicación (${withStockWithoutLocationCount})
-          </button>
-
-          <button class="loc-filter-chip btn ${statusFilter === 'WITH_STOCK' ? 'btn-primary' : 'btn-outline'}" data-status="WITH_STOCK" style="height: 36px; font-size: 0.82rem; font-weight: 600; padding: 0 0.85rem; border-radius: var(--radius-md); ${statusFilter !== 'WITH_STOCK' ? 'color: #4f46e5; border-color: rgba(79, 70, 229, 0.35); background: rgba(79, 70, 229, 0.05);' : 'background: #4f46e5; border-color: #4f46e5; color: #fff;'}" title="Todos los productos con stock físico mayor a 0">
-            <i class="ri-inbox-archive-line"></i> Con Stock (${withStockCount})
-          </button>
-
-          <button class="loc-filter-chip btn ${statusFilter === 'WITHOUT_LOCATION' ? 'btn-primary' : 'btn-outline'}" data-status="WITHOUT_LOCATION" style="height: 36px; font-size: 0.82rem; font-weight: 600; padding: 0 0.85rem; border-radius: var(--radius-md); ${statusFilter !== 'WITHOUT_LOCATION' ? 'color: #d97706; border-color: rgba(245, 158, 11, 0.4); background: rgba(245, 158, 11, 0.05);' : 'background: #f59e0b; border-color: #f59e0b;'}">
-            <i class="ri-alert-line"></i> Sin Ubicación en Bodega (${withoutLocationCount})
-          </button>
-
-          <button class="loc-filter-chip btn ${statusFilter === 'ZERO' ? 'btn-primary' : 'btn-outline'}" data-status="ZERO" style="height: 36px; font-size: 0.82rem; font-weight: 600; padding: 0 0.85rem; border-radius: var(--radius-md); ${statusFilter !== 'ZERO' ? 'color: #ef4444; border-color: rgba(239, 68, 68, 0.3);' : 'background: #ef4444; border-color: #ef4444;'}">
-            <i class="ri-forbid-line"></i> 0 Stock (${zeroStockCount})
-          </button>
-        </div>
-
-        <!-- BUSCADOR EN TIEMPO REAL -->
-        <div style="flex: 1; min-width: 260px; max-width: 480px; position: relative;">
-          <i class="ri-search-line" style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--color-text-muted); pointer-events: none;"></i>
-          <input type="text" id="loc-filter-search" autocomplete="off" spellcheck="false" value="${escapeHtml(searchFilter)}" placeholder="Buscar por SKU, producto, zona, estante o código..." style="width: 100%; height: 36px; padding-left: 36px; padding-right: 32px; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); font-size: 0.85rem;">
-          <button type="button" id="loc-clear-search-btn" style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--color-text-muted); cursor: pointer; padding: 2px; display: ${searchFilter ? 'flex' : 'none'}; align-items: center; justify-content: center;" title="Limpiar búsqueda"><i class="ri-close-line"></i></button>
+        <!-- FILA 3: FILTROS DINÁMICOS DE VARIANTES (SOLO SI EL CATÁLOGO TIENE VARIANTES DEFINIDAS) -->
+        <div id="loc-variant-filters-wrapper" style="width: 100%; display: ${availableVariantDims.length > 0 ? 'block' : 'none'};">
+          ${renderLocationsVariantFiltersBarHtml(availableVariantDims, hasActiveVariantFilters)}
         </div>
 
       </div>
 
       ${quickEditMode ? `
-        <!-- BANNER INFORMATIVO DE MODO EDICIÓN RÁPIDA -->
-        <div style="background: linear-gradient(90deg, rgba(99, 102, 241, 0.08) 0%, rgba(16, 185, 129, 0.08) 100%); border: 1px solid rgba(99, 102, 241, 0.25); border-radius: var(--radius-md); padding: 0.75rem 1.25rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
-          <div style="display: flex; align-items: center; gap: 0.6rem; color: #3730a3; font-size: 0.85rem;">
-            <i class="ri-edit-box-line" style="font-size: 1.25rem; color: #6366f1;"></i>
+        <!-- BANNER COMPACTO DE MODO EDICIÓN RÁPIDA -->
+        <div style="background: linear-gradient(90deg, rgba(99, 102, 241, 0.1) 0%, rgba(16, 185, 129, 0.08) 100%); border: 1px solid rgba(99, 102, 241, 0.28); border-radius: var(--radius-md); padding: 0.45rem 0.85rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
+          <div style="display: flex; align-items: center; gap: 0.5rem; color: var(--color-text-main); font-size: 0.79rem;">
+            <i class="ri-edit-box-line" style="font-size: 1.05rem; color: #6366f1;"></i>
             <div>
-              <strong>Modo Edición Rápida (Planilla) Activo en: </strong>
-              <span class="badge" style="background: rgba(37, 99, 235, 0.1); color: #1d4ed8; font-weight: 700; padding: 0.15rem 0.45rem; border-radius: 4px;">🏢 ${escapeHtml(activeBodega)}</span>
-              <span style="color: var(--color-text-muted); margin-left: 0.35rem;">Puedes editar <strong>varios productos simultáneamente</strong> (incluso buscando o filtrando entre ellos) y guardar todo junto con <strong>Guardar Cambios Rápidos</strong>, o guardar fila por fila con el botón <strong>Guardar</strong> de cada fila.</span>
+              <strong>Edición Rápida en</strong>
+              <span class="badge" style="background: rgba(37, 99, 235, 0.12); color: #2563eb; font-weight: 700; padding: 0.1rem 0.4rem; border-radius: 4px; margin: 0 0.25rem;">${escapeHtml(activeBodega)}</span>
+              <span style="color: var(--color-text-muted);">Edita varios productos (incluso filtrando) y usa <strong>Guardar Cambios Rápidos</strong> o guarda fila por fila.</span>
             </div>
           </div>
-          <div id="quick-edit-counter-badge" class="badge" style="background: rgba(99, 102, 241, 0.15); color: #4338ca; font-size: 0.8rem; font-weight: 700; padding: 0.3rem 0.65rem; border-radius: 9999px;">
+          <div id="quick-edit-counter-badge" class="badge" style="background: rgba(99, 102, 241, 0.16); color: #6366f1; font-size: 0.75rem; font-weight: 700; padding: 0.2rem 0.55rem; border-radius: 9999px;">
             0 cambios pendientes
           </div>
         </div>
       ` : ''}
 
       <!-- TABLA DEL CATÁLOGO Y UBICACIONES EN LA BODEGA ACTIVA -->
-      <div style="background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-sm);">
-        <table id="locations-table-main" class="data-table" style="width: 100%; border-collapse: collapse; font-size: 0.85rem;">
+      <div style="background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); overflow-x: auto; box-shadow: var(--shadow-sm);">
+        <table id="locations-table-main" class="data-table" style="width: 100%; border-collapse: collapse; font-size: 0.83rem;">
           <thead>
             ${!quickEditMode ? `
-              <tr style="background: var(--color-bg); border-bottom: 2px solid var(--color-border); text-align: left; color: var(--color-text-muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.05em;">
-                <th style="padding: 0.85rem 1rem;">SKU</th>
-                <th style="padding: 0.85rem 1rem;">Producto</th>
-                <th style="padding: 0.85rem 1rem;">Bodega de Trabajo</th>
-                <th id="th-loc-sort-stock" style="padding: 0.85rem 1rem; text-align: center; cursor: pointer; user-select: none;" title="Haz clic para ordenar por nivel de stock actual">
-                  <span style="display: inline-flex; align-items: center; gap: 0.25rem; justify-content: center;">
+              <tr style="background: var(--color-bg); border-bottom: 1.5px solid var(--color-border); text-align: left; color: var(--color-text-muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em;">
+                <th style="padding: 0.55rem 0.75rem;">SKU</th>
+                <th style="padding: 0.55rem 0.75rem;">Producto</th>
+                ${showBodegaCol ? `<th style="padding: 0.55rem 0.75rem;">Bodega</th>` : ''}
+                <th id="th-loc-sort-stock" style="padding: 0.55rem 0.75rem; text-align: center; cursor: pointer; user-select: none; white-space: nowrap;" title="Haz clic para ordenar por nivel de stock actual">
+                  <span style="display: inline-flex; align-items: center; gap: 0.22rem; justify-content: center;">
                     Stock Actual ${sortIconHtml}
                   </span>
                 </th>
-                <th style="padding: 0.85rem 1rem;">Ubicación Física en esta Bodega</th>
-                <th style="padding: 0.85rem 1rem; text-align: center;">Estado Picker</th>
-                <th style="padding: 0.85rem 1rem; text-align: right;">Acciones</th>
+                <th style="padding: 0.55rem 0.75rem;">Ubicación Física ${showBodegaCol ? '' : `(${escapeHtml(activeBodega)})`}</th>
+                <th style="padding: 0.55rem 0.75rem; text-align: right;">Acciones</th>
               </tr>
             ` : `
-              <tr style="background: var(--color-bg); border-bottom: 2px solid var(--color-border); text-align: left; color: var(--color-text-muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.05em;">
-                <th style="padding: 0.75rem 0.85rem; width: 130px;">SKU</th>
-                <th style="padding: 0.75rem 0.85rem; min-width: 190px;">Producto</th>
-                <th style="padding: 0.75rem 0.85rem; width: 110px;">Bodega</th>
-                <th id="th-loc-sort-stock" style="padding: 0.75rem 0.65rem; text-align: center; width: 105px; cursor: pointer; user-select: none;" title="Haz clic para ordenar por nivel de stock actual">
-                  <span style="display: inline-flex; align-items: center; gap: 0.2rem; justify-content: center;">
+              <tr style="background: var(--color-bg); border-bottom: 1.5px solid var(--color-border); text-align: left; color: var(--color-text-muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em;">
+                <th style="padding: 0.55rem 0.65rem; width: 125px;">SKU</th>
+                <th style="padding: 0.55rem 0.65rem; min-width: 200px;">Producto</th>
+                ${showBodegaCol ? `<th style="padding: 0.55rem 0.65rem; width: 105px;">Bodega</th>` : ''}
+                <th id="th-loc-sort-stock" style="padding: 0.55rem 0.55rem; text-align: center; width: 95px; cursor: pointer; user-select: none; white-space: nowrap;" title="Haz clic para ordenar por nivel de stock actual">
+                  <span style="display: inline-flex; align-items: center; gap: 0.18rem; justify-content: center;">
                     Stock ${sortIconHtml}
                   </span>
                 </th>
-                <th style="padding: 0.75rem 0.85rem; width: 155px;">2. Zona <span style="color:#ef4444;">*</span></th>
-                <th style="padding: 0.75rem 0.85rem; width: 155px;">3. Espacio <span style="color:#ef4444;">*</span></th>
-                <th style="padding: 0.75rem 0.85rem; width: 145px;">4. Posición <small style="font-weight:normal; text-transform:none;">(opcional)</small></th>
-                <th style="padding: 0.75rem 0.85rem; text-align: center; width: 80px;">0 Stock</th>
-                <th style="padding: 0.75rem 0.85rem; text-align: center; width: 120px;">Estado</th>
+                <th style="padding: 0.55rem 0.6rem; width: 165px;">Zona <span style="color:#ef4444;">*</span></th>
+                <th style="padding: 0.55rem 0.6rem; width: 165px;">Espacio <span style="color:#ef4444;">*</span></th>
+                <th style="padding: 0.55rem 0.6rem; width: 155px;">Posición <small style="font-weight:normal; text-transform:none;">(opc.)</small></th>
+                <th style="padding: 0.55rem 0.6rem; text-align: center; width: 115px;">Estado</th>
               </tr>
             `}
           </thead>
@@ -1785,10 +2986,10 @@ function renderLocationsWorkspace(container) {
       </div>
 
       <!-- FOOTER INFORMATIVO -->
-      <div style="font-size: 0.8rem; color: var(--color-text-muted); display: flex; justify-content: space-between; align-items: center; padding: 0.5rem 0.25rem; flex-wrap: wrap; gap: 0.5rem;">
-        <div id="locations-footer-summary">Mostrando ${filteredItems.length} de ${totalCatalogCount} productos en catálogo de <strong>${escapeHtml(activeCommerce)}</strong></div>
-        <div style="display: flex; gap: 1rem; align-items: center;">
-          <span><i class="ri-building-line" style="color: #2563eb;"></i> Bodega de Trabajo: <strong>${escapeHtml(activeBodega)}</strong></span>
+      <div style="font-size: 0.76rem; color: var(--color-text-muted); display: flex; justify-content: space-between; align-items: center; padding: 0.15rem 0.25rem; flex-wrap: wrap; gap: 0.5rem;">
+        <div id="locations-footer-summary">Mostrando <strong>${filteredItems.length}</strong> de ${totalCatalogCount} productos de <strong>${escapeHtml(activeCommerce)}</strong></div>
+        <div style="display: flex; gap: 0.9rem; align-items: center;">
+          <span><i class="ri-building-line" style="color: #2563eb;"></i> Bodega: <strong>${escapeHtml(activeBodega === 'ALL' ? 'Todas las Bodegas' : activeBodega)}</strong></span>
           <span><i class="ri-check-line" style="color: #10b981;"></i> Sincronización en vivo con Picker</span>
         </div>
       </div>
@@ -1823,6 +3024,7 @@ function renderLocationsWorkspace(container) {
           window.activeAdminInventoryCommerce = newCommerce;
           window.locationsState.quickEditMode = false;
           window.locationsState.quickEditDrafts = {};
+          window.locationsState.variantFilters = { color: '', talla: '', var1: '', var2: '' };
 
           container.innerHTML = `
             <div style="text-align: center; padding: 3rem; color: var(--color-text-muted);">
@@ -1833,7 +3035,9 @@ function renderLocationsWorkspace(container) {
 
           await Promise.all([
             loadProductsCatalog(newCommerce),
-            loadProductLocations({ comercio: newCommerce })
+            loadProductLocations({ comercio: newCommerce }),
+            loadLocationsVariantConfig(newCommerce),
+            loadLocationsPositionsConfig(newCommerce, true)
           ]);
 
           window.locationsState.activeBodega = resolveBestActiveBodegaForCommerce();
@@ -1844,7 +3048,7 @@ function renderLocationsWorkspace(container) {
     } else {
       // Fallback a select HTML estilizado
       commerceContainer.innerHTML = `
-        <select id="loc-select-commerce" style="width: 100%; height: 42px; padding: 0 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text-main); font-size: 0.9rem; font-weight: 600; box-shadow: var(--shadow-sm); cursor: pointer;">
+        <select id="loc-select-commerce" style="width: 100%; height: 34px; padding: 0 0.55rem; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); font-size: 0.82rem; font-weight: 600; cursor: pointer;">
           <option value="">-- Seleccione un Comercio --</option>
           ${commerceOptions.map(o => `
             <option value="${escapeHtml(o.value)}" ${o.value === activeCommerce ? 'selected' : ''}>
@@ -1862,6 +3066,7 @@ function renderLocationsWorkspace(container) {
           window.activeAdminInventoryCommerce = newCommerce;
           window.locationsState.quickEditMode = false;
           window.locationsState.quickEditDrafts = {};
+          window.locationsState.variantFilters = { color: '', talla: '', var1: '', var2: '' };
 
           container.innerHTML = `
             <div style="text-align: center; padding: 3rem; color: var(--color-text-muted);">
@@ -1872,7 +3077,9 @@ function renderLocationsWorkspace(container) {
 
           await Promise.all([
             loadProductsCatalog(newCommerce),
-            loadProductLocations({ comercio: newCommerce })
+            loadProductLocations({ comercio: newCommerce }),
+            loadLocationsVariantConfig(newCommerce),
+            loadLocationsPositionsConfig(newCommerce, true)
           ]);
 
           window.locationsState.activeBodega = resolveBestActiveBodegaForCommerce();
@@ -1921,6 +3128,9 @@ function renderLocationsWorkspace(container) {
     });
   }
 
+  // 3.2 Listeners de filtros de variantes
+  bindLocationsVariantFilterListeners(container);
+
   // 4. Buscador textual en tiempo real (actualiza únicamente el tbody sin destruir el input ni perder el foco)
   const searchInput = document.getElementById('loc-filter-search');
   if (searchInput) {
@@ -1959,9 +3169,23 @@ function renderLocationsWorkspace(container) {
       if (icon) icon.className = 'ri-loader-4-line ri-spin';
       await Promise.all([
         loadProductsCatalog(window.locationsState.activeCommerce),
-        loadProductLocations({ comercio: window.locationsState.activeCommerce })
+        loadProductLocations({ comercio: window.locationsState.activeCommerce }),
+        loadLocationsVariantConfig(window.locationsState.activeCommerce),
+        loadLocationsPositionsConfig(window.locationsState.activeCommerce, true)
       ]);
       renderLocationsWorkspace(container);
+    });
+  }
+
+  // 5.1 Botón Configurar Posiciones Pre-creadas por Comercio
+  const configPositionsBtn = document.getElementById('btn-loc-config-positions');
+  if (configPositionsBtn) {
+    configPositionsBtn.addEventListener('click', () => {
+      if (typeof window.openLocationPositionsConfigModal === 'function') {
+        window.openLocationPositionsConfigModal(window.locationsState.activeCommerce, () => {
+          renderLocationsWorkspace(container);
+        });
+      }
     });
   }
 
@@ -2230,11 +3454,9 @@ function renderLocationsWorkspace(container) {
           const zInp = row.querySelector('.quick-loc-zona');
           const eInp = row.querySelector('.quick-loc-espacio');
           const pInp = row.querySelector('.quick-loc-posicion');
-          const zeroInp = row.querySelector('.quick-loc-zero');
           if (zInp) zInp.value = zInp.getAttribute('data-old') || '';
           if (eInp) eInp.value = eInp.getAttribute('data-old') || '';
           if (pInp) pInp.value = pInp.getAttribute('data-old') || '';
-          if (zeroInp) zeroInp.checked = zeroInp.getAttribute('data-old') === 'true';
           updateRowHighlight(row);
         }
         return;
@@ -2263,17 +3485,7 @@ function renderLocationsWorkspace(container) {
         return;
       }
 
-      // 8.3 Toggle 0 Stock
-      const zeroBtn = e.target.closest('.btn-toggle-zero-loc');
-      if (zeroBtn) {
-        e.preventDefault();
-        const locId = zeroBtn.getAttribute('data-loc-id');
-        const isZero = zeroBtn.getAttribute('data-zero') === 'true';
-        await window.toggleLocationZeroStock(locId, isZero);
-        return;
-      }
-
-      // 8.4 Eliminar Ubicación
+      // 8.3 Eliminar Ubicación
       const deleteBtn = e.target.closest('.btn-delete-loc');
       if (deleteBtn) {
         e.preventDefault();
@@ -2848,18 +4060,51 @@ window.openSingleLocationModal = async function(existingLoc = null, defaultSku =
     }
 
     const isEdit = Boolean(existingLoc && existingLoc.id);
-    const { warehouses, productsCatalog, activeCommerce, activeBodega } = window.locationsState;
-
+    const { warehouses, activeCommerce, activeBodega } = window.locationsState;
     const targetCommerce = defaultCommerce || existingLoc?.comercio || activeCommerce || '';
+
+    // Asegurar catálogo, ubicaciones y configuración de posiciones cargados para el comercio objetivo
+    let productsCatalog = Array.isArray(window.locationsState.productsCatalog) ? window.locationsState.productsCatalog : [];
+    const catalogMatchesTarget = productsCatalog.length > 0 && (
+      !targetCommerce ||
+      normalizeCommerceName(productsCatalog[0]?.comercio) === normalizeCommerceName(targetCommerce)
+    );
+    const locsMatchTarget = Array.isArray(window.locationsState.locations) &&
+      window.locationsState.locations.length > 0 &&
+      (!targetCommerce || normalizeCommerceName(window.locationsState.activeCommerce) === normalizeCommerceName(targetCommerce));
+
+    const preloadTasks = [];
+    if (targetCommerce && !catalogMatchesTarget) {
+      preloadTasks.push(loadProductsCatalog(targetCommerce).then(res => { productsCatalog = res || []; }).catch(() => {}));
+    }
+    if (targetCommerce && !locsMatchTarget) {
+      preloadTasks.push(loadProductLocations({ comercio: targetCommerce }).catch(() => {}));
+    }
+    let posConfig = null;
+    preloadTasks.push(loadLocationsPositionsConfig(targetCommerce).then(cfg => { posConfig = cfg; }).catch(() => { posConfig = getDefaultLocationsPositionsConfig(targetCommerce); }));
+    await Promise.all(preloadTasks);
+    if (!posConfig) posConfig = getDefaultLocationsPositionsConfig(targetCommerce);
+
+    const allLocations = Array.isArray(window.locationsState.locations) ? window.locationsState.locations : [];
+
     const initialSku = existingLoc?.sku || defaultSku || '';
     const initialBodega = existingLoc?.bodega_nombre || defaultBodega || (activeBodega && activeBodega !== 'ALL' ? activeBodega : (warehouses[0]?.name || 'Matriz Ñuñoa'));
     const initialZona = existingLoc?.zona || '';
     const initialEspacio = existingLoc?.espacio || '';
     const initialPosicion = existingLoc?.posicion || '';
-    const initialZero = Boolean(existingLoc?.is_zero_stock);
 
-    // Buscar datos del producto en el catálogo
-    const matchedProd = productsCatalog.find(p => p.sku?.trim().toUpperCase() === initialSku.trim().toUpperCase()) || null;
+    // Buscar datos del producto inicial en el catálogo (por SKU o código de barras)
+    const exactInitial = initialSku ? findExactLocationProduct(productsCatalog, initialSku) : null;
+    let selectedProduct = exactInitial?.product || null;
+    let selectedSku = selectedProduct ? String(selectedProduct.sku || '').trim().toUpperCase() : String(initialSku || '').trim().toUpperCase();
+
+    // Sugerencias dinámicas iniciales para datalists (se refrescan dinámicamente según bodega/zona/espacio/config)
+    const existingZonas = [...new Set(allLocations.map(l => (l.zona || '').trim()).filter(Boolean))];
+    const existingEspacios = [...new Set(allLocations.map(l => (l.espacio || '').trim()).filter(Boolean))];
+    const existingPosiciones = [...new Set(allLocations.map(l => (l.posicion || '').trim()).filter(Boolean))];
+    const suggestZonas = [...new Set([...existingZonas, 'Salón', 'Subterráneo', 'Altillo', 'Exterior', 'Escala', 'Bodega Alta', 'Zona de Recepción', 'Zona Despacho'])];
+    const suggestEspacios = [...new Set([...existingEspacios, 'ESTANTE 1', 'ESTANTE 2', 'ESTANTE 3', 'ESTANTE 4', 'Mesón Principal', 'Rack A', 'Rack B', 'Rack C'])];
+    const suggestPosiciones = [...new Set([...existingPosiciones, 'Nivel 1', 'Nivel 2', 'Nivel 3', 'Nivel 4', 'Bandeja 1', 'Bandeja 2', 'PISO', 'Caja 1'])];
 
     const modal = document.createElement('div');
     modal.id = 'modal-single-location';
@@ -2878,7 +4123,7 @@ window.openSingleLocationModal = async function(existingLoc = null, defaultSku =
     modal.style.padding = '1rem';
 
     modal.innerHTML = `
-      <div style="background: var(--color-surface); width: 100%; max-width: 580px; border-radius: var(--radius-lg); border: 1px solid var(--color-border); box-shadow: var(--shadow-xl); overflow: hidden; display: flex; flex-direction: column;">
+      <div style="background: var(--color-surface); width: 100%; max-width: 640px; border-radius: var(--radius-lg); border: 1px solid var(--color-border); box-shadow: var(--shadow-xl); overflow: hidden; display: flex; flex-direction: column;">
         
         <!-- HEADER -->
         <div style="padding: 1.15rem 1.5rem; border-bottom: 1px solid var(--color-border); display: flex; justify-content: space-between; align-items: center; background: var(--color-surface);">
@@ -2888,7 +4133,7 @@ window.openSingleLocationModal = async function(existingLoc = null, defaultSku =
               ${isEdit ? 'Editar Ubicación Física' : 'Asignar Ubicación Física a Producto'}
             </h3>
             <p style="margin: 0.2rem 0 0 0; font-size: 0.78rem; color: var(--color-text-muted);">
-              Comercio: <strong>${escapeHtml(targetCommerce)}</strong>
+              Comercio: <strong>${escapeHtml(targetCommerce)}</strong>${productsCatalog.length > 0 ? ` · ${productsCatalog.length} productos en catálogo` : ''}
             </p>
           </div>
           <button id="modal-single-loc-close" style="background: none; border: none; font-size: 1.3rem; color: var(--color-text-muted); cursor: pointer;"><i class="ri-close-line"></i></button>
@@ -2897,32 +4142,43 @@ window.openSingleLocationModal = async function(existingLoc = null, defaultSku =
         <!-- FORMULARIO -->
         <div style="padding: 1.5rem; display: flex; flex-direction: column; gap: 1.1rem; max-height: 80vh; overflow-y: auto;">
           
-          <!-- SKU o Selector de Producto -->
-          <div>
-            <label class="form-label" style="font-weight: 600; font-size: 0.85rem; margin-bottom: 0.35rem; display: block; color: var(--color-text-main);">
-              SKU del Producto <span style="color:#ef4444;">*</span>
+          <!-- Buscador Inteligente de Producto -->
+          <div style="position: relative;">
+            <label class="form-label" style="font-weight: 600; font-size: 0.85rem; margin-bottom: 0.35rem; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; color: var(--color-text-main);">
+              <span>${isEdit ? 'SKU del Producto' : 'Buscar Producto (SKU, Código de Barras o Nombre)'} <span style="color:#ef4444;">*</span></span>
+              ${!isEdit ? '<span style="font-size: 0.71rem; font-weight: 500; color: var(--color-text-muted);"><i class="ri-barcode-line"></i> Escanea o separa palabras con coma</span>' : ''}
             </label>
-            <input type="text" id="single-loc-sku" list="products-sku-datalist" value="${escapeHtml(initialSku)}" placeholder="Selecciona o escribe el SKU..." style="width: 100%; height: 38px; padding: 0 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); font-family: monospace; font-size: 0.9rem; ${isEdit ? 'opacity: 0.85;' : ''}" ${isEdit ? 'readonly' : ''}>
-            <datalist id="products-sku-datalist">
-              ${productsCatalog.map(p => `<option value="${escapeHtml(p.sku)}">${escapeHtml(p.sku)} — ${escapeHtml(p.name)}</option>`).join('')}
-            </datalist>
-            
+
+            <div style="position: relative;">
+              <i class="${isEdit ? 'ri-barcode-box-line' : 'ri-search-line'}" style="position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--color-text-muted); font-size: 1rem; pointer-events: none;"></i>
+              <input type="text" id="single-loc-sku" autocomplete="off" spellcheck="false"
+                value="${escapeHtml(selectedSku)}"
+                placeholder="Ej: pima, negro, L · 10000000070403 · 1FRU05003101..."
+                style="width: 100%; height: 40px; padding: 0 36px 0 34px; border-radius: var(--radius-md); border: 1.5px solid ${selectedProduct ? 'rgba(99, 102, 241, 0.5)' : 'var(--color-border)'}; background: var(--color-bg); color: var(--color-text-main); font-size: 0.88rem; font-weight: ${selectedProduct ? '600' : '500'}; ${isEdit ? 'opacity: 0.85; font-family: monospace;' : ''}"
+                ${isEdit ? 'readonly' : ''}>
+              ${!isEdit ? `
+                <button type="button" id="single-loc-sku-clear" title="Limpiar búsqueda" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--color-text-muted); cursor: pointer; padding: 4px; display: ${selectedSku ? 'flex' : 'none'}; align-items: center; justify-content: center; font-size: 1.05rem;">
+                  <i class="ri-close-circle-fill"></i>
+                </button>
+                <!-- Dropdown de Resultados Inteligentes -->
+                <div id="single-loc-search-dropdown" style="display: none; position: absolute; left: 0; right: 0; top: calc(100% + 4px); background: var(--color-surface); border: 1px solid rgba(99, 102, 241, 0.35); border-radius: var(--radius-md); box-shadow: 0 14px 32px rgba(0, 0, 0, 0.22); z-index: 80; max-height: 270px; overflow-y: auto;"></div>
+              ` : ''}
+            </div>
+
             <!-- Card de Previsualización del Producto -->
-            <div id="single-loc-product-card" style="margin-top: 0.5rem; padding: 0.65rem 0.85rem; border-radius: var(--radius-md); background: var(--color-bg); border: 1px solid var(--color-border); display: flex; align-items: center; gap: 0.75rem;">
-              <div id="single-loc-img-wrap" style="width: 38px; height: 38px; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-surface, #fff); overflow: hidden; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
-                ${matchedProd?.image_url ? `
-                  <img id="single-loc-img" src="${escapeHtml(matchedProd.image_url)}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.onerror=null; this.src='img/no-image.png';">
+            <div id="single-loc-product-card" style="margin-top: 0.55rem; padding: 0.7rem 0.9rem; border-radius: var(--radius-md); background: var(--color-bg); border: 1px solid ${selectedProduct ? 'rgba(99, 102, 241, 0.28)' : 'var(--color-border)'}; display: flex; align-items: center; gap: 0.75rem;">
+              <div id="single-loc-img-wrap" style="width: 42px; height: 42px; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-surface, #fff); overflow: hidden; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                ${selectedProduct?.image_url ? `
+                  <img id="single-loc-img" src="${escapeHtml(selectedProduct.image_url)}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.onerror=null; this.src='img/no-image.png';">
                 ` : `
                   <i class="ri-image-line" style="font-size: 1.2rem; color: var(--color-text-muted);"></i>
                 `}
               </div>
               <div style="overflow: hidden; flex: 1;">
-                <div id="single-loc-prod-title" style="font-weight: 600; font-size: 0.84rem; color: var(--color-text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                  ${escapeHtml(matchedProd?.name || (initialSku ? 'Cargando producto...' : 'Selecciona un SKU arriba'))}
+                <div id="single-loc-prod-title" style="font-weight: 600; font-size: 0.85rem; color: var(--color-text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                  ${escapeHtml(selectedProduct?.name || (initialSku ? 'Cargando producto...' : 'Busca por código de barras, SKU o nombre separado por comas'))}
                 </div>
-                <div id="single-loc-prod-meta" style="font-size: 0.72rem; color: var(--color-text-muted);">
-                  ${matchedProd?.barcode_wms ? `Código WMS: ${escapeHtml(matchedProd.barcode_wms)}` : (matchedProd?.barcode ? `Código: ${escapeHtml(matchedProd.barcode)}` : `Comercio: ${escapeHtml(matchedProd?.comercio || targetCommerce)}`)}
-                </div>
+                <div id="single-loc-prod-meta" style="font-size: 0.73rem; color: var(--color-text-muted); margin-top: 0.15rem; display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center;"></div>
               </div>
               <div id="single-loc-stock-badge" style="flex-shrink: 0;"></div>
             </div>
@@ -2948,15 +4204,11 @@ window.openSingleLocationModal = async function(existingLoc = null, defaultSku =
               2. Zona de la Bodega <span style="color:#ef4444;">*</span>
               <small style="color: var(--color-text-muted); font-weight: normal;">(Elige de la lista o escribe una)</small>
             </label>
-            <input type="text" id="single-loc-zona" list="zonas-suggest-datalist" value="${escapeHtml(initialZona)}" placeholder="Ej: Salón, Subterráneo, Altillo, Patio..." style="width: 100%; height: 38px; padding: 0 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); font-size: 0.88rem;">
+            <input type="text" id="single-loc-zona" autocomplete="off" list="zonas-suggest-datalist" value="${escapeHtml(initialZona)}" placeholder="Ej: Salón, Subterráneo, Altillo, Exterior..." style="width: 100%; height: 38px; padding: 0 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); font-size: 0.88rem;">
             <datalist id="zonas-suggest-datalist">
-              <option value="Salón">
-              <option value="Subterráneo">
-              <option value="Altillo">
-              <option value="Bodega Alta">
-              <option value="Zona de Recepción">
-              <option value="Zona Despacho">
+              ${suggestZonas.map(z => `<option value="${escapeHtml(z)}">`).join('')}
             </datalist>
+            <div id="single-loc-zona-pills" class="loc-quick-pills-box"></div>
           </div>
 
           <!-- 3. Espacio -->
@@ -2965,48 +4217,30 @@ window.openSingleLocationModal = async function(existingLoc = null, defaultSku =
               3. Espacio dentro de la Zona <span style="color:#ef4444;">*</span>
               <small style="color: var(--color-text-muted); font-weight: normal;">(Elige de la lista o escribe uno)</small>
             </label>
-            <input type="text" id="single-loc-espacio" list="espacios-suggest-datalist" value="${escapeHtml(initialEspacio)}" placeholder="Ej: Estante 1, Mesón Principal, Rack A, Pasillo 3..." style="width: 100%; height: 38px; padding: 0 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); font-size: 0.88rem;">
+            <input type="text" id="single-loc-espacio" autocomplete="off" list="espacios-suggest-datalist" value="${escapeHtml(initialEspacio)}" placeholder="Ej: ESTANTE 1, Mesón Principal, Rack A, Pasillo 3..." style="width: 100%; height: 38px; padding: 0 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); font-size: 0.88rem;">
             <datalist id="espacios-suggest-datalist">
-              <option value="Estante 1">
-              <option value="Estante 2">
-              <option value="Estante 3">
-              <option value="Estante 4">
-              <option value="Mesón Principal">
-              <option value="Rack A">
-              <option value="Rack B">
-              <option value="Rack C">
-              <option value="Pared Lateral">
+              ${suggestEspacios.map(e => `<option value="${escapeHtml(e)}">`).join('')}
             </datalist>
+            <div id="single-loc-espacio-pills" class="loc-quick-pills-box"></div>
           </div>
 
-          <!-- 4. Posición (Opcional) -->
+          <!-- 4. Posición (Opcional / Pre-creadas por comercio) -->
           <div>
-            <label class="form-label" style="font-weight: 600; font-size: 0.85rem; margin-bottom: 0.35rem; display: block; color: var(--color-text-main);">
-              4. Posición dentro del Espacio <small style="color: var(--color-text-muted); font-weight: normal;">(Opcional, personalizable)</small>
+            <label class="form-label" style="font-weight: 600; font-size: 0.85rem; margin-bottom: 0.35rem; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; color: var(--color-text-main);">
+              <span style="display: inline-flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+                <span>4. Posición dentro del Espacio</span>
+                <span id="single-loc-pos-meta-badge"></span>
+              </span>
+              <button type="button" id="single-loc-open-pos-config" class="loc-pos-config-trigger" title="Configurar posiciones pre-creadas y exclusividad para ${escapeHtml(targetCommerce)}">
+                <i class="ri-settings-3-line"></i> Configurar posiciones
+              </button>
             </label>
-            <input type="text" id="single-loc-posicion" list="posicion-suggest-datalist" value="${escapeHtml(initialPosicion)}" placeholder="Ej: Bandeja 1, Nivel 4, Suelo, Casilla B..." style="width: 100%; height: 38px; padding: 0 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); font-size: 0.88rem;">
+            <input type="text" id="single-loc-posicion" autocomplete="off" list="posicion-suggest-datalist" value="${escapeHtml(initialPosicion)}" placeholder="Ej: Bandeja 1, Nivel 4, N5-A, Caja 12..." style="width: 100%; height: 38px; padding: 0 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); font-size: 0.88rem; transition: border-color 0.15s;">
             <datalist id="posicion-suggest-datalist">
-              <option value="Nivel 1 (Superior)">
-              <option value="Nivel 2">
-              <option value="Nivel 3">
-              <option value="Nivel 4 (Inferior)">
-              <option value="Bandeja 1">
-              <option value="Bandeja 2">
-              <option value="Suelo">
-              <option value="Caja 1">
+              ${suggestPosiciones.map(p => `<option value="${escapeHtml(p)}">`).join('')}
             </datalist>
-          </div>
-
-          <!-- Estado / 0 Stock -->
-          <div style="padding: 0.75rem 1rem; background: var(--color-bg); border-radius: var(--radius-md); border: 1px solid var(--color-border); display: flex; align-items: center; justify-content: space-between;">
-            <div>
-              <div style="font-weight: 600; font-size: 0.85rem; color: var(--color-text-main);">Estado de Disponibilidad</div>
-              <div style="font-size: 0.74rem; color: var(--color-text-muted);">Si marcas "0 Stock", el Picker no recomendará esta posición</div>
-            </div>
-            <label style="display: flex; align-items: center; gap: 0.4rem; font-size: 0.82rem; cursor: pointer; color: ${initialZero ? '#ef4444' : 'var(--color-text-main)'}; font-weight: 600;">
-              <input type="checkbox" id="single-loc-zero" ${initialZero ? 'checked' : ''} style="accent-color: #ef4444;">
-              Marcar con 0 Stock
-            </label>
+            <div id="single-loc-posicion-alert"></div>
+            <div id="single-loc-posicion-pills" class="loc-quick-pills-box"></div>
           </div>
 
         </div>
@@ -3028,11 +4262,17 @@ window.openSingleLocationModal = async function(existingLoc = null, defaultSku =
     const cancelBtn = document.getElementById('modal-single-loc-cancel');
     const saveBtn = document.getElementById('modal-single-loc-save');
     const skuInput = document.getElementById('single-loc-sku');
+    const skuClearBtn = document.getElementById('single-loc-sku-clear');
+    const searchDropdown = document.getElementById('single-loc-search-dropdown');
+    const productCardEl = document.getElementById('single-loc-product-card');
     const bodegaSelect = document.getElementById('single-loc-bodega');
     const imgWrap = document.getElementById('single-loc-img-wrap');
     const titleEl = document.getElementById('single-loc-prod-title');
     const metaEl = document.getElementById('single-loc-prod-meta');
     const stockBadgeEl = document.getElementById('single-loc-stock-badge');
+
+    let currentMatches = [];
+    let highlightedIdx = -1;
 
     const closeModal = () => modal.remove();
     closeBtn.addEventListener('click', closeModal);
@@ -3041,58 +4281,773 @@ window.openSingleLocationModal = async function(existingLoc = null, defaultSku =
       if (e.target === modal) closeModal();
     });
 
-    const updateCard = (sku) => {
-      const pFound = productsCatalog.find(p => p.sku?.trim().toUpperCase() === sku.trim().toUpperCase());
+    const getProductLocationsInBodega = (skuVal, bodegaVal) => {
+      const s = String(skuVal || '').trim().toUpperCase();
+      if (!s) return [];
+      return allLocations.filter(l =>
+        String(l.sku || '').trim().toUpperCase() === s &&
+        (!bodegaVal || bodegaVal === 'ALL' || normalizeBodegaName(l.bodega_nombre) === normalizeBodegaName(bodegaVal))
+      );
+    };
+
+    const updateCard = (prodOrNull, rawText = '') => {
       const selBodega = bodegaSelect ? bodegaSelect.value : initialBodega;
+      const pFound = prodOrNull || (rawText ? findExactLocationProduct(productsCatalog, rawText)?.product : null);
+
+      if (productCardEl) {
+        productCardEl.style.borderColor = pFound ? 'rgba(99, 102, 241, 0.35)' : 'var(--color-border)';
+      }
+
       if (pFound) {
         if (imgWrap) {
-          imgWrap.innerHTML = pFound.image_url 
+          imgWrap.innerHTML = pFound.image_url
             ? `<img id="single-loc-img" src="${escapeHtml(pFound.image_url)}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.onerror=null; this.src='img/no-image.png';">`
             : `<i class="ri-image-line" style="font-size: 1.2rem; color: var(--color-text-muted);"></i>`;
         }
         titleEl.innerText = pFound.name || pFound.sku;
-        metaEl.innerText = pFound.barcode_wms ? `Código WMS: ${pFound.barcode_wms}` : (pFound.barcode ? `Código: ${pFound.barcode}` : `Comercio: ${pFound.comercio || targetCommerce}`);
+        titleEl.title = pFound.name || pFound.sku;
+
+        const bcs = extractLocationProductBarcodes(pFound);
+        const existingHere = getProductLocationsInBodega(pFound.sku, selBodega);
+        const metaParts = [
+          `<span style="font-family: monospace; font-weight: 700; color: #4f46e5; background: rgba(99, 102, 241, 0.1); padding: 0.08rem 0.38rem; border-radius: 4px;">SKU: ${escapeHtml(pFound.sku)}</span>`
+        ];
+        const extraBc = bcs.all.find(c => c.toUpperCase() !== String(pFound.sku || '').trim().toUpperCase());
+        if (extraBc) {
+          metaParts.push(`<span style="font-family: monospace;"><i class="ri-barcode-line"></i> ${escapeHtml(extraBc)}</span>`);
+        }
+        if (existingHere.length > 0) {
+          const locSummary = existingHere.map(l => `${l.zona} › ${l.espacio}${l.posicion ? ` › ${l.posicion}` : ''}`).slice(0, 2).join(' · ');
+          metaParts.push(`<span style="color: #059669; font-weight: 600;" title="Ubicación actual en ${escapeHtml(selBodega)}"><i class="ri-map-pin-2-fill"></i> ${escapeHtml(locSummary)}${existingHere.length > 2 ? ` (+${existingHere.length - 2})` : ''}</span>`);
+        }
+        metaEl.innerHTML = metaParts.join('');
+
         if (stockBadgeEl) {
           const stInfo = computeProductStockForBodega(pFound, selBodega, warehouses);
-          stockBadgeEl.innerHTML = renderStockCellHtml(stInfo);
+          stockBadgeEl.innerHTML = renderStockCellHtml({ stockInfo: stInfo }, selBodega, true);
         }
-      } else if (sku) {
-        if (imgWrap) imgWrap.innerHTML = `<i class="ri-image-line" style="font-size: 1.2rem; color: var(--color-text-muted);"></i>`;
-        titleEl.innerText = 'SKU no catalogado en WMS (se guardará referencial)';
-        metaEl.innerText = '';
+      } else if (rawText && rawText.trim()) {
+        const trimmed = rawText.trim();
+        const looksLikeSearch = /[\s,;]/.test(trimmed);
+        if (imgWrap) imgWrap.innerHTML = `<i class="${looksLikeSearch ? 'ri-search-line' : 'ri-price-tag-3-line'}" style="font-size: 1.2rem; color: var(--color-text-muted);"></i>`;
+        titleEl.innerText = looksLikeSearch
+          ? 'Selecciona un producto de la lista de resultados'
+          : 'SKU no catalogado en WMS (se guardará referencial)';
+        titleEl.title = '';
+        metaEl.innerHTML = looksLikeSearch
+          ? '<span>Usa clic o las flechas ↑ ↓ y Enter para seleccionar</span>'
+          : `<span style="font-family: monospace;">Referencia: ${escapeHtml(trimmed.toUpperCase())}</span>`;
         if (stockBadgeEl) stockBadgeEl.innerHTML = '';
       } else {
         if (imgWrap) imgWrap.innerHTML = `<i class="ri-image-line" style="font-size: 1.2rem; color: var(--color-text-muted);"></i>`;
-        titleEl.innerText = 'Selecciona o escribe un SKU arriba';
-        metaEl.innerText = '';
+        titleEl.innerText = 'Busca por código de barras, SKU o nombre separado por comas';
+        titleEl.title = '';
+        metaEl.innerHTML = '<span>Ej: <code>pima, negro, L</code> · <code>10000000070403</code> · <code>1FRU05003101</code></span>';
         if (stockBadgeEl) stockBadgeEl.innerHTML = '';
       }
     };
 
-    updateCard(initialSku);
-    skuInput.addEventListener('input', (e) => updateCard(e.target.value));
-    if (bodegaSelect) {
-      bodegaSelect.addEventListener('change', () => updateCard(skuInput.value));
+    const hideDropdown = () => {
+      if (searchDropdown) searchDropdown.style.display = 'none';
+      highlightedIdx = -1;
+    };
+
+    const selectProductFromSearch = (prod, moveFocusToZona = false) => {
+      if (!prod) return;
+      selectedProduct = prod;
+      selectedSku = String(prod.sku || '').trim().toUpperCase();
+      skuInput.value = selectedSku;
+      skuInput.style.borderColor = 'rgba(99, 102, 241, 0.5)';
+      skuInput.style.fontWeight = '600';
+      if (skuClearBtn) skuClearBtn.style.display = 'flex';
+      updateCard(prod, selectedSku);
+      hideDropdown();
+
+      if (moveFocusToZona) {
+        const zonaInput = document.getElementById('single-loc-zona');
+        if (zonaInput) {
+          zonaInput.focus();
+          zonaInput.select();
+        }
+      }
+    };
+
+    const updateDropdownHighlight = () => {
+      if (!searchDropdown) return;
+      const items = searchDropdown.querySelectorAll('.single-loc-search-item');
+      items.forEach((el, idx) => {
+        const isActive = idx === highlightedIdx;
+        el.style.background = isActive ? 'rgba(99, 102, 241, 0.12)' : '';
+        if (isActive) {
+          el.scrollIntoView({ block: 'nearest' });
+        }
+      });
+    };
+
+    const renderSearchDropdown = (rawQuery) => {
+      if (isEdit || !searchDropdown) return;
+      const selBodega = bodegaSelect ? bodegaSelect.value : initialBodega;
+      const { results, tokens, strictSingleChar } = searchLocationProducts(productsCatalog, rawQuery, selBodega, warehouses);
+      const maxShow = 45;
+      currentMatches = results.slice(0, maxShow);
+      highlightedIdx = currentMatches.length > 0 ? 0 : -1;
+
+      if (productsCatalog.length === 0) {
+        searchDropdown.innerHTML = `
+          <div style="padding: 0.9rem 1rem; text-align: center; color: var(--color-text-muted); font-size: 0.8rem;">
+            No hay catálogo cargado para <strong>${escapeHtml(targetCommerce)}</strong>. Puedes escribir el SKU directamente.
+          </div>
+        `;
+        searchDropdown.style.display = 'block';
+        return;
+      }
+
+      if (currentMatches.length === 0) {
+        searchDropdown.innerHTML = `
+          <div style="padding: 1rem; text-align: center; color: var(--color-text-muted); font-size: 0.82rem;">
+            <i class="ri-search-eye-line" style="font-size: 1.35rem; display: block; margin-bottom: 0.3rem; opacity: 0.65;"></i>
+            Sin coincidencias para <strong>"${escapeHtml(rawQuery)}"</strong>.<br>
+            <span style="font-size: 0.74rem;">Prueba separando atributos por coma (ej: <em>polera, negro, M</em>) o escanea el código de barras.</span>
+          </div>
+        `;
+        searchDropdown.style.display = 'block';
+        return;
+      }
+
+      const headerInfo = tokens.length > 0
+        ? `Mostrando ${currentMatches.length} de ${results.length} coincidencia${results.length === 1 ? '' : 's'} (↑↓ + Enter para seleccionar)`
+        : `Catálogo de ${escapeHtml(targetCommerce)} · ${results.length} productos (ordenados por stock)`;
+
+      const rowsHtml = currentMatches.map((entry, idx) => {
+        const p = entry.product;
+        const pSku = String(p.sku || '').trim();
+        const bcs = entry.idx.barcodes.all;
+        const extraBc = bcs.find(c => c.toUpperCase() !== pSku.toUpperCase()) || '';
+        const existingHere = getProductLocationsInBodega(pSku, selBodega);
+        const nameHtml = highlightLocationSearchTokens(p.name || pSku, tokens, strictSingleChar);
+        const skuHtml = highlightLocationSearchTokens(pSku, tokens, false);
+        const bcHtml = extraBc ? highlightLocationSearchTokens(extraBc, tokens, false) : '';
+
+        return `
+          <div class="single-loc-search-item" data-idx="${idx}" style="padding: 0.55rem 0.85rem; display: flex; align-items: center; gap: 0.65rem; cursor: pointer; border-bottom: 1px solid var(--color-border); transition: background 0.1s; ${idx === 0 ? 'background: rgba(99, 102, 241, 0.12);' : ''}">
+            <div style="width: 34px; height: 34px; border-radius: 5px; border: 1px solid var(--color-border); background: var(--color-bg); overflow: hidden; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+              ${p.image_url
+                ? `<img src="${escapeHtml(p.image_url)}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.onerror=null; this.src='img/no-image.png';">`
+                : `<i class="ri-image-line" style="font-size: 1rem; color: var(--color-text-muted);"></i>`}
+            </div>
+            <div style="flex: 1; min-width: 0;">
+              <div style="font-size: 0.82rem; font-weight: 600; color: var(--color-text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(p.name || pSku)}">
+                ${nameHtml}
+              </div>
+              <div style="font-size: 0.71rem; color: var(--color-text-muted); margin-top: 0.12rem; display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center;">
+                <span style="font-family: monospace; font-weight: 700; color: #4f46e5;">${skuHtml}</span>
+                ${bcHtml ? `<span style="font-family: monospace;"><i class="ri-barcode-line"></i> ${bcHtml}</span>` : ''}
+                ${entry.matchedBarcode ? `<span style="background: rgba(16, 185, 129, 0.12); color: #059669; font-weight: 700; padding: 0.02rem 0.32rem; border-radius: 3px; font-size: 0.66rem;">CBAR</span>` : ''}
+                ${existingHere.length > 0 ? `<span style="color: #059669; font-weight: 600;"><i class="ri-map-pin-2-line"></i> ${escapeHtml(existingHere[0].espacio)}${existingHere[0].posicion ? ' › ' + escapeHtml(existingHere[0].posicion) : ''}${existingHere.length > 1 ? ` (+${existingHere.length - 1})` : ''}</span>` : ''}
+              </div>
+            </div>
+            <div style="flex-shrink: 0; text-align: right;">
+              <span style="font-size: 0.72rem; font-weight: 700; padding: 0.15rem 0.45rem; border-radius: 5px; ${entry.effStock > 0 ? 'background: rgba(16, 185, 129, 0.12); color: #059669;' : 'background: rgba(156, 163, 175, 0.12); color: var(--color-text-muted);'}">
+                ${entry.effStock} u.
+              </span>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      searchDropdown.innerHTML = `
+        <div style="position: sticky; top: 0; z-index: 2; padding: 0.4rem 0.85rem; background: var(--color-bg); border-bottom: 1px solid var(--color-border); font-size: 0.7rem; font-weight: 600; color: var(--color-text-muted); display: flex; justify-content: space-between; align-items: center;">
+          <span>${headerInfo}</span>
+        </div>
+        ${rowsHtml}
+      `;
+      searchDropdown.style.display = 'block';
+    };
+
+    updateCard(selectedProduct, selectedSku);
+
+    if (!isEdit) {
+      skuInput.addEventListener('focus', () => {
+        renderSearchDropdown(skuInput.value);
+      });
+
+      skuInput.addEventListener('input', (e) => {
+        const val = e.target.value;
+        if (skuClearBtn) skuClearBtn.style.display = val ? 'flex' : 'none';
+        const exact = findExactLocationProduct(productsCatalog, val);
+        selectedProduct = exact?.product || null;
+        selectedSku = selectedProduct ? String(selectedProduct.sku || '').trim().toUpperCase() : '';
+        skuInput.style.borderColor = selectedProduct ? 'rgba(99, 102, 241, 0.5)' : 'var(--color-border)';
+        updateCard(selectedProduct, val);
+        renderSearchDropdown(val);
+      });
+
+      skuInput.addEventListener('keydown', (e) => {
+        if (!searchDropdown) return;
+        const isOpen = searchDropdown.style.display === 'block';
+
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          if (!isOpen) {
+            renderSearchDropdown(skuInput.value);
+          } else if (currentMatches.length > 0) {
+            highlightedIdx = (highlightedIdx + 1) % currentMatches.length;
+            updateDropdownHighlight();
+          }
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (isOpen && currentMatches.length > 0) {
+            highlightedIdx = highlightedIdx <= 0 ? currentMatches.length - 1 : highlightedIdx - 1;
+            updateDropdownHighlight();
+          }
+        } else if (e.key === 'Escape') {
+          if (isOpen) {
+            e.preventDefault();
+            e.stopPropagation();
+            hideDropdown();
+          }
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          const exact = findExactLocationProduct(productsCatalog, skuInput.value);
+          if (exact?.product) {
+            selectProductFromSearch(exact.product, true);
+            return;
+          }
+          if (isOpen && currentMatches.length > 0) {
+            const pick = currentMatches[highlightedIdx >= 0 ? highlightedIdx : 0];
+            if (pick?.product) {
+              selectProductFromSearch(pick.product, true);
+              return;
+            }
+          }
+          // Si no hubo coincidencia pero escribió un código simple, pasar a Zona
+          const zonaInput = document.getElementById('single-loc-zona');
+          if (zonaInput && skuInput.value.trim()) zonaInput.focus();
+        }
+      });
+
+      if (searchDropdown) {
+        searchDropdown.addEventListener('mousedown', (e) => {
+          const itemEl = e.target.closest('.single-loc-search-item');
+          if (!itemEl) return;
+          e.preventDefault();
+          const idx = Number(itemEl.getAttribute('data-idx'));
+          const picked = currentMatches[idx];
+          if (picked?.product) {
+            selectProductFromSearch(picked.product, true);
+          }
+        });
+        searchDropdown.addEventListener('mousemove', (e) => {
+          const itemEl = e.target.closest('.single-loc-search-item');
+          if (!itemEl) return;
+          const idx = Number(itemEl.getAttribute('data-idx'));
+          if (!Number.isNaN(idx) && idx !== highlightedIdx) {
+            highlightedIdx = idx;
+            updateDropdownHighlight();
+          }
+        });
+      }
+
+      if (skuClearBtn) {
+        skuClearBtn.addEventListener('click', () => {
+          selectedProduct = null;
+          selectedSku = '';
+          skuInput.value = '';
+          skuInput.style.borderColor = 'var(--color-border)';
+          skuClearBtn.style.display = 'none';
+          updateCard(null, '');
+          skuInput.focus();
+          renderSearchDropdown('');
+        });
+      }
+
+      // Cerrar dropdown si se hace clic fuera del buscador
+      modal.addEventListener('mousedown', (e) => {
+        if (!searchDropdown || searchDropdown.style.display !== 'block') return;
+        if (!e.target.closest('#single-loc-search-dropdown') && e.target !== skuInput && !e.target.closest('#single-loc-sku-clear')) {
+          hideDropdown();
+        }
+      });
     }
 
-    // Si ya viene con SKU, enfocar directamente la Zona para velocidad del operario
+    if (bodegaSelect) {
+      bodegaSelect.addEventListener('change', () => {
+        updateCard(selectedProduct, skuInput.value);
+        if (searchDropdown && searchDropdown.style.display === 'block') {
+          renderSearchDropdown(skuInput.value);
+        }
+        expandEspacios = false;
+        expandPosiciones = false;
+        renderZonaPills();
+        renderEspacioPills();
+        renderPosicionPills();
+      });
+    }
+
+    // =========================================================================
+    // PÍLDORAS DE USO RÁPIDO PARA ZONA, ESPACIO Y POSICIÓN (CON POSICIONES PRE-CREADAS)
+    // =========================================================================
+    const zonaInputEl = document.getElementById('single-loc-zona');
+    const espacioInputEl = document.getElementById('single-loc-espacio');
+    const posicionInputEl = document.getElementById('single-loc-posicion');
+    const zonaPillsBox = document.getElementById('single-loc-zona-pills');
+    const espacioPillsBox = document.getElementById('single-loc-espacio-pills');
+    const posicionPillsBox = document.getElementById('single-loc-posicion-pills');
+    const posicionAlertBox = document.getElementById('single-loc-posicion-alert');
+    const posicionMetaBadge = document.getElementById('single-loc-pos-meta-badge');
+    const openPosConfigBtn = document.getElementById('single-loc-open-pos-config');
+    const zonasDatalist = document.getElementById('zonas-suggest-datalist');
+    const espaciosDatalist = document.getElementById('espacios-suggest-datalist');
+    const posicionDatalist = document.getElementById('posicion-suggest-datalist');
+
+    let expandEspacios = false;
+    let expandPosiciones = false;
+
+    const getCurrentPosStatus = () => {
+      if (!posConfig || !posConfig.enabled) return null;
+      return computePrecreatedPositionsStatus(allLocations, posConfig, {
+        bodega: bodegaSelect ? bodegaSelect.value : initialBodega,
+        zona: zonaInputEl ? zonaInputEl.value : '',
+        espacio: espacioInputEl ? espacioInputEl.value : '',
+        excludeLocationId: existingLoc?.id || null
+      });
+    };
+
+    const renderZonaPills = () => {
+      if (!zonaPillsBox || !zonaInputEl) return;
+      const selBodega = bodegaSelect ? bodegaSelect.value : initialBodega;
+      const curZonaNorm = stripLocationAccentsLower(zonaInputEl.value);
+      const zonas = computeFrequentZonas(allLocations, selBodega);
+
+      if (zonasDatalist) {
+        const mergedZ = [...new Set([...zonas.map(z => z.label), 'Salón', 'Subterráneo', 'Altillo', 'Exterior', 'Escala'])];
+        zonasDatalist.innerHTML = mergedZ.map(z => `<option value="${escapeHtml(z)}">`).join('');
+      }
+
+      const shown = zonas.slice(0, 8);
+      const isFallback = shown.length > 0 && shown[0].isFallback;
+      zonaPillsBox.innerHTML = `
+        <div class="loc-quick-pills-header">
+          <span><i class="ri-flashlight-line" style="color: #9333ea;"></i> ${isFallback ? 'Zonas sugeridas:' : 'Zonas más usadas:'}</span>
+        </div>
+        <div class="loc-quick-pills-wrap">
+          ${shown.map(z => {
+            const isSel = curZonaNorm && z.key === curZonaNorm;
+            return `
+              <button type="button" class="loc-quick-pill is-zona ${isSel ? 'is-selected' : ''}" data-zona="${escapeHtml(z.label)}" title="Usar zona ${escapeHtml(z.label)}${z.count > 0 ? ` (${z.count} productos)` : ''}">
+                <span>${escapeHtml(z.label)}</span>
+                ${z.count > 0 ? `<span class="loc-quick-pill-count">${z.count}</span>` : ''}
+              </button>
+            `;
+          }).join('')}
+        </div>
+      `;
+    };
+
+    const renderEspacioPills = () => {
+      if (!espacioPillsBox || !espacioInputEl) return;
+      const selBodega = bodegaSelect ? bodegaSelect.value : initialBodega;
+      const curZona = zonaInputEl ? zonaInputEl.value.trim() : '';
+      const curEspNorm = stripLocationAccentsLower(espacioInputEl.value);
+      const { scopedToZona, items } = computeFrequentEspacios(allLocations, selBodega, curZona);
+
+      if (espaciosDatalist) {
+        const mergedE = [...new Set([...items.map(e => e.label), 'ESTANTE 1', 'ESTANTE 2', 'ESTANTE 3', 'Mesón Principal'])];
+        espaciosDatalist.innerHTML = mergedE.map(e => `<option value="${escapeHtml(e)}">`).join('');
+      }
+
+      const maxInitial = 10;
+      const shown = expandEspacios ? items : items.slice(0, maxInitial);
+      const hasMore = items.length > maxInitial;
+      const isFallback = shown.length > 0 && shown[0].isFallback;
+      const headerTxt = isFallback
+        ? 'Espacios sugeridos:'
+        : (scopedToZona && curZona ? `Más usados en ${escapeHtml(curZona)}:` : 'Espacios más usados:');
+
+      espacioPillsBox.innerHTML = `
+        <div class="loc-quick-pills-header">
+          <span><i class="ri-flashlight-line" style="color: #0284c7;"></i> ${headerTxt}</span>
+          ${hasMore ? `<span>${items.length} espacios</span>` : ''}
+        </div>
+        <div class="loc-quick-pills-wrap ${expandEspacios ? 'is-expanded' : ''}">
+          ${shown.map(e => {
+            const isSel = curEspNorm && e.key === curEspNorm;
+            return `
+              <button type="button" class="loc-quick-pill is-espacio ${isSel ? 'is-selected' : ''}" data-espacio="${escapeHtml(e.label)}" data-dom-zona="${escapeHtml(e.dominantZona || '')}" title="Usar espacio ${escapeHtml(e.label)}${e.count > 0 ? ` (${e.count} productos)` : ''}">
+                <span>${escapeHtml(e.label)}</span>
+                ${e.count > 0 ? `<span class="loc-quick-pill-count">${e.count}</span>` : ''}
+              </button>
+            `;
+          }).join('')}
+          ${hasMore ? `
+            <button type="button" class="loc-quick-pill loc-quick-pill-more" data-toggle-espacios="1">
+              ${expandEspacios ? 'Mostrar menos' : `+ Ver todos (${items.length})`}
+            </button>
+          ` : ''}
+        </div>
+      `;
+    };
+
+    const renderPosicionPills = () => {
+      if (!posicionPillsBox || !posicionInputEl) return;
+      const selBodega = bodegaSelect ? bodegaSelect.value : initialBodega;
+      const curZona = zonaInputEl ? zonaInputEl.value.trim() : '';
+      const curEspacio = espacioInputEl ? espacioInputEl.value.trim() : '';
+      const curPosRaw = posicionInputEl.value;
+      const curPosTrim = curPosRaw.trim();
+      const curPosNorm = stripLocationAccentsLower(curPosTrim);
+
+      if (posicionAlertBox) posicionAlertBox.innerHTML = '';
+      posicionInputEl.style.borderColor = 'var(--color-border)';
+
+      // MODO 1: COMERCIO CON POSICIONES PRE-CREADAS ACTIVAS
+      if (posConfig && posConfig.enabled) {
+        const needsEspacio = posConfig.scope === 'espacio' && (!curZona || !curEspacio);
+        const status = getCurrentPosStatus();
+        const totalSlots = status ? status.totalCount : 0;
+
+        if (needsEspacio) {
+          if (posicionMetaBadge) {
+            posicionMetaBadge.innerHTML = `<span style="background: rgba(99, 102, 241, 0.12); color: #6366f1; padding: 0.06rem 0.42rem; border-radius: 9999px; font-size: 0.69rem; font-weight: 700;">${totalSlots} pre-creadas / espacio</span>`;
+          }
+          posicionPillsBox.innerHTML = `
+            <div class="loc-quick-pills-header">
+              <span><i class="ri-information-line" style="color: #6366f1;"></i> Selecciona <strong>Zona</strong> y <strong>Espacio</strong> para ver qué posiciones están vacías en ese espacio.</span>
+            </div>
+          `;
+          return;
+        }
+
+        if (posConfig.exclusive) {
+          const avail = status.availableSlots;
+          const freeCount = status.availableCount;
+
+          if (posicionMetaBadge) {
+            const badgeStyle = freeCount > 0
+              ? 'background: rgba(16, 185, 129, 0.12); color: #059669;'
+              : 'background: rgba(239, 68, 68, 0.12); color: #dc2626;';
+            posicionMetaBadge.innerHTML = `<span style="${badgeStyle} padding: 0.06rem 0.44rem; border-radius: 9999px; font-size: 0.69rem; font-weight: 700;">${freeCount} vacías / ${totalSlots} · Exclusivas</span>`;
+          }
+
+          if (posicionDatalist) {
+            posicionDatalist.innerHTML = avail.slice(0, 300).map(s => `<option value="${escapeHtml(s.label)}">`).join('');
+          }
+
+          // Validación en tiempo real de ocupación
+          if (curPosTrim) {
+            const conflicts = findOccupiedPositionConflicts(curPosTrim, posConfig, status);
+            if (conflicts.length > 0) {
+              const conflictDesc = conflicts.map(c => {
+                const holder = c.records[0];
+                const extra = c.records.length > 1 ? ` (+${c.records.length - 1})` : '';
+                const locPath = [holder?.zona, holder?.espacio, holder?.posicion].filter(Boolean).join(' › ');
+                return `<strong>${escapeHtml(c.slot?.label || curPosTrim)}</strong> (ocupada por <code>${escapeHtml(holder?.sku || 'otro producto')}</code>${extra}${locPath ? ` en ${escapeHtml(locPath)}` : ''})`;
+              }).join('; ');
+              posicionInputEl.style.borderColor = '#ef4444';
+              if (posicionAlertBox) {
+                posicionAlertBox.innerHTML = `
+                  <div class="loc-pos-status-alert is-error">
+                    <i class="ri-error-warning-fill" style="font-size: 0.95rem; flex-shrink: 0; margin-top: 1px;"></i>
+                    <span>No disponible: ${conflictDesc}. Selecciona una posición vacía abajo.</span>
+                  </div>
+                `;
+              }
+            } else {
+              const matchedKeys = extractMatchedSlotKeysFromPosicion(curPosTrim, posConfig, status.matcher);
+              if (matchedKeys.length > 0) {
+                const labels = matchedKeys.map(k => status.matcher.keyToSlot.get(k)?.label).filter(Boolean).join(', ');
+                posicionInputEl.style.borderColor = '#10b981';
+                if (posicionAlertBox) {
+                  posicionAlertBox.innerHTML = `
+                    <div class="loc-pos-status-alert is-ok">
+                      <i class="ri-checkbox-circle-fill" style="font-size: 0.95rem; flex-shrink: 0; margin-top: 1px;"></i>
+                      <span><strong>${escapeHtml(labels)}</strong> está vacía y disponible para asignar.</span>
+                    </div>
+                  `;
+                }
+              }
+            }
+          }
+
+          // Filtrar píldoras vacías según lo escrito en el campo (si no es coincidencia exacta ya seleccionada)
+          const exactSelectedFree = avail.some(s => s.key === curPosNorm);
+          let filteredAvail = avail;
+          let isFilteredByQuery = false;
+          if (curPosNorm && !exactSelectedFree) {
+            const byQuery = avail.filter(s =>
+              s.key.includes(curPosNorm) ||
+              (s.num !== null && String(s.num).includes(curPosNorm))
+            );
+            if (byQuery.length > 0) {
+              filteredAvail = byQuery;
+              isFilteredByQuery = true;
+            }
+          }
+
+          const maxInitial = 14;
+          const shown = expandPosiciones ? filteredAvail : filteredAvail.slice(0, maxInitial);
+          const hasMore = filteredAvail.length > maxInitial;
+
+          if (avail.length === 0) {
+            posicionPillsBox.innerHTML = `
+              <div class="loc-pos-status-alert is-error" style="margin-top: 0;">
+                <i class="ri-inbox-unarchive-line" style="font-size: 0.95rem;"></i>
+                <span>Todas las ${totalSlots} posiciones pre-creadas están ocupadas. Amplía el rango en <strong>Configurar posiciones</strong> o libera una posición.</span>
+              </div>
+            `;
+            return;
+          }
+
+          const headerTxt = isFilteredByQuery
+            ? `Vacías que coinciden con "${escapeHtml(curPosTrim)}" (${filteredAvail.length}):`
+            : `Sugerencias vacías disponibles (${posConfig.scope === 'espacio' ? `en ${escapeHtml(curEspacio)}` : `en ${escapeHtml(selBodega)}`}):`;
+
+          posicionPillsBox.innerHTML = `
+            <div class="loc-quick-pills-header">
+              <span><i class="ri-checkbox-blank-circle-line" style="color: #10b981;"></i> ${headerTxt}</span>
+              <span>${status.occupiedCount} ocupadas · ${freeCount} vacías</span>
+            </div>
+            <div class="loc-quick-pills-wrap ${expandPosiciones ? 'is-expanded' : ''}">
+              ${shown.map(s => {
+                const isSel = curPosNorm && s.key === curPosNorm;
+                return `
+                  <button type="button" class="loc-quick-pill is-pos-free ${isSel ? 'is-selected' : ''}" data-posicion="${escapeHtml(s.label)}" title="Asignar posición vacía ${escapeHtml(s.label)}">
+                    <span>${escapeHtml(s.label)}</span>
+                  </button>
+                `;
+              }).join('')}
+              ${hasMore ? `
+                <button type="button" class="loc-quick-pill loc-quick-pill-more" data-toggle-posiciones="1">
+                  ${expandPosiciones ? 'Mostrar menos' : `+ Ver todas las vacías (${filteredAvail.length})`}
+                </button>
+              ` : ''}
+            </div>
+          `;
+          return;
+        }
+
+        // Posiciones pre-creadas COMPARTIBLES (exclusive === false)
+        if (posicionMetaBadge) {
+          posicionMetaBadge.innerHTML = `<span style="background: rgba(99, 102, 241, 0.12); color: #6366f1; padding: 0.06rem 0.44rem; border-radius: 9999px; font-size: 0.69rem; font-weight: 700;">${totalSlots} pre-creadas · Compartibles</span>`;
+        }
+        if (posicionDatalist) {
+          posicionDatalist.innerHTML = status.slots.slice(0, 300).map(s => `<option value="${escapeHtml(s.label)}">`).join('');
+        }
+
+        const exactSelectedSlot = status.slots.some(s => s.key === curPosNorm);
+        let list = status.slots;
+        if (curPosNorm && !exactSelectedSlot) {
+          const byQuery = status.slots.filter(s => s.key.includes(curPosNorm) || (s.num !== null && String(s.num).includes(curPosNorm)));
+          if (byQuery.length > 0) list = byQuery;
+        }
+
+        const maxInitial = 14;
+        const shown = expandPosiciones ? list : list.slice(0, maxInitial);
+        const hasMore = list.length > maxInitial;
+
+        posicionPillsBox.innerHTML = `
+          <div class="loc-quick-pills-header">
+            <span><i class="ri-grid-line" style="color: #6366f1;"></i> Posiciones pre-creadas (${status.availableCount} vacías):</span>
+          </div>
+          <div class="loc-quick-pills-wrap ${expandPosiciones ? 'is-expanded' : ''}">
+            ${shown.map(s => {
+              const occCount = (status.occupiedMap.get(s.key) || []).length;
+              const isSel = curPosNorm && s.key === curPosNorm;
+              const cls = occCount === 0 ? 'is-pos-free' : 'is-pos-used';
+              return `
+                <button type="button" class="loc-quick-pill ${cls} ${isSel ? 'is-selected' : ''}" data-posicion="${escapeHtml(s.label)}" title="${escapeHtml(s.label)}${occCount > 0 ? ` (${occCount} productos actualmente)` : ' (vacía)'}">
+                  <span>${escapeHtml(s.label)}</span>
+                  ${occCount > 0 ? `<span class="loc-quick-pill-count">${occCount}</span>` : ''}
+                </button>
+              `;
+            }).join('')}
+            ${hasMore ? `
+              <button type="button" class="loc-quick-pill loc-quick-pill-more" data-toggle-posiciones="1">
+                ${expandPosiciones ? 'Mostrar menos' : `+ Ver todas (${list.length})`}
+              </button>
+            ` : ''}
+          </div>
+        `;
+        return;
+      }
+
+      // MODO 2: SIN POSICIONES PRE-CREADAS (SUGERIR MÁS USADAS)
+      if (posicionMetaBadge) {
+        posicionMetaBadge.innerHTML = `<small style="color: var(--color-text-muted); font-weight: normal;">(Opcional, personalizable)</small>`;
+      }
+
+      const { scopedLabel, items } = computeFrequentPosiciones(allLocations, selBodega, curZona, curEspacio);
+      if (posicionDatalist) {
+        const mergedP = [...new Set([...items.map(p => p.label), 'Nivel 1', 'Nivel 2', 'Nivel 3', 'Bandeja 1', 'PISO'])];
+        posicionDatalist.innerHTML = mergedP.map(p => `<option value="${escapeHtml(p)}">`).join('');
+      }
+
+      if (items.length === 0) {
+        posicionPillsBox.innerHTML = `
+          <div class="loc-quick-pills-header">
+            <span><i class="ri-lightbulb-line" style="color: #d97706;"></i> Puedes pre-crear posiciones numeradas (ej: Caja 1 a 300) usando <strong>Configurar posiciones</strong>.</span>
+          </div>
+        `;
+        return;
+      }
+
+      const maxInitial = 12;
+      const shown = expandPosiciones ? items : items.slice(0, maxInitial);
+      const hasMore = items.length > maxInitial;
+
+      posicionPillsBox.innerHTML = `
+        <div class="loc-quick-pills-header">
+          <span><i class="ri-flashlight-line" style="color: #d97706;"></i> Posiciones más usadas ${escapeHtml(scopedLabel)}:</span>
+          ${hasMore ? `<span>${items.length} posiciones</span>` : ''}
+        </div>
+        <div class="loc-quick-pills-wrap ${expandPosiciones ? 'is-expanded' : ''}">
+          ${shown.map(p => {
+            const isSel = curPosNorm && p.key === curPosNorm;
+            return `
+              <button type="button" class="loc-quick-pill is-pos-used ${isSel ? 'is-selected' : ''}" data-posicion="${escapeHtml(p.label)}" title="Usar posición ${escapeHtml(p.label)} (${p.count} productos)">
+                <span>${escapeHtml(p.label)}</span>
+                <span class="loc-quick-pill-count">${p.count}</span>
+              </button>
+            `;
+          }).join('')}
+          ${hasMore ? `
+            <button type="button" class="loc-quick-pill loc-quick-pill-more" data-toggle-posiciones="1">
+              ${expandPosiciones ? 'Mostrar menos' : `+ Ver todas (${items.length})`}
+            </button>
+          ` : ''}
+        </div>
+      `;
+    };
+
+    // Delegación de clics en píldoras rápidas
+    if (zonaPillsBox) {
+      zonaPillsBox.addEventListener('click', (e) => {
+        const pill = e.target.closest('[data-zona]');
+        if (!pill || !zonaInputEl) return;
+        zonaInputEl.value = pill.getAttribute('data-zona') || '';
+        expandEspacios = false;
+        renderZonaPills();
+        renderEspacioPills();
+        renderPosicionPills();
+        if (espacioInputEl && !espacioInputEl.value.trim()) espacioInputEl.focus();
+      });
+    }
+
+    if (espacioPillsBox) {
+      espacioPillsBox.addEventListener('click', (e) => {
+        if (e.target.closest('[data-toggle-espacios]')) {
+          expandEspacios = !expandEspacios;
+          renderEspacioPills();
+          return;
+        }
+        const pill = e.target.closest('[data-espacio]');
+        if (!pill || !espacioInputEl) return;
+        espacioInputEl.value = pill.getAttribute('data-espacio') || '';
+        const domZona = pill.getAttribute('data-dom-zona') || '';
+        if (zonaInputEl && !zonaInputEl.value.trim() && domZona) {
+          zonaInputEl.value = domZona;
+          renderZonaPills();
+        }
+        renderEspacioPills();
+        renderPosicionPills();
+        if (posicionInputEl && !posicionInputEl.value.trim()) posicionInputEl.focus();
+      });
+    }
+
+    if (posicionPillsBox) {
+      posicionPillsBox.addEventListener('click', (e) => {
+        if (e.target.closest('[data-toggle-posiciones]')) {
+          expandPosiciones = !expandPosiciones;
+          renderPosicionPills();
+          return;
+        }
+        const pill = e.target.closest('[data-posicion]');
+        if (!pill || !posicionInputEl) return;
+        posicionInputEl.value = pill.getAttribute('data-posicion') || '';
+        renderPosicionPills();
+      });
+    }
+
+    if (zonaInputEl) {
+      zonaInputEl.addEventListener('input', () => {
+        expandEspacios = false;
+        renderZonaPills();
+        renderEspacioPills();
+        renderPosicionPills();
+      });
+    }
+
+    if (espacioInputEl) {
+      espacioInputEl.addEventListener('input', () => {
+        renderEspacioPills();
+        renderPosicionPills();
+      });
+    }
+
+    if (posicionInputEl) {
+      posicionInputEl.addEventListener('input', () => {
+        renderPosicionPills();
+      });
+    }
+
+    if (openPosConfigBtn) {
+      openPosConfigBtn.addEventListener('click', () => {
+        if (typeof window.openLocationPositionsConfigModal === 'function') {
+          window.openLocationPositionsConfigModal(targetCommerce, (updatedCfg) => {
+            posConfig = updatedCfg;
+            expandPosiciones = false;
+            renderPosicionPills();
+          });
+        }
+      });
+    }
+
+    // Render inicial de píldoras rápidas
+    renderZonaPills();
+    renderEspacioPills();
+    renderPosicionPills();
+
+    // Foco inicial inteligente: si ya viene con SKU ir directo a Zona, si no enfocar el buscador
     setTimeout(() => {
-      const zonaInput = document.getElementById('single-loc-zona');
-      if (zonaInput && initialSku) {
-        zonaInput.focus();
+      if (initialSku) {
+        if (zonaInputEl) zonaInputEl.focus();
+      } else {
+        skuInput.focus();
       }
     }, 80);
 
     saveBtn.addEventListener('click', async () => {
-      const sku = skuInput.value.trim().toUpperCase();
+      const rawInput = skuInput.value.trim();
+      const exactMatch = selectedProduct
+        ? { product: selectedProduct, matchType: 'selected' }
+        : findExactLocationProduct(productsCatalog, rawInput);
+      const pFound = exactMatch?.product || null;
+
+      // Si escribió varias palabras o comas pero no eligió un producto de la lista, evitar guardar el texto de búsqueda como SKU
+      if (!pFound && /[\s,;]/.test(rawInput)) {
+        const { results } = searchLocationProducts(productsCatalog, rawInput, bodegaSelect ? bodegaSelect.value : initialBodega, warehouses);
+        if (results.length === 1) {
+          selectProductFromSearch(results[0].product, false);
+        } else {
+          alert('Selecciona un producto de la lista de resultados antes de guardar.');
+          skuInput.focus();
+          renderSearchDropdown(rawInput);
+          return;
+        }
+      }
+
+      const resolvedProduct = pFound || selectedProduct;
+      const sku = resolvedProduct
+        ? String(resolvedProduct.sku || '').trim().toUpperCase()
+        : rawInput.toUpperCase();
+
       const bodegaNombre = document.getElementById('single-loc-bodega').value;
       const zona = document.getElementById('single-loc-zona').value.trim();
       const espacio = document.getElementById('single-loc-espacio').value.trim();
       const posicion = document.getElementById('single-loc-posicion').value.trim();
-      const isZero = document.getElementById('single-loc-zero').checked;
 
       if (!sku) {
-        alert('Por favor ingresa un SKU.');
+        alert('Por favor busca y selecciona un producto o ingresa un SKU.');
         skuInput.focus();
         return;
       }
@@ -3107,24 +5062,51 @@ window.openSingleLocationModal = async function(existingLoc = null, defaultSku =
         return;
       }
 
+      // Guard de exclusividad para posiciones pre-creadas (no permitir asignar una caja/posición ya ocupada)
+      if (posConfig && posConfig.enabled && posConfig.exclusive && posicion) {
+        const currentStatus = computePrecreatedPositionsStatus(allLocations, posConfig, {
+          bodega: bodegaNombre,
+          zona,
+          espacio,
+          excludeLocationId: existingLoc?.id || null
+        });
+        const conflicts = findOccupiedPositionConflicts(posicion, posConfig, currentStatus);
+        if (conflicts.length > 0) {
+          renderPosicionPills();
+          const first = conflicts[0];
+          const holder = first.records[0];
+          const holderPath = [holder?.zona, holder?.espacio, holder?.posicion].filter(Boolean).join(' › ');
+          const msg = `La posición "${first.slot?.label || posicion}" ya está ocupada por ${holder?.sku || 'otro producto'}${holderPath ? ` (${holderPath})` : ''}.\n\nPara ${targetCommerce} las posiciones son exclusivas. Elige una posición vacía disponible.`;
+          if (typeof Swal !== 'undefined') {
+            Swal.fire({ icon: 'warning', title: 'Posición ya ocupada', text: msg });
+          } else {
+            alert(msg);
+          }
+          if (posicionInputEl) {
+            posicionInputEl.focus();
+            posicionInputEl.select();
+          }
+          return;
+        }
+      }
+
       saveBtn.disabled = true;
       saveBtn.innerHTML = '<i class="ri-loader-4-line ri-spin"></i> Guardando...';
 
-      const pFound = productsCatalog.find(p => p.sku?.trim().toUpperCase() === sku);
       const wh = warehouses.find(w => normalizeBodegaName(w.name) === normalizeBodegaName(bodegaNombre));
 
       const payload = {
         ...(existingLoc?.id ? { id: existingLoc.id } : {}),
-        product_id: pFound?.id || existingLoc?.product_id || null,
+        product_id: resolvedProduct?.id || existingLoc?.product_id || null,
         sku: sku,
-        comercio: pFound?.comercio || existingLoc?.comercio || targetCommerce || null,
+        comercio: resolvedProduct?.comercio || existingLoc?.comercio || targetCommerce || null,
         warehouse_id: wh?.id || existingLoc?.warehouse_id || null,
         bodega_nombre: bodegaNombre,
         zona: zona,
         espacio: espacio,
         posicion: posicion,
-        stock: isZero ? 0 : 1,
-        is_zero_stock: isZero,
+        stock: 1,
+        is_zero_stock: false,
         updated_at: new Date().toISOString()
       };
 
@@ -3165,6 +5147,323 @@ window.openSingleLocationModal = async function(existingLoc = null, defaultSku =
 };
 
 /**
+ * Modal de configuración de posiciones pre-creadas por comercio
+ * (ej: Cajas 1..300 exclusivas en BACK IN TIME, bandejas 1..28, listas personalizadas, etc.)
+ */
+window.openLocationPositionsConfigModal = async function(targetCommerce = '', onSavedCallback = null) {
+  const commerce = targetCommerce || window.locationsState.activeCommerce || '';
+  if (!commerce) {
+    alert('Selecciona primero un comercio para configurar sus posiciones.');
+    return;
+  }
+
+  const existing = document.getElementById('modal-location-positions-config');
+  if (existing) existing.remove();
+
+  const cfg = await loadLocationsPositionsConfig(commerce);
+  const allLocations = Array.isArray(window.locationsState.locations) ? window.locationsState.locations : [];
+  const previewBodega = (window.locationsState.activeBodega && window.locationsState.activeBodega !== 'ALL')
+    ? window.locationsState.activeBodega
+    : (window.locationsState.warehouses?.[0]?.name || 'Matriz Ñuñoa');
+
+  const modal = document.createElement('div');
+  modal.id = 'modal-location-positions-config';
+  modal.className = 'modal-overlay active';
+  modal.style.cssText = 'display:flex; position:fixed; inset:0; background:rgba(0,0,0,0.68); backdrop-filter:blur(4px); z-index:100020; opacity:1; pointer-events:auto; visibility:visible; align-items:center; justify-content:center; padding:1rem;';
+
+  modal.innerHTML = `
+    <div style="background: var(--color-surface); width: 100%; max-width: 600px; border-radius: var(--radius-lg); border: 1px solid var(--color-border); box-shadow: var(--shadow-xl); overflow: hidden; display: flex; flex-direction: column;">
+      
+      <!-- HEADER -->
+      <div style="padding: 1rem 1.35rem; border-bottom: 1px solid var(--color-border); display: flex; justify-content: space-between; align-items: center;">
+        <div>
+          <h3 style="margin: 0; font-size: 1.05rem; font-weight: 700; color: var(--color-text-main); display: flex; align-items: center; gap: 0.45rem;">
+            <i class="ri-settings-3-line" style="color: #6366f1;"></i>
+            Posiciones Pre-creadas por Comercio
+          </h3>
+          <p style="margin: 0.18rem 0 0 0; font-size: 0.77rem; color: var(--color-text-muted);">
+            Comercio: <strong>${escapeHtml(commerce)}</strong> · Define cajas, bandejas o casillas reutilizables o exclusivas.
+          </p>
+        </div>
+        <button type="button" id="pos-cfg-close" style="background: none; border: none; font-size: 1.3rem; color: var(--color-text-muted); cursor: pointer;"><i class="ri-close-line"></i></button>
+      </div>
+
+      <!-- BODY -->
+      <div style="padding: 1.2rem 1.35rem; display: flex; flex-direction: column; gap: 0.95rem; max-height: 76vh; overflow-y: auto;">
+
+        <!-- TOGGLE PRINCIPAL -->
+        <label style="display: flex; align-items: flex-start; gap: 0.65rem; padding: 0.75rem 0.9rem; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-bg); cursor: pointer;">
+          <input type="checkbox" id="pos-cfg-enabled" ${cfg.enabled ? 'checked' : ''} style="width: 17px; height: 17px; margin-top: 2px; accent-color: #6366f1; cursor: pointer;">
+          <div>
+            <div style="font-weight: 700; font-size: 0.86rem; color: var(--color-text-main);">Activar posiciones pre-creadas para ${escapeHtml(commerce)}</div>
+            <div style="font-size: 0.75rem; color: var(--color-text-muted); margin-top: 0.12rem;">Al asignar una ubicación, se mostrarán píldoras rápidas con las posiciones configuradas (y solo las vacías si son exclusivas).</div>
+          </div>
+        </label>
+
+        <!-- PANEL DE CONFIGURACIÓN -->
+        <div id="pos-cfg-fields-panel" style="display: ${cfg.enabled ? 'flex' : 'none'}; flex-direction: column; gap: 0.9rem;">
+
+          <!-- PLANTILLAS RÁPIDAS -->
+          <div>
+            <div style="font-size: 0.72rem; font-weight: 700; color: var(--color-text-muted); margin-bottom: 0.35rem; text-transform: uppercase; letter-spacing: 0.04em;">Plantillas rápidas:</div>
+            <div style="display: flex; flex-wrap: wrap; gap: 0.35rem;">
+              <button type="button" class="loc-quick-pill" data-preset="cajas300"><i class="ri-box-3-line" style="color:#6366f1;"></i> Cajas 1 a 300 (Exclusivas)</button>
+              <button type="button" class="loc-quick-pill" data-preset="bandejas50"><i class="ri-inbox-line" style="color:#0284c7;"></i> Bandejas 1 a 50 (Exclusivas)</button>
+              <button type="button" class="loc-quick-pill" data-preset="num28"><i class="ri-hashtag" style="color:#d97706;"></i> Números 1 a 28 (Compartibles)</button>
+              <button type="button" class="loc-quick-pill" data-preset="niveles5"><i class="ri-stack-line" style="color:#10b981;"></i> Niveles 1 a 5 por Espacio</button>
+            </div>
+          </div>
+
+          <!-- TIPO DE GENERACIÓN -->
+          <div>
+            <label style="font-size: 0.8rem; font-weight: 700; color: var(--color-text-main); display: block; margin-bottom: 0.35rem;">Tipo de posiciones</label>
+            <select id="pos-cfg-mode" style="width: 100%; height: 36px; padding: 0 0.65rem; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); font-size: 0.83rem; font-weight: 600;">
+              <option value="range" ${cfg.mode === 'range' ? 'selected' : ''}>Rango numérico (ej: Caja 1 a Caja 300)</option>
+              <option value="list" ${cfg.mode === 'list' ? 'selected' : ''}>Lista personalizada (ej: A1, A2, B1, PISO)</option>
+              <option value="both" ${cfg.mode === 'both' ? 'selected' : ''}>Rango numérico + Lista adicional</option>
+            </select>
+          </div>
+
+          <!-- CONFIGURACIÓN DE RANGO -->
+          <div id="pos-cfg-range-box" style="display: ${cfg.mode === 'list' ? 'none' : 'grid'}; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 0.65rem; padding: 0.8rem; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-bg);">
+            <div>
+              <label style="font-size: 0.74rem; font-weight: 700; color: var(--color-text-muted); display: block; margin-bottom: 0.25rem;">Prefijo</label>
+              <input type="text" id="pos-cfg-prefix" value="${escapeHtml(cfg.prefix)}" placeholder="Ej: Caja " style="width: 100%; height: 34px; padding: 0 0.55rem; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text-main); font-size: 0.83rem;">
+            </div>
+            <div>
+              <label style="font-size: 0.74rem; font-weight: 700; color: var(--color-text-muted); display: block; margin-bottom: 0.25rem;">Desde</label>
+              <input type="number" id="pos-cfg-start" min="0" max="99999" value="${cfg.start}" style="width: 100%; height: 34px; padding: 0 0.55rem; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text-main); font-size: 0.83rem;">
+            </div>
+            <div>
+              <label style="font-size: 0.74rem; font-weight: 700; color: var(--color-text-muted); display: block; margin-bottom: 0.25rem;">Hasta <small>(máx +2000)</small></label>
+              <input type="number" id="pos-cfg-end" min="0" max="99999" value="${cfg.end}" style="width: 100%; height: 34px; padding: 0 0.55rem; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text-main); font-size: 0.83rem;">
+            </div>
+            <div>
+              <label style="font-size: 0.74rem; font-weight: 700; color: var(--color-text-muted); display: block; margin-bottom: 0.25rem;">Sufijo <small>(opc.)</small></label>
+              <input type="text" id="pos-cfg-suffix" value="${escapeHtml(cfg.suffix || '')}" placeholder="Vacío" style="width: 100%; height: 34px; padding: 0 0.55rem; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text-main); font-size: 0.83rem;">
+            </div>
+            <div>
+              <label style="font-size: 0.74rem; font-weight: 700; color: var(--color-text-muted); display: block; margin-bottom: 0.25rem;">Ceros izq.</label>
+              <select id="pos-cfg-pad" style="width: 100%; height: 34px; padding: 0 0.45rem; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text-main); font-size: 0.8rem;">
+                <option value="0" ${cfg.padLength === 0 ? 'selected' : ''}>Sin ceros (1)</option>
+                <option value="2" ${cfg.padLength === 2 ? 'selected' : ''}>2 dígitos (01)</option>
+                <option value="3" ${cfg.padLength === 3 ? 'selected' : ''}>3 dígitos (001)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- LISTA PERSONALIZADA -->
+          <div id="pos-cfg-list-box" style="display: ${cfg.mode === 'range' ? 'none' : 'block'};">
+            <label style="font-size: 0.78rem; font-weight: 700; color: var(--color-text-main); display: block; margin-bottom: 0.3rem;">Lista personalizada <small style="font-weight: normal; color: var(--color-text-muted);">(separada por comas o saltos de línea)</small></label>
+            <textarea id="pos-cfg-custom-list" rows="3" placeholder="Ej: A1, A2, A3, PISO, MESÓN" style="width: 100%; padding: 0.55rem 0.7rem; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); font-size: 0.82rem; font-family: inherit; resize: vertical;">${escapeHtml((cfg.customList || []).join(', '))}</textarea>
+          </div>
+
+          <!-- REGLAS DE EXCLUSIVIDAD -->
+          <div style="padding: 0.8rem; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-bg); display: flex; flex-direction: column; gap: 0.65rem;">
+            <label style="display: flex; align-items: flex-start; gap: 0.55rem; cursor: pointer;">
+              <input type="checkbox" id="pos-cfg-exclusive" ${cfg.exclusive ? 'checked' : ''} style="width: 16px; height: 16px; margin-top: 2px; accent-color: #10b981; cursor: pointer;">
+              <div>
+                <div style="font-weight: 700; font-size: 0.83rem; color: var(--color-text-main);">Posiciones exclusivas (solo sugerir vacías y bloquear ocupadas)</div>
+                <div style="font-size: 0.73rem; color: var(--color-text-muted); margin-top: 0.1rem;">Si una caja/posición ya tiene un producto asignado, no aparecerá disponible y el sistema impedirá reasignarla hasta que quede vacía.</div>
+              </div>
+            </label>
+
+            <div id="pos-cfg-scope-wrap" style="display: ${cfg.exclusive ? 'block' : 'none'}; padding-left: 1.55rem;">
+              <label style="font-size: 0.74rem; font-weight: 700; color: var(--color-text-muted); display: block; margin-bottom: 0.25rem;">Alcance de exclusividad</label>
+              <select id="pos-cfg-scope" style="width: 100%; height: 34px; padding: 0 0.6rem; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text-main); font-size: 0.81rem; font-weight: 600;">
+                <option value="bodega" ${cfg.scope === 'bodega' ? 'selected' : ''}>Por Bodega (única en toda la bodega — ideal para cajas numeradas 1..300)</option>
+                <option value="espacio" ${cfg.scope === 'espacio' ? 'selected' : ''}>Por Espacio (única dentro de cada Estante/Rack — ideal para Niveles 1..5)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- VISTA PREVIA EN TIEMPO REAL -->
+          <div id="pos-cfg-preview-box" style="padding: 0.75rem 0.9rem; border-radius: var(--radius-md); border: 1px dashed rgba(99, 102, 241, 0.35); background: rgba(99, 102, 241, 0.05); font-size: 0.77rem;"></div>
+
+        </div>
+
+      </div>
+
+      <!-- FOOTER -->
+      <div style="padding: 0.9rem 1.35rem; border-top: 1px solid var(--color-border); display: flex; justify-content: flex-end; gap: 0.55rem;">
+        <button type="button" id="pos-cfg-cancel" class="btn btn-outline" style="height: 36px; font-size: 0.83rem;">Cancelar</button>
+        <button type="button" id="pos-cfg-save" class="btn btn-primary" style="height: 36px; font-size: 0.84rem; font-weight: 700; background: #6366f1; border-color: #6366f1;">
+          <i class="ri-save-line"></i> Guardar Configuración
+        </button>
+      </div>
+
+    </div>
+  `;
+
+  document.body.appendChild(modal);
+
+  const closeModal = () => modal.remove();
+  document.getElementById('pos-cfg-close').addEventListener('click', closeModal);
+  document.getElementById('pos-cfg-cancel').addEventListener('click', closeModal);
+  modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+
+  const enabledEl = document.getElementById('pos-cfg-enabled');
+  const fieldsPanel = document.getElementById('pos-cfg-fields-panel');
+  const modeEl = document.getElementById('pos-cfg-mode');
+  const rangeBox = document.getElementById('pos-cfg-range-box');
+  const listBox = document.getElementById('pos-cfg-list-box');
+  const prefixEl = document.getElementById('pos-cfg-prefix');
+  const startEl = document.getElementById('pos-cfg-start');
+  const endEl = document.getElementById('pos-cfg-end');
+  const suffixEl = document.getElementById('pos-cfg-suffix');
+  const padEl = document.getElementById('pos-cfg-pad');
+  const customListEl = document.getElementById('pos-cfg-custom-list');
+  const exclusiveEl = document.getElementById('pos-cfg-exclusive');
+  const scopeWrap = document.getElementById('pos-cfg-scope-wrap');
+  const scopeEl = document.getElementById('pos-cfg-scope');
+  const previewBox = document.getElementById('pos-cfg-preview-box');
+  const saveBtn = document.getElementById('pos-cfg-save');
+
+  const collectDraftConfig = () => normalizeLocationsPositionsConfig({
+    enabled: enabledEl.checked,
+    mode: modeEl.value,
+    prefix: prefixEl.value,
+    suffix: suffixEl.value,
+    start: Number.parseInt(startEl.value, 10),
+    end: Number.parseInt(endEl.value, 10),
+    padLength: Number.parseInt(padEl.value, 10),
+    customList: customListEl.value,
+    exclusive: exclusiveEl.checked,
+    scope: scopeEl.value
+  }, commerce);
+
+  const updatePreview = () => {
+    fieldsPanel.style.display = enabledEl.checked ? 'flex' : 'none';
+    rangeBox.style.display = modeEl.value === 'list' ? 'none' : 'grid';
+    listBox.style.display = modeEl.value === 'range' ? 'none' : 'block';
+    scopeWrap.style.display = exclusiveEl.checked ? 'block' : 'none';
+
+    if (!enabledEl.checked) return;
+    const draft = collectDraftConfig();
+    const status = computePrecreatedPositionsStatus(allLocations, draft, { bodega: previewBodega });
+
+    if (status.totalCount === 0) {
+      previewBox.innerHTML = `<span style="color: #d97706; font-weight: 600;"><i class="ri-alert-line"></i> Define un rango o al menos una posición en la lista.</span>`;
+      return;
+    }
+
+    const firstFew = status.slots.slice(0, 4).map(s => `<code>${escapeHtml(s.label)}</code>`).join(', ');
+    const lastOne = status.slots.length > 4 ? ` … <code>${escapeHtml(status.slots[status.slots.length - 1].label)}</code>` : '';
+    const freeSample = status.availableSlots.slice(0, 8).map(s =>
+      `<span class="loc-quick-pill is-pos-free" style="cursor:default; height:22px; font-size:0.7rem;">${escapeHtml(s.label)}</span>`
+    ).join('');
+
+    const statsLine = draft.scope === 'espacio'
+      ? `<strong>${status.totalCount}</strong> posiciones pre-creadas por cada espacio`
+      : `<strong>${status.totalCount}</strong> posiciones · <span style="color:#d97706; font-weight:700;">${status.occupiedCount} ocupadas</span> · <span style="color:#059669; font-weight:700;">${status.availableCount} vacías</span> en <strong>${escapeHtml(previewBodega)}</strong>`;
+
+    previewBox.innerHTML = `
+      <div style="display: flex; flex-direction: column; gap: 0.45rem;">
+        <div style="color: var(--color-text-main);"><i class="ri-eye-line" style="color:#6366f1;"></i> ${statsLine}</div>
+        <div style="color: var(--color-text-muted); font-size: 0.74rem;">Formato generado: ${firstFew}${lastOne}</div>
+        ${draft.scope === 'bodega' && draft.exclusive ? `
+          <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; margin-top: 0.1rem;">
+            <span style="font-size: 0.72rem; font-weight: 700; color: var(--color-text-muted);">Próximas vacías:</span>
+            ${freeSample || '<span style="color:#ef4444; font-weight:600;">Ninguna vacía disponible</span>'}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  };
+
+  // Presets de 1 clic
+  modal.querySelectorAll('[data-preset]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const p = btn.getAttribute('data-preset');
+      enabledEl.checked = true;
+      if (p === 'cajas300') {
+        modeEl.value = 'range';
+        prefixEl.value = 'Caja ';
+        suffixEl.value = '';
+        startEl.value = 1;
+        endEl.value = 300;
+        padEl.value = 0;
+        exclusiveEl.checked = true;
+        scopeEl.value = 'bodega';
+      } else if (p === 'bandejas50') {
+        modeEl.value = 'range';
+        prefixEl.value = 'Bandeja ';
+        suffixEl.value = '';
+        startEl.value = 1;
+        endEl.value = 50;
+        padEl.value = 0;
+        exclusiveEl.checked = true;
+        scopeEl.value = 'bodega';
+      } else if (p === 'num28') {
+        modeEl.value = 'range';
+        prefixEl.value = '';
+        suffixEl.value = '';
+        startEl.value = 1;
+        endEl.value = 28;
+        padEl.value = 0;
+        exclusiveEl.checked = false;
+        scopeEl.value = 'espacio';
+      } else if (p === 'niveles5') {
+        modeEl.value = 'range';
+        prefixEl.value = 'Nivel ';
+        suffixEl.value = '';
+        startEl.value = 1;
+        endEl.value = 5;
+        padEl.value = 0;
+        exclusiveEl.checked = true;
+        scopeEl.value = 'espacio';
+      }
+      updatePreview();
+    });
+  });
+
+  [enabledEl, modeEl, prefixEl, startEl, endEl, suffixEl, padEl, customListEl, exclusiveEl, scopeEl].forEach(el => {
+    el.addEventListener('input', updatePreview);
+    el.addEventListener('change', updatePreview);
+  });
+
+  updatePreview();
+
+  saveBtn.addEventListener('click', async () => {
+    const draft = collectDraftConfig();
+    if (draft.enabled && generatePrecreatedPositions(draft).length === 0) {
+      alert('Define al menos una posición válida antes de guardar.');
+      return;
+    }
+
+    saveBtn.disabled = true;
+    saveBtn.innerHTML = '<i class="ri-loader-4-line ri-spin"></i> Guardando...';
+    try {
+      const { config: savedCfg } = await saveLocationsPositionsConfig(commerce, draft);
+      modal.remove();
+      if (typeof Swal !== 'undefined') {
+        Swal.fire({
+          icon: 'success',
+          title: 'Configuración Guardada',
+          text: savedCfg.enabled
+            ? `Posiciones pre-creadas actualizadas para ${commerce}.`
+            : `Posiciones pre-creadas desactivadas para ${commerce}.`,
+          timer: 1800,
+          showConfirmButton: false
+        });
+      }
+      if (typeof onSavedCallback === 'function') {
+        await onSavedCallback(savedCfg);
+      } else {
+        const container = document.getElementById('admin-inv-tab-content');
+        if (container && document.getElementById('locations-table-main')) {
+          renderLocationsWorkspace(container);
+        }
+      }
+    } catch (err) {
+      alert('Error al guardar configuración: ' + err.message);
+      saveBtn.disabled = false;
+      saveBtn.innerHTML = '<i class="ri-save-line"></i> Guardar Configuración';
+    }
+  });
+};
+
+/**
  * Confirmación para eliminar una ubicación
  */
 window.confirmDeleteLocation = async function(locationId) {
@@ -3176,20 +5475,6 @@ window.confirmDeleteLocation = async function(locationId) {
     renderLocationsWorkspace(container);
   } catch (err) {
     alert('Error al eliminar: ' + err.message);
-  }
-};
-
-/**
- * Cambia el estado de 0 stock de una ubicación
- */
-window.toggleLocationZeroStock = async function(locationId, isZero) {
-  try {
-    await updateLocationZeroStock(locationId, isZero);
-    await loadProductLocations({ comercio: window.locationsState.activeCommerce });
-    const container = document.getElementById('admin-inv-tab-content');
-    renderLocationsWorkspace(container);
-  } catch (err) {
-    alert('Error al actualizar stock: ' + err.message);
   }
 };
 

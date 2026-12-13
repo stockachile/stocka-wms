@@ -30,6 +30,8 @@ window.STOCKA_INCIDENCIAS_MODULE_ENABLED = false;
     returns_widget: 'portales-cambios',
     pos_admin: 'punto-ventas',
     inventory_admin: 'inventario',
+    inventory_health_admin: 'salud-inventario',
+    inventory_health: 'salud-inventario',
     inventory_coverage_admin: 'cobertura',
     inventory_coverage: 'cobertura',
     inventory_count: 'conteo-movil',
@@ -108,6 +110,8 @@ window.STOCKA_INCIDENCIAS_MODULE_ENABLED = false;
   const ADMIN_SLUG_TO_VIEW = buildReverseMap(ADMIN_VIEW_SLUGS, {
     'conteo': 'inventory_count',
     'inventario-movil': 'inventory_count',
+    'salud': 'inventory_health_admin',
+    'salud-inventario': 'inventory_health_admin',
     'picker-kpis': 'picker_kpis_admin',
     'kpis-picking': 'picker_kpis_admin',
     'dashboard': 'dashboard'
@@ -133,6 +137,8 @@ window.STOCKA_INCIDENCIAS_MODULE_ENABLED = false;
     returns_widget: 'Portales Cambios',
     pos_admin: 'Punto de Ventas',
     inventory_admin: 'Inventario',
+    inventory_health_admin: 'Salud Inventario',
+    inventory_health: 'Salud Inventario',
     inventory_coverage_admin: 'Cobertura 30d',
     inventory_coverage: 'Cobertura 30d',
     inventory_count: 'Conteo Móvil',

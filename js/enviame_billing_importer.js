@@ -255,8 +255,8 @@ window.openEnviameImporterModal = async function(periodId, periodName) {
         <div>
           <label style="display: block; font-size: 0.75rem; font-weight: 600; color: var(--color-text-muted); margin-bottom: 0.25rem;">ESTADO DE FACTURA</label>
           <select id="importer-factura-status" class="form-input" style="width: 100%; box-sizing: border-box;">
-            <option value="Esperando" selected>Esperando</option>
-            <option value="Facturar">Facturar</option>
+            <option value="Facturar" selected>Facturar</option>
+            <option value="Esperando">Esperando</option>
             <option value="Emitida">Emitida</option>
             <option value="No se factura">No se factura</option>
           </select>
@@ -2662,6 +2662,9 @@ window.executeConfirmedEnviameProcessing = async function(periodId) {
 
     if (typeof window.loadBillingPeriods === 'function') {
       await window.loadBillingPeriods();
+    }
+    if (typeof window.refreshDashboardData === 'function') {
+      await window.refreshDashboardData();
     }
 
     const canEmitEnvInvoices = processedEnviameInvoiceItems.length > 0 && (
