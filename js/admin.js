@@ -168,6 +168,27 @@ window.renderCopyFieldBtn = function(value, label, tooltip, customStyle) {
   return `<button type="button" onclick="event.stopPropagation(); window.copyFieldFromData(this, '${window.escapeHtml(label || '')}')" data-copy-val="${cleanVal}" class="btn-copy-field" title="${tip}" style="${baseStyle}" onmouseover="this.style.color='var(--color-primary)'; this.style.background='rgba(59, 130, 246, 0.1)';" onmouseout="this.style.color='var(--color-text-muted)'; this.style.background='transparent';"><i class="ri-file-copy-line"></i></button>`;
 };
 
+window.buildGoogleMapsOrderUrl = function(address, comuna) {
+  const cleanAddr = String(address || '').trim();
+  const cleanCity = String(comuna || '').trim();
+  const invalid = new Set(['no registrada', 'no registrado', 'no especificada', 'sin direccion', 'sin dirección', 'n/a', '-']);
+  const addrOk = cleanAddr && !invalid.has(cleanAddr.toLowerCase()) ? cleanAddr : '';
+  const cityOk = cleanCity && !invalid.has(cleanCity.toLowerCase()) ? cleanCity : '';
+  if (!addrOk && !cityOk) return '';
+  const parts = [];
+  if (addrOk) parts.push(addrOk);
+  if (cityOk && !addrOk.toLowerCase().includes(cityOk.toLowerCase())) parts.push(cityOk);
+  parts.push('Chile');
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parts.join(', '))}`;
+};
+
+window.renderGoogleMapsOrderBtn = function(address, comuna) {
+  const url = window.buildGoogleMapsOrderUrl(address, comuna);
+  if (!url) return '';
+  const safeUrl = window.escapeHtmlAttr ? window.escapeHtmlAttr(url) : url.replace(/"/g, '&quot;');
+  return `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();" class="btn btn-outline btn-sm" style="padding: 0.1rem 0.45rem; font-size: 0.7rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.2rem; border-color: #ef4444; color: #dc2626; background: rgba(239, 68, 68, 0.08); border-radius: 99px; text-decoration: none; white-space: nowrap; flex-shrink: 0;" title="Abrir dirección en Google Maps"><i class="ri-map-pin-2-fill" style="color: #dc2626;"></i> Maps</a>`;
+};
+
 // Helper para construir la URL del Portal Público de Seguimiento del WMS (para un pedido o despacho)
 window.getPublicWmsTrackingUrlForTarget = function(shipment, order, trackingNum) {
   const originUrl = (window.location.origin && window.location.origin !== 'null' && !window.location.origin.startsWith('file:'))
@@ -22799,9 +22820,9 @@ window.applyWmsFiltersAndRender = function() {
                     <i class="ri-message-3-fill" style="color: #10b981;"></i> Contacto Stox
                   </button>
                 </p>
-                <p style="margin-bottom: 0.5rem; font-size: 0.9rem; line-height: 1.4; display: flex; align-items: flex-start; gap: 0.4rem; flex-wrap: wrap;">
-                  <i class="ri-map-pin-line" title="Dirección" style="color: var(--color-primary); font-size: 0.95rem; flex-shrink: 0; margin-top: 0.15rem;"></i>
-                  <span>${order.shipping_address || 'No registrada'}${order.shipping_complement ? `, ${order.shipping_complement}` : ''}</span>${window.renderCopyFieldBtn(shippingFullAddress, 'Dirección')}${(window.renderOrderAddressInlineActionHtml ? window.renderOrderAddressInlineActionHtml(order) : '')}
+                <p style="margin-bottom: 0.5rem; font-size: 0.9rem; line-height: 1.4; display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+                  <i class="ri-map-pin-line" title="Dirección" style="color: var(--color-primary); font-size: 0.95rem; flex-shrink: 0;"></i>
+                  <span>${order.shipping_address || 'No registrada'}${order.shipping_complement ? `, ${order.shipping_complement}` : ''}</span>${window.renderCopyFieldBtn(shippingFullAddress, 'Dirección')}${window.renderGoogleMapsOrderBtn(order.shipping_address, order.shipping_city || comuna_destino)}${(window.renderOrderAddressInlineActionHtml ? window.renderOrderAddressInlineActionHtml(order) : '')}
                 </p>
                 ${window.renderOrderAddressDetailAlertHtml ? window.renderOrderAddressDetailAlertHtml(order, { canEdit: true }) : ''}
                 <p style="margin-bottom: 0.65rem; font-size: 0.9rem; display: flex; align-items: center; flex-wrap: wrap; gap: 0.25rem;">
@@ -113381,8 +113402,11 @@ window.openWmsOrderModal = async function(orderId) {
 
         <!-- Tarjeta Despacho -->
         <div class="wms-modal-card">
-          <div class="wms-modal-card-title">
-            <i class="ri-map-pin-line"></i> Dirección de Despacho
+          <div class="wms-modal-card-title" style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;">
+            <span style="display: inline-flex; align-items: center; gap: 0.35rem;"><i class="ri-map-pin-line"></i> Dirección de Despacho</span>
+            <button type="button" onclick="const u = window.buildGoogleMapsOrderUrl(document.getElementById('wms-modal-address')?.value, document.getElementById('wms-modal-city')?.value); if (u) window.open(u, '_blank', 'noopener,noreferrer');" style="background: rgba(239, 68, 68, 0.08); color: #dc2626; border: 1px solid #ef4444; border-radius: 99px; padding: 0.1rem 0.48rem; font-size: 0.68rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.2rem;" title="Abrir esta dirección en Google Maps">
+              <i class="ri-map-pin-2-fill" style="color: #dc2626;"></i> Maps
+            </button>
           </div>
           <div class="wms-modal-field">
             <label class="wms-modal-label">Calle y Número</label>
