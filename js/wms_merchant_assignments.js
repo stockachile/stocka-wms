@@ -31,6 +31,12 @@ const state = {
   adminUsersById: new Map(),
   assignmentsByKey: new Map(), // UPPER_COMERCIO -> { comercio, comercio_id, assigned_admin_user_id, assigned_admin_updated_at, activo }
   catalogMerchants: [], // [{ id, nombre, sigla, activo }]
+  dailyReviewsByKey: new Map(), // UPPER_COMERCIO -> { review_date, comercio_key, comercio, ecommerce_ok, ecommerce_checked_at, ecommerce_checked_by, ecommerce_checked_by_name, marketplace_ok, marketplace_checked_at, marketplace_checked_by, marketplace_checked_by_name }
+  reviewsDate: null,
+  reviewsLoaded: false,
+  reviewsLoadingPromise: null,
+  reviewsMigrationMissing: false,
+  onlyPendingFilter: false,
   sortMode: loadSavedSortMode(), // 'mine_first' | 'by_user' | 'az'
   popoverOpen: false,
   popoverSearch: '',
@@ -40,6 +46,145 @@ const state = {
   modalShowInactive: false,
   modalSelectedSet: new Set()
 };
+
+const DAILY_REVIEWS_FALLBACK_LS_PREFIX = 'wms_ct_daily_reviews_fallback_v1_';
+const MARKETPLACE_PLATFORM_TOKENS = [
+  'mercadolibre',
+  'mercado libre',
+  'meli',
+  'falabella',
+  'paris',
+  'ripley',
+  'walmart',
+  'linio',
+  'lider',
+  'dafiti',
+  'cencosud',
+  'shein',
+  'marketplace'
+];
+
+export function getChileTodayDateStr() {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Santiago',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+  } catch (_) {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+}
+
+function formatShortChileDate(ymd) {
+  if (!ymd || !ymd.includes('-')) return ymd || '';
+  const parts = ymd.split('-');
+  return `${parts[2]}/${parts[1]}`;
+}
+
+function formatChileTime(iso) {
+  if (!iso) return '';
+  try {
+    return new Intl.DateTimeFormat('es-CL', {
+      timeZone: 'America/Santiago',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    }).format(new Date(iso));
+  } catch (_) {
+    return '';
+  }
+}
+
+function isMarketplaceOrder(order) {
+  if (!order) return false;
+  const eff = typeof window.getOrderEffectiveOrigen === 'function'
+    ? window.getOrderEffectiveOrigen(order)
+    : '';
+  const raw = `${order.external_platform || ''} ${order.origen || ''} ${eff || ''}`.toLowerCase();
+  if (!raw.trim()) return false;
+  return MARKETPLACE_PLATFORM_TOKENS.some(tok => raw.includes(tok));
+}
+
+function getCurrentAdminDisplayName() {
+  const meId = getCurrentAdminUserId();
+  const meMeta = meId ? getAdminUserMeta(meId) : null;
+  if (meMeta?.shortName) return meMeta.fullName;
+  return (
+    window.currentUserProfile?.full_name ||
+    window.currentAdminProfile?.full_name ||
+    window.currentAdminUser?.email ||
+    'Admin'
+  );
+}
+
+function getEmptyReviewRecord(comercioName, todayStr) {
+  const clean = String(comercioName || '').trim();
+  return {
+    review_date: todayStr || getChileTodayDateStr(),
+    comercio_key: normKey(clean),
+    comercio: clean,
+    ecommerce_ok: false,
+    ecommerce_checked_at: null,
+    ecommerce_checked_by: null,
+    ecommerce_checked_by_name: null,
+    marketplace_ok: false,
+    marketplace_checked_at: null,
+    marketplace_checked_by: null,
+    marketplace_checked_by_name: null
+  };
+}
+
+export function getMerchantDailyReview(comercioName) {
+  const todayStr = getChileTodayDateStr();
+  if (state.reviewsDate && state.reviewsDate !== todayStr) {
+    state.dailyReviewsByKey = new Map();
+    state.reviewsDate = todayStr;
+    state.reviewsLoaded = false;
+  }
+  const k = normKey(comercioName);
+  if (!k) return getEmptyReviewRecord('', todayStr);
+  return state.dailyReviewsByKey.get(k) || getEmptyReviewRecord(comercioName, todayStr);
+}
+
+function isMerchantFullyReviewed(entry) {
+  const rev = entry.review || getEmptyReviewRecord(entry.name);
+  const hasEc = (entry.ecCount || 0) > 0;
+  const hasMk = (entry.mkCount || 0) > 0;
+  if (hasEc && hasMk) return Boolean(rev.ecommerce_ok && rev.marketplace_ok);
+  if (hasEc) return Boolean(rev.ecommerce_ok);
+  if (hasMk) return Boolean(rev.marketplace_ok);
+  return Boolean(rev.ecommerce_ok || rev.marketplace_ok);
+}
+
+function readFallbackReviewsFromStorage(todayStr) {
+  try {
+    const raw = localStorage.getItem(DAILY_REVIEWS_FALLBACK_LS_PREFIX + todayStr);
+    if (!raw) return new Map();
+    const parsed = JSON.parse(raw);
+    const map = new Map();
+    if (parsed && typeof parsed === 'object') {
+      Object.entries(parsed).forEach(([k, v]) => {
+        if (v && typeof v === 'object') map.set(k, v);
+      });
+    }
+    return map;
+  } catch (_) {
+    return new Map();
+  }
+}
+
+function writeFallbackReviewsToStorage(todayStr) {
+  try {
+    const obj = {};
+    state.dailyReviewsByKey.forEach((v, k) => {
+      if (v.ecommerce_ok || v.marketplace_ok) obj[k] = v;
+    });
+    localStorage.setItem(DAILY_REVIEWS_FALLBACK_LS_PREFIX + todayStr, JSON.stringify(obj));
+  } catch (_) {}
+}
 
 window.wmsMerchantAssignmentsState = state;
 if (typeof window.wmsAssignedUserFilter === 'undefined') {
@@ -322,6 +467,9 @@ export async function loadWmsMerchantAssignments(force = false) {
         });
       }
 
+      // Cargar revisión diaria compartida en paralelo (no bloqueante)
+      loadWmsDailyReviews(false).catch(() => {});
+
       syncWmsMerchantPickerUI();
       return state;
     } catch (err) {
@@ -333,6 +481,199 @@ export async function loadWmsMerchantAssignments(force = false) {
   })();
 
   return state.loadingPromise;
+}
+
+export async function loadWmsDailyReviews(force = false) {
+  const todayStr = getChileTodayDateStr();
+  const dateChanged = state.reviewsDate !== todayStr;
+  if (dateChanged) {
+    state.dailyReviewsByKey = new Map();
+    state.reviewsDate = todayStr;
+    state.reviewsLoaded = false;
+  }
+  if (state.reviewsLoaded && !force) return state.dailyReviewsByKey;
+  if (state.reviewsLoadingPromise && !force) return state.reviewsLoadingPromise;
+
+  state.reviewsLoadingPromise = (async () => {
+    try {
+      const { data, error } = await supabase
+        .from('wms_merchant_daily_reviews')
+        .select('review_date, comercio_key, comercio, ecommerce_ok, ecommerce_checked_at, ecommerce_checked_by, ecommerce_checked_by_name, marketplace_ok, marketplace_checked_at, marketplace_checked_by, marketplace_checked_by_name')
+        .eq('review_date', todayStr);
+
+      if (error) {
+        const msg = String(error.message || '');
+        if (error.code === '42P01' || error.code === 'PGRST205' || msg.includes('wms_merchant_daily_reviews')) {
+          state.reviewsMigrationMissing = true;
+          state.dailyReviewsByKey = readFallbackReviewsFromStorage(todayStr);
+          state.reviewsDate = todayStr;
+          state.reviewsLoaded = true;
+          syncWmsMerchantPickerUI();
+          return state.dailyReviewsByKey;
+        }
+        throw error;
+      }
+
+      state.reviewsMigrationMissing = false;
+      const nextMap = new Map();
+      (data || []).forEach(row => {
+        if (!row?.comercio_key) return;
+        nextMap.set(normKey(row.comercio_key), {
+          ...row,
+          comercio_key: normKey(row.comercio_key),
+          ecommerce_ok: Boolean(row.ecommerce_ok),
+          marketplace_ok: Boolean(row.marketplace_ok)
+        });
+      });
+      state.dailyReviewsByKey = nextMap;
+      state.reviewsDate = todayStr;
+      state.reviewsLoaded = true;
+      syncWmsMerchantPickerUI();
+      return nextMap;
+    } catch (err) {
+      console.warn('[WMS Daily Reviews] Error cargando revisión diaria:', err);
+      return state.dailyReviewsByKey;
+    } finally {
+      state.reviewsLoadingPromise = null;
+    }
+  })();
+
+  return state.reviewsLoadingPromise;
+}
+
+export async function toggleMerchantDailyReview(comercioName, channel) {
+  const cleanName = String(comercioName || '').trim();
+  const k = normKey(cleanName);
+  if (!k || (channel !== 'ecommerce' && channel !== 'marketplace')) return;
+
+  const todayStr = getChileTodayDateStr();
+  if (state.reviewsDate && state.reviewsDate !== todayStr) {
+    state.dailyReviewsByKey = new Map();
+    state.reviewsDate = todayStr;
+  }
+
+  const prevRec = state.dailyReviewsByKey.get(k)
+    ? { ...state.dailyReviewsByKey.get(k) }
+    : getEmptyReviewRecord(cleanName, todayStr);
+
+  const nextVal = channel === 'ecommerce' ? !prevRec.ecommerce_ok : !prevRec.marketplace_ok;
+  const nowIso = new Date().toISOString();
+  const meId = getCurrentAdminUserId();
+  const meName = getCurrentAdminDisplayName();
+
+  const nextRec = {
+    ...prevRec,
+    review_date: todayStr,
+    comercio_key: k,
+    comercio: prevRec.comercio || cleanName,
+    updated_at: nowIso
+  };
+
+  if (channel === 'ecommerce') {
+    nextRec.ecommerce_ok = nextVal;
+    nextRec.ecommerce_checked_at = nextVal ? nowIso : null;
+    nextRec.ecommerce_checked_by = nextVal ? meId : null;
+    nextRec.ecommerce_checked_by_name = nextVal ? meName : null;
+  } else {
+    nextRec.marketplace_ok = nextVal;
+    nextRec.marketplace_checked_at = nextVal ? nowIso : null;
+    nextRec.marketplace_checked_by = nextVal ? meId : null;
+    nextRec.marketplace_checked_by_name = nextVal ? meName : null;
+  }
+
+  // Actualización optimista inmediata
+  state.dailyReviewsByKey.set(k, nextRec);
+  state.reviewsDate = todayStr;
+  syncWmsMerchantPickerUI();
+
+  if (state.reviewsMigrationMissing) {
+    writeFallbackReviewsToStorage(todayStr);
+    return nextRec;
+  }
+
+  try {
+    const { error } = await supabase
+      .from('wms_merchant_daily_reviews')
+      .upsert(nextRec, { onConflict: 'review_date,comercio_key' });
+
+    if (error) {
+      const msg = String(error.message || '');
+      if (error.code === '42P01' || error.code === 'PGRST205' || msg.includes('wms_merchant_daily_reviews')) {
+        state.reviewsMigrationMissing = true;
+        writeFallbackReviewsToStorage(todayStr);
+        return nextRec;
+      }
+      throw error;
+    }
+    return nextRec;
+  } catch (err) {
+    console.error('[WMS Daily Reviews] Error guardando check:', err);
+    // Revertir cambio optimista
+    state.dailyReviewsByKey.set(k, prevRec);
+    syncWmsMerchantPickerUI();
+    if (window.Swal) {
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'error',
+        title: 'No se pudo guardar el check de revisión',
+        showConfirmButton: false,
+        timer: 2600
+      });
+    }
+    return prevRec;
+  }
+}
+
+export async function resetWmsDailyReviews(scope = 'all') {
+  const todayStr = getChileTodayDateStr();
+  const meId = getCurrentAdminUserId();
+  let keysToClear = [];
+
+  if (scope === 'mine' && meId) {
+    state.dailyReviewsByKey.forEach((rec, k) => {
+      if (getMerchantAssignedUserId(rec.comercio || k) === meId) {
+        keysToClear.push(k);
+      }
+    });
+  } else {
+    keysToClear = Array.from(state.dailyReviewsByKey.keys());
+  }
+
+  if (keysToClear.length === 0) {
+    syncWmsMerchantPickerUI();
+    return 0;
+  }
+
+  const backup = new Map(state.dailyReviewsByKey);
+  keysToClear.forEach(k => state.dailyReviewsByKey.delete(k));
+  syncWmsMerchantPickerUI();
+
+  if (state.reviewsMigrationMissing) {
+    writeFallbackReviewsToStorage(todayStr);
+    return keysToClear.length;
+  }
+
+  try {
+    let q = supabase
+      .from('wms_merchant_daily_reviews')
+      .delete()
+      .eq('review_date', todayStr);
+    if (scope === 'mine' && meId) {
+      q = q.in('comercio_key', keysToClear);
+    }
+    const { error } = await q;
+    if (error) throw error;
+    return keysToClear.length;
+  } catch (err) {
+    console.error('[WMS Daily Reviews] Error limpiando checks de hoy:', err);
+    state.dailyReviewsByKey = backup;
+    syncWmsMerchantPickerUI();
+    if (window.Swal) {
+      Swal.fire('Error', 'No se pudieron limpiar los checks de hoy: ' + err.message, 'error');
+    }
+    return 0;
+  }
 }
 
 export async function saveMerchantAssignedUsers(commerceNames, assignedUserId) {
@@ -612,7 +953,7 @@ function ensureStyles() {
     .wms-mp-popover {
       position: fixed;
       z-index: 10050;
-      width: 396px;
+      width: 468px;
       max-width: calc(100vw - 20px);
       background: var(--color-surface, #ffffff);
       border: 1px solid var(--color-border, #d1d5db);
@@ -868,6 +1209,185 @@ function ensureStyles() {
       background: rgba(94, 23, 235, 0.12);
       font-weight: 700;
     }
+    .wms-mp-item.is-reviewed {
+      background: rgba(16, 185, 129, 0.065);
+    }
+    .wms-mp-item.is-reviewed:hover {
+      background: rgba(16, 185, 129, 0.12);
+    }
+    .wms-mp-item.is-reviewed.is-selected {
+      background: rgba(16, 185, 129, 0.16);
+    }
+
+    /* Barra de revisión diaria (EC / MK) dentro del popover */
+    .wms-mp-rev-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.4rem;
+      padding-top: 0.38rem;
+      border-top: 1px dashed var(--color-border, #cbd5e1);
+      font-size: 0.69rem;
+      color: var(--color-text-muted, #64748b);
+      flex-wrap: wrap;
+    }
+    .wms-mp-rev-progress {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      font-weight: 700;
+      color: var(--color-text-main, #0f172a);
+    }
+    .wms-mp-rev-progress-pill {
+      background: rgba(16, 185, 129, 0.13);
+      color: #059669;
+      border: 1px solid rgba(16, 185, 129, 0.32);
+      border-radius: 99px;
+      padding: 0.06rem 0.42rem;
+      font-size: 0.66rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+    .wms-mp-rev-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+    }
+    .wms-mp-pending-btn {
+      border: 1px solid var(--color-border, #cbd5e1);
+      background: var(--color-surface, #ffffff);
+      color: var(--color-text-muted, #64748b);
+      border-radius: 99px;
+      padding: 0.14rem 0.48rem;
+      font-size: 0.67rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.22rem;
+      transition: all 0.14s;
+    }
+    .wms-mp-pending-btn:hover {
+      border-color: #f59e0b;
+      color: #b45309;
+    }
+    .wms-mp-pending-btn.is-active {
+      background: #f59e0b;
+      border-color: #d97706;
+      color: #ffffff;
+    }
+    .wms-mp-reset-rev-btn {
+      border: none;
+      background: transparent;
+      color: var(--color-text-muted, #64748b);
+      border-radius: 4px;
+      padding: 0.14rem 0.36rem;
+      font-size: 0.67rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.18rem;
+      transition: color 0.14s, background 0.14s;
+    }
+    .wms-mp-reset-rev-btn:hover {
+      color: #dc2626;
+      background: rgba(239, 68, 68, 0.08);
+    }
+
+    /* Checkboxes compactos EC (Ecommerce) y MK (Marketplace) */
+    .wms-mp-rev-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.24rem;
+      flex-shrink: 0;
+    }
+    .wms-mp-rev-chk {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.2rem;
+      padding: 0.12rem 0.34rem;
+      border-radius: 5px;
+      border: 1px solid var(--color-border, #cbd5e1);
+      background: var(--color-surface, #ffffff);
+      color: var(--color-text-main, #334155);
+      font-size: 0.63rem;
+      font-weight: 800;
+      line-height: 1.15;
+      letter-spacing: 0.01em;
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.12s ease;
+      white-space: nowrap;
+    }
+    .wms-mp-rev-chk:hover {
+      border-color: #10b981;
+      color: #059669;
+      transform: translateY(-0.5px);
+    }
+    .wms-mp-rev-chk-box {
+      width: 11px;
+      height: 11px;
+      border-radius: 3px;
+      border: 1.5px solid currentColor;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.62rem;
+      flex-shrink: 0;
+      opacity: 0.72;
+    }
+    .wms-mp-rev-chk.is-dimmed {
+      opacity: 0.42;
+      border-style: dashed;
+    }
+    .wms-mp-rev-chk.is-dimmed:hover {
+      opacity: 0.9;
+      border-style: solid;
+    }
+    .wms-mp-rev-chk.is-checked {
+      background: #10b981 !important;
+      border-color: #059669 !important;
+      border-style: solid !important;
+      color: #ffffff !important;
+      opacity: 1 !important;
+      box-shadow: 0 1px 3px rgba(16, 185, 129, 0.3);
+    }
+    .wms-mp-rev-chk.is-checked .wms-mp-rev-chk-box {
+      border-color: #ffffff;
+      background: rgba(255, 255, 255, 0.22);
+      opacity: 1;
+    }
+    .wms-mp-rev-chk--trigger {
+      padding: 0.09rem 0.28rem;
+      font-size: 0.61rem;
+      height: 20px;
+      box-sizing: border-box;
+    }
+    [data-theme="dark"] .wms-mp-rev-chk,
+    html[data-theme="dark"] .wms-mp-rev-chk {
+      background: #1e293b;
+      border-color: #475569;
+      color: #cbd5e1;
+    }
+    [data-theme="dark"] .wms-mp-pending-btn,
+    html[data-theme="dark"] .wms-mp-pending-btn {
+      background: #1e293b;
+      border-color: #334155;
+      color: #cbd5e1;
+    }
+    .wms-mp-group-progress {
+      font-size: 0.62rem;
+      font-weight: 700;
+      opacity: 0.85;
+      margin-left: 0.25rem;
+      text-transform: none;
+      letter-spacing: 0;
+      padding: 0.05rem 0.36rem;
+      border-radius: 99px;
+      background: rgba(16, 185, 129, 0.14);
+      color: #059669;
+    }
     .wms-mp-item-left {
       display: flex;
       align-items: center;
@@ -1076,6 +1596,8 @@ export function renderAdminUserBadgeHtml(userOrId, options = {}) {
 
 function getOrderCountsByMerchant() {
   const counts = new Map();
+  const ecCounts = new Map();
+  const mkCounts = new Map();
   const displayNames = new Map();
   (window.loadedOrders || []).forEach(o => {
     if (!o?.comercio) return;
@@ -1083,13 +1605,56 @@ function getOrderCountsByMerchant() {
     if (!clean) return;
     const k = normKey(clean);
     counts.set(k, (counts.get(k) || 0) + 1);
+    if (isMarketplaceOrder(o)) {
+      mkCounts.set(k, (mkCounts.get(k) || 0) + 1);
+    } else {
+      ecCounts.set(k, (ecCounts.get(k) || 0) + 1);
+    }
     if (!displayNames.has(k)) displayNames.set(k, clean);
   });
-  return { counts, displayNames };
+  return { counts, ecCounts, mkCounts, displayNames };
+}
+
+function renderReviewCheckboxesHtml(comercioName, ecCount, mkCount, review, options = {}) {
+  const rev = review || getMerchantDailyReview(comercioName);
+  const isTrigger = !!options.compactTrigger;
+  const extraCls = isTrigger ? ' wms-mp-rev-chk--trigger' : '';
+
+  const buildBtn = (channel, shortLbl, fullLbl, checked, count, checkedBy, checkedAt) => {
+    const isDimmed = !checked && count === 0;
+    const timeStr = checkedAt ? formatChileTime(checkedAt) : '';
+    const title = checked
+      ? `${fullLbl} (${count} ped.) · Revisado ✓${checkedBy ? ' por ' + checkedBy : ''}${timeStr ? ' a las ' + timeStr : ''} · Clic para desmarcar`
+      : (count > 0
+          ? `${fullLbl} (${count} ped. en período) · Pendiente · Clic para marcar revisado`
+          : `${fullLbl} (0 ped. en período) · Clic para marcar revisado igualmente`);
+
+    return `
+      <span
+        role="checkbox"
+        aria-checked="${checked ? 'true' : 'false'}"
+        tabindex="0"
+        class="wms-mp-rev-chk${extraCls}${checked ? ' is-checked' : ''}${isDimmed ? ' is-dimmed' : ''}"
+        data-review-comercio="${escapeHtml(comercioName)}"
+        data-review-channel="${channel}"
+        title="${escapeHtml(title)}"
+      >
+        <span class="wms-mp-rev-chk-box">${checked ? '<i class="ri-check-line"></i>' : ''}</span>
+        <span>${shortLbl}</span>
+      </span>
+    `;
+  };
+
+  return `
+    <span class="wms-mp-rev-group">
+      ${buildBtn('ecommerce', 'EC', 'Ecommerce', rev.ecommerce_ok, ecCount, rev.ecommerce_checked_by_name, rev.ecommerce_checked_at)}
+      ${buildBtn('marketplace', 'MK', 'Marketplace', rev.marketplace_ok, mkCount, rev.marketplace_checked_by_name, rev.marketplace_checked_at)}
+    </span>
+  `;
 }
 
 function getMerchantEntriesForPicker() {
-  const { counts, displayNames } = getOrderCountsByMerchant();
+  const { counts, ecCounts, mkCounts, displayNames } = getOrderCountsByMerchant();
   const select = document.getElementById('filter-merchant');
   const currentMerchant = select?.value || '';
 
@@ -1099,6 +1664,8 @@ function getMerchantEntriesForPicker() {
     if (!displayNames.has(k)) {
       displayNames.set(k, currentMerchant);
       counts.set(k, 0);
+      ecCounts.set(k, 0);
+      mkCounts.set(k, 0);
     }
   }
 
@@ -1111,6 +1678,8 @@ function getMerchantEntriesForPicker() {
       if (!displayNames.has(k)) {
         displayNames.set(k, clean);
         counts.set(k, 0);
+        ecCounts.set(k, 0);
+        mkCounts.set(k, 0);
       }
     });
     state.catalogMerchants.filter(m => m.activo !== false).forEach(m => {
@@ -1118,6 +1687,8 @@ function getMerchantEntriesForPicker() {
       if (!displayNames.has(k)) {
         displayNames.set(k, m.nombre);
         counts.set(k, 0);
+        ecCounts.set(k, 0);
+        mkCounts.set(k, 0);
       }
     });
   }
@@ -1125,13 +1696,21 @@ function getMerchantEntriesForPicker() {
   const entries = [];
   displayNames.forEach((name, k) => {
     const user = getMerchantAssignedUser(name);
-    entries.push({
+    const ecCount = ecCounts.get(k) || 0;
+    const mkCount = mkCounts.get(k) || 0;
+    const review = getMerchantDailyReview(name);
+    const entry = {
       key: k,
       name,
       ordersCount: counts.get(k) || 0,
+      ecCount,
+      mkCount,
+      review,
       user,
       userId: user?.id || null
-    });
+    };
+    entry.isFullyReviewed = isMerchantFullyReviewed(entry);
+    entries.push(entry);
   });
 
   return entries;
@@ -1171,25 +1750,34 @@ export function initWmsMerchantPicker() {
     }
   }
 
-  // Crear o reutilizar trigger button
+  // Crear o reutilizar trigger (div role=button para permitir checkboxes EC/MK interactivos sin anidar <button>)
   let trigger = document.getElementById('wms-merchant-picker-trigger');
   if (!trigger) {
-    trigger = document.createElement('button');
-    trigger.type = 'button';
+    trigger = document.createElement('div');
     trigger.id = 'wms-merchant-picker-trigger';
     trigger.className = 'wms-mp-trigger';
+    trigger.setAttribute('role', 'button');
+    trigger.setAttribute('tabindex', '0');
     trigger.setAttribute('aria-haspopup', 'listbox');
     trigger.setAttribute('aria-expanded', 'false');
     select.parentNode.insertBefore(trigger, select.nextSibling);
 
     trigger.addEventListener('click', (e) => {
-      if (e.target.closest('.wms-mp-clear-btn')) return;
+      if (e.target.closest('.wms-mp-clear-btn') || e.target.closest('.wms-mp-rev-chk')) return;
       e.preventDefault();
       e.stopPropagation();
       if (state.popoverOpen) {
         closeMerchantPopover();
       } else {
         openMerchantPopover();
+      }
+    });
+    trigger.addEventListener('keydown', (e) => {
+      if (e.target.closest('.wms-mp-rev-chk') || e.target.closest('.wms-mp-clear-btn')) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        if (state.popoverOpen) closeMerchantPopover();
+        else openMerchantPopover();
       }
     });
   }
@@ -1222,7 +1810,28 @@ export function initWmsMerchantPicker() {
   // Cargar datos en segundo plano si aún no se han cargado
   if (!state.loaded) {
     loadWmsMerchantAssignments(false);
+  } else if (!state.reviewsLoaded) {
+    loadWmsDailyReviews(false);
   }
+}
+
+function bindReviewCheckboxesInContainer(container) {
+  if (!container) return;
+  container.querySelectorAll('.wms-mp-rev-chk').forEach(chk => {
+    const handleToggle = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const com = chk.getAttribute('data-review-comercio');
+      const ch = chk.getAttribute('data-review-channel');
+      if (com && ch) {
+        toggleMerchantDailyReview(com, ch);
+      }
+    };
+    chk.addEventListener('click', handleToggle);
+    chk.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') handleToggle(e);
+    });
+  });
 }
 
 export function syncWmsMerchantPickerUI() {
@@ -1236,27 +1845,31 @@ export function syncWmsMerchantPickerUI() {
 
   if (selectedMerchant) {
     const user = getMerchantAssignedUser(selectedMerchant);
+    const { ecCounts, mkCounts } = getOrderCountsByMerchant();
+    const k = normKey(selectedMerchant);
+    const ecCount = ecCounts.get(k) || 0;
+    const mkCount = mkCounts.get(k) || 0;
+    const rev = getMerchantDailyReview(selectedMerchant);
     const dotColor = user ? user.color : '#94a3b8';
-    const badgeHtml = user
-      ? `<span class="wms-user-pill" style="background: ${rgba(user.color, 0.14)}; color: ${user.color}; border-color: ${rgba(user.color, 0.32)}; padding: 0.06rem 0.34rem 0.06rem 0.18rem; font-size: 0.64rem; max-width: 92px;">
-           <span class="wms-user-pill-avatar" style="background: ${user.color}; width: 14px; height: 14px; font-size: 0.54rem;">${escapeHtml(user.initials)}</span>
-           <span class="wms-user-pill-name">${escapeHtml(user.shortName)}</span>
-         </span>`
+    const avatarHtml = user
+      ? `<span class="wms-user-pill-avatar" title="Asignado a ${escapeHtml(user.fullName)}" style="background: ${user.color}; width: 16px; height: 16px; font-size: 0.56rem;">${escapeHtml(user.initials)}</span>`
       : '';
+    const revChecksHtml = renderReviewCheckboxesHtml(selectedMerchant, ecCount, mkCount, rev, { compactTrigger: true });
 
     trigger.style.borderColor = user ? rgba(user.color, 0.55) : 'var(--color-primary, #5e17eb)';
     trigger.style.background = user ? rgba(user.color, 0.05) : 'rgba(94, 23, 235, 0.04)';
     trigger.title = user
-      ? `Comercio: ${selectedMerchant} · Asignado a ${user.fullName}`
-      : `Comercio: ${selectedMerchant} · Sin usuario asignado`;
+      ? `Comercio: ${selectedMerchant} · Asignado a ${user.fullName} · Marca EC/MK al terminar de revisar`
+      : `Comercio: ${selectedMerchant} · Sin usuario asignado · Marca EC/MK al terminar de revisar`;
 
     trigger.innerHTML = `
       <span class="wms-mp-trigger-main">
         <span class="wms-mp-item-dot" style="background: ${dotColor};"></span>
         <span class="wms-mp-trigger-text is-active">${escapeHtml(selectedMerchant)}</span>
-        ${badgeHtml}
+        ${avatarHtml}
       </span>
       <span class="wms-mp-trigger-actions">
+        ${revChecksHtml}
         <span class="wms-mp-clear-btn" role="button" tabindex="0" title="Quitar filtro de comercio">&times;</span>
         <i class="ri-arrow-down-s-line wms-mp-chevron"></i>
       </span>
@@ -1281,7 +1894,9 @@ export function syncWmsMerchantPickerUI() {
     } else {
       const user = getAdminUserMeta(activeUserFilter);
       const isMe = Boolean(meId && activeUserFilter === meId);
-      const cnt = entries.filter(e => e.userId === activeUserFilter).length;
+      const userEntries = entries.filter(e => e.userId === activeUserFilter);
+      const cnt = userEntries.length;
+      const revCnt = userEntries.filter(e => e.isFullyReviewed).length;
       const color = user?.color || '#5e17eb';
       const label = isMe
         ? `Mis comercios (${cnt})`
@@ -1289,11 +1904,12 @@ export function syncWmsMerchantPickerUI() {
 
       trigger.style.borderColor = rgba(color, 0.65);
       trigger.style.background = rgba(color, 0.08);
-      trigger.title = `Mostrando pedidos de la cartera de ${user?.fullName || 'Usuario'} (${cnt} comercios en este período)`;
+      trigger.title = `Mostrando pedidos de la cartera de ${user?.fullName || 'Usuario'} (${cnt} comercios · ${revCnt} revisados hoy)`;
       trigger.innerHTML = `
         <span class="wms-mp-trigger-main">
           <span class="wms-user-pill-avatar" style="background: ${color}; width: 17px; height: 17px; font-size: 0.58rem;">${escapeHtml(user?.initials || 'US')}</span>
           <span class="wms-mp-trigger-text is-active" style="color: ${color};">${isMe ? '★ ' : ''}${escapeHtml(label)}</span>
+          ${revCnt > 0 ? `<span class="wms-mp-rev-progress-pill" title="${revCnt} de ${cnt} comercios revisados hoy">${revCnt}/${cnt} ✓</span>` : ''}
         </span>
         <span class="wms-mp-trigger-actions">
           <span class="wms-mp-clear-btn" role="button" tabindex="0" title="Mostrar todos los comercios">&times;</span>
@@ -1314,6 +1930,8 @@ export function syncWmsMerchantPickerUI() {
       </span>
     `;
   }
+
+  bindReviewCheckboxesInContainer(trigger);
 
   const clearBtn = trigger.querySelector('.wms-mp-clear-btn');
   if (clearBtn) {
@@ -1385,9 +2003,13 @@ function openMerchantPopover() {
   renderMerchantPopoverContent();
   positionMerchantPopover();
 
-  // Cargar/refrescar silenciosamente si aún no se cargaron las asignaciones
+  // Cargar asignaciones si faltan y sincronizar silenciosamente los checks diarios compartidos de hoy
   if (!state.loaded) {
     loadWmsMerchantAssignments(false).then(() => {
+      if (state.popoverOpen) renderMerchantPopoverContent();
+    });
+  } else {
+    loadWmsDailyReviews(true).then(() => {
       if (state.popoverOpen) renderMerchantPopoverContent();
     });
   }
@@ -1415,7 +2037,7 @@ function positionMerchantPopover() {
   if (!trigger || !pop) return;
 
   const rect = trigger.getBoundingClientRect();
-  const popW = Math.min(396, window.innerWidth - 20);
+  const popW = Math.min(468, window.innerWidth - 20);
   pop.style.width = `${popW}px`;
 
   let left = rect.left;
@@ -1427,7 +2049,7 @@ function positionMerchantPopover() {
   const spaceAbove = rect.top - 12;
   let top = rect.bottom + 4;
   if (spaceBelow < 280 && spaceAbove > spaceBelow) {
-    const estH = Math.min(pop.offsetHeight || 420, spaceAbove);
+    const estH = Math.min(pop.offsetHeight || 440, spaceAbove);
     top = Math.max(10, rect.top - estH - 4);
   }
 
@@ -1439,23 +2061,31 @@ function renderMerchantPopoverContent() {
   const pop = document.getElementById('wms-merchant-picker-popover');
   if (!pop) return;
 
+  const prevScrollTop = pop.querySelector('.wms-mp-list')?.scrollTop || 0;
   const select = document.getElementById('filter-merchant');
   const selectedMerchant = select?.value || '';
   const activeUserFilter = selectedMerchant ? '' : (window.wmsAssignedUserFilter || '');
   const meId = getCurrentAdminUserId();
   const entries = getMerchantEntriesForPicker();
   const query = (state.popoverSearch || '').trim().toLowerCase();
+  const todayStr = getChileTodayDateStr();
+  const shortToday = formatShortChileDate(todayStr);
 
-  // Contar comercios en el período por usuario
+  // Contar comercios y avance de revisión en el período
   const countByUid = new Map();
   let unassignedCnt = 0;
+  let totalReviewedCount = 0;
+  let anyCheckMarkedToday = false;
   entries.forEach(e => {
     if (e.userId) {
       countByUid.set(e.userId, (countByUid.get(e.userId) || 0) + 1);
     } else {
       unassignedCnt++;
     }
+    if (e.isFullyReviewed) totalReviewedCount++;
+    if (e.review?.ecommerce_ok || e.review?.marketplace_ok) anyCheckMarkedToday = true;
   });
+  const pendingTotalCount = Math.max(0, entries.length - totalReviewedCount);
 
   // Chips de filtro rápido por usuario (Todos + Mis comercios + otros usuarios con comercios + Sin asignar)
   const meUser = meId ? getAdminUserMeta(meId) : null;
@@ -1504,8 +2134,8 @@ function renderMerchantPopoverContent() {
     `;
   }
 
-  // Filtrar lista por búsqueda (nombre comercio o nombre/email de usuario asignado)
-  const filteredEntries = query
+  // Filtrar lista por búsqueda y filtro "Solo pendientes"
+  let filteredEntries = query
     ? entries.filter(e => {
         if (e.name.toLowerCase().includes(query)) return true;
         if (e.user) {
@@ -1519,49 +2149,61 @@ function renderMerchantPopoverContent() {
       })
     : entries.slice();
 
+  if (state.onlyPendingFilter) {
+    filteredEntries = filteredEntries.filter(e => !e.isFullyReviewed);
+  }
+
   // Construir filas según modo de ordenamiento
   let listHtml = '';
 
-  // Opción superior "Todos los comercios" si no hay búsqueda activa
-  if (!query) {
+  // Opción superior "Todos los comercios" si no hay búsqueda activa ni modo solo pendientes
+  if (!query && !state.onlyPendingFilter) {
     const isAllSel = !selectedMerchant && !activeUserFilter;
     listHtml += `
-      <button type="button" class="wms-mp-item ${isAllSel ? 'is-selected' : ''}" data-pick-merchant="">
+      <div role="option" tabindex="0" class="wms-mp-item ${isAllSel ? 'is-selected' : ''}" data-pick-merchant="">
         <span class="wms-mp-item-left">
           <i class="ri-apps-2-line" style="font-size: 0.88rem; color: var(--color-primary, #5e17eb);"></i>
           <span class="wms-mp-item-name">Todos los comercios</span>
           <span class="wms-mp-item-orders">${entries.length}</span>
         </span>
         <span class="wms-mp-item-right">
+          <span style="font-size: 0.62rem; font-weight: 700; color: var(--color-text-muted); letter-spacing: 0.02em;" title="EC = Ecommerce revisado · MK = Marketplace revisado">EC · MK</span>
           ${isAllSel ? '<i class="ri-check-line" style="color: var(--color-primary, #5e17eb); font-weight: 700;"></i>' : ''}
         </span>
-      </button>
+      </div>
     `;
   }
 
   const renderMerchantItem = (e) => {
     const isSel = selectedMerchant && normKey(selectedMerchant) === e.key;
     const dotColor = e.user ? e.user.color : '#cbd5e1';
+    const revHtml = renderReviewCheckboxesHtml(e.name, e.ecCount, e.mkCount, e.review, { compactTrigger: false });
+    const countTip = `${e.ordersCount} pedido(s) en el período (EC: ${e.ecCount} · MK: ${e.mkCount})`;
     return `
-      <button type="button" class="wms-mp-item ${isSel ? 'is-selected' : ''}" data-pick-merchant="${escapeHtml(e.name)}">
+      <div role="option" tabindex="0" class="wms-mp-item${isSel ? ' is-selected' : ''}${e.isFullyReviewed ? ' is-reviewed' : ''}" data-pick-merchant="${escapeHtml(e.name)}">
         <span class="wms-mp-item-left">
-          <span class="wms-mp-item-dot" style="background: ${dotColor};"></span>
+          <span class="wms-mp-item-dot" style="background: ${e.isFullyReviewed ? '#10b981' : dotColor};"></span>
           <span class="wms-mp-item-name" title="${escapeHtml(e.name)}">${escapeHtml(e.name)}</span>
-          ${e.ordersCount > 0 ? `<span class="wms-mp-item-orders" title="${e.ordersCount} pedido(s) en el período">${e.ordersCount}</span>` : ''}
+          ${e.ordersCount > 0 ? `<span class="wms-mp-item-orders" title="${escapeHtml(countTip)}">${e.ordersCount}</span>` : ''}
         </span>
         <span class="wms-mp-item-right">
+          ${revHtml}
           ${e.user ? renderAdminUserBadgeHtml(e.user, { compact: true }) : ''}
           ${isSel ? '<i class="ri-check-line" style="color: var(--color-primary, #5e17eb); font-weight: 700;"></i>' : ''}
         </span>
-      </button>
+      </div>
     `;
   };
 
   if (filteredEntries.length === 0) {
+    const emptyMsg = state.onlyPendingFilter && !query
+      ? '¡Excelente! Todos los comercios ya están marcados como revisados hoy.'
+      : `No se encontraron comercios ni usuarios para "${escapeHtml(state.popoverSearch)}".`;
+    const emptyIcon = state.onlyPendingFilter && !query ? 'ri-checkbox-circle-line' : 'ri-search-eye-line';
     listHtml += `
       <div style="padding: 1.5rem 1rem; text-align: center; color: var(--color-text-muted); font-size: 0.78rem;">
-        <i class="ri-search-eye-line" style="font-size: 1.3rem; display: block; margin-bottom: 0.25rem; opacity: 0.6;"></i>
-        No se encontraron comercios ni usuarios para "${escapeHtml(state.popoverSearch)}".
+        <i class="${emptyIcon}" style="font-size: 1.35rem; display: block; margin-bottom: 0.25rem; opacity: 0.65; ${state.onlyPendingFilter && !query ? 'color: #10b981;' : ''}"></i>
+        ${emptyMsg}
       </div>
     `;
   } else if (state.sortMode === 'az') {
@@ -1603,12 +2245,15 @@ function renderMerchantPopoverContent() {
       const hdrTitle = g.isUnassigned
         ? 'Sin usuario asignado'
         : (g.isMe ? `★ Mis comercios · ${g.user.fullName}` : g.user.fullName);
+      const allGroupEntries = entries.filter(x => (x.userId || '__UNASSIGNED__') === g.key);
+      const groupRevCount = allGroupEntries.filter(x => x.isFullyReviewed).length;
 
       listHtml += `
         <div class="wms-mp-group-hdr" style="color: ${hdrColor}; ${hdrBg}">
           <span style="display: inline-flex; align-items: center; gap: 0.35rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
             ${g.user ? `<span class="wms-user-pill-avatar" style="background: ${g.user.color}; width: 15px; height: 15px; font-size: 0.54rem;">${escapeHtml(g.user.initials)}</span>` : '<i class="ri-user-unfollow-line"></i>'}
             <span style="overflow: hidden; text-overflow: ellipsis;">${escapeHtml(hdrTitle)} (${g.items.length})</span>
+            ${groupRevCount > 0 ? `<span class="wms-mp-group-progress" title="${groupRevCount} de ${allGroupEntries.length} comercios revisados hoy">${groupRevCount}/${allGroupEntries.length} ✓</span>` : ''}
           </span>
           <button type="button" class="wms-mp-group-filter-btn" data-group-filter="${escapeHtml(g.key)}" title="Ver todos los pedidos de este grupo">
             Filtrar grupo
@@ -1648,6 +2293,25 @@ function renderMerchantPopoverContent() {
           </button>
         </div>
       </div>
+      <div class="wms-mp-rev-bar">
+        <span class="wms-mp-rev-progress" title="Check diario compartido (EC = Ecommerce · MK = Marketplace). Se reinicia automáticamente cada día.">
+          <i class="ri-checkbox-multiple-line" style="color: #10b981; font-size: 0.85rem;"></i>
+          <span>Revisión hoy (${escapeHtml(shortToday)}):</span>
+          <span class="wms-mp-rev-progress-pill">${totalReviewedCount}/${entries.length}</span>
+        </span>
+        <span class="wms-mp-rev-actions">
+          <button type="button" class="wms-mp-pending-btn ${state.onlyPendingFilter ? 'is-active' : ''}" id="btn-mp-toggle-pending" title="Mostrar solo comercios que aún faltan por revisar hoy">
+            <i class="ri-filter-3-line"></i>
+            <span>Pendientes (${pendingTotalCount})</span>
+          </button>
+          ${anyCheckMarkedToday ? `
+            <button type="button" class="wms-mp-reset-rev-btn" id="btn-mp-reset-today-reviews" title="Reiniciar los checks de revisión marcados hoy">
+              <i class="ri-refresh-line"></i>
+              <span>Limpiar</span>
+            </button>
+          ` : ''}
+        </span>
+      </div>
     </div>
     <div class="wms-mp-list">
       ${listHtml}
@@ -1659,6 +2323,12 @@ function renderMerchantPopoverContent() {
       </button>
     </div>
   `;
+
+  // Restaurar posición de scroll al marcar checks EC/MK
+  const listEl = pop.querySelector('.wms-mp-list');
+  if (listEl && prevScrollTop > 0) {
+    listEl.scrollTop = prevScrollTop;
+  }
 
   // Listeners dentro del popover
   const searchEl = pop.querySelector('.wms-mp-search-input');
@@ -1720,6 +2390,38 @@ function renderMerchantPopoverContent() {
     });
   });
 
+  pop.querySelector('#btn-mp-toggle-pending')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    state.onlyPendingFilter = !state.onlyPendingFilter;
+    renderMerchantPopoverContent();
+  });
+
+  pop.querySelector('#btn-mp-reset-today-reviews')?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const myCount = meId ? entries.filter(x => x.userId === meId && (x.review?.ecommerce_ok || x.review?.marketplace_ok)).length : 0;
+    if (window.Swal) {
+      const res = await Swal.fire({
+        title: `¿Limpiar checks de hoy (${shortToday})?`,
+        text: 'Podrás volver a marcar EC (Ecommerce) y MK (Marketplace) conforme revises cada comercio.',
+        icon: 'question',
+        showCancelButton: true,
+        showDenyButton: myCount > 0,
+        confirmButtonText: myCount > 0 ? `Solo mis comercios (${myCount})` : 'Limpiar todos',
+        denyButtonText: 'Limpiar todos',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#5e17eb',
+        denyButtonColor: '#ef4444'
+      });
+      if (res.isConfirmed) {
+        await resetWmsDailyReviews(myCount > 0 ? 'mine' : 'all');
+      } else if (res.isDenied) {
+        await resetWmsDailyReviews('all');
+      }
+    } else if (confirm(`¿Limpiar todos los checks de revisión de hoy (${shortToday})?`)) {
+      await resetWmsDailyReviews('all');
+    }
+  });
+
   pop.querySelectorAll('.wms-mp-group-filter-btn').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1728,11 +2430,22 @@ function renderMerchantPopoverContent() {
     });
   });
 
-  pop.querySelectorAll('.wms-mp-item').forEach(btn => {
-    btn.addEventListener('click', (e) => {
+  bindReviewCheckboxesInContainer(pop);
+
+  pop.querySelectorAll('.wms-mp-item').forEach(row => {
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('.wms-mp-rev-chk')) return;
       e.stopPropagation();
-      const val = btn.getAttribute('data-pick-merchant') || '';
+      const val = row.getAttribute('data-pick-merchant') || '';
       applyPickerSelection({ merchant: val, userFilter: '' });
+    });
+    row.addEventListener('keydown', (e) => {
+      if (e.target.closest('.wms-mp-rev-chk')) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        const val = row.getAttribute('data-pick-merchant') || '';
+        applyPickerSelection({ merchant: val, userFilter: '' });
+      }
     });
   });
 
@@ -2387,6 +3100,10 @@ export async function openBulkAssignMerchantUserModalFromTable() {
 // ============================================================================
 
 window.loadWmsMerchantAssignments = loadWmsMerchantAssignments;
+window.loadWmsDailyReviews = loadWmsDailyReviews;
+window.getMerchantDailyReview = getMerchantDailyReview;
+window.toggleMerchantDailyReview = toggleMerchantDailyReview;
+window.resetWmsDailyReviews = resetWmsDailyReviews;
 window.initWmsMerchantPicker = initWmsMerchantPicker;
 window.syncWmsMerchantPickerUI = syncWmsMerchantPickerUI;
 window.openWmsMerchantAssignmentsModal = openWmsMerchantAssignmentsModal;
