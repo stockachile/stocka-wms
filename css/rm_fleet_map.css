@@ -1,0 +1,643 @@
+/* css/rm_fleet_map.css - Mapa Interactivo Flota Propia RM & Simulador de Vehículos (WMS STOCKA) */
+
+.rm-fleet-root {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  animation: fadeIn 0.2s ease;
+}
+
+/* Barra superior de controles */
+.rm-fleet-toolbar {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: 0.7rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.rm-fleet-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.rm-fleet-group {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.rm-fleet-segmented {
+  display: inline-flex;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 0.14rem;
+  gap: 0.14rem;
+  flex-wrap: wrap;
+}
+
+.rm-fleet-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 0.28rem 0.62rem;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  font-family: inherit;
+  white-space: nowrap;
+}
+
+.rm-fleet-seg-btn:hover {
+  color: var(--color-text-main);
+  background: rgba(99, 102, 241, 0.06);
+}
+
+.rm-fleet-seg-btn.active {
+  background: var(--color-primary);
+  color: #ffffff;
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.rm-fleet-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text-main);
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 0.3rem 0.65rem;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  font-family: inherit;
+  white-space: nowrap;
+}
+
+.rm-fleet-chip-btn:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.rm-fleet-chip-btn.active {
+  background: rgba(79, 70, 229, 0.12);
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.rm-fleet-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: 1px solid var(--color-primary);
+  background: var(--color-primary);
+  color: #ffffff;
+  font-size: 0.77rem;
+  font-weight: 700;
+  padding: 0.34rem 0.78rem;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.1s ease;
+  font-family: inherit;
+  white-space: nowrap;
+}
+
+.rm-fleet-btn-primary:hover {
+  opacity: 0.92;
+}
+
+.rm-fleet-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.rm-fleet-date-input {
+  height: 30px;
+  padding: 0 0.45rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-main);
+  font-size: 0.75rem;
+  font-family: inherit;
+}
+
+.rm-fleet-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  user-select: none;
+  padding: 0.18rem 0.4rem;
+  border-radius: var(--radius-sm);
+}
+
+.rm-fleet-check:hover {
+  color: var(--color-text-main);
+}
+
+.rm-fleet-check input {
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
+/* Barra de estado / alertas informativas */
+.rm-fleet-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+  padding-top: 0.45rem;
+  border-top: 1px dashed var(--color-border);
+}
+
+.rm-fleet-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.16rem 0.5rem;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text-main);
+}
+
+.rm-fleet-pill.warn {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #d97706;
+}
+
+.rm-fleet-pill.info {
+  background: rgba(59, 130, 246, 0.1);
+  border-color: rgba(59, 130, 246, 0.28);
+  color: #2563eb;
+}
+
+.rm-fleet-pill.ok {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.32);
+  color: #059669;
+}
+
+/* Grid principal: Mapa GPS (izquierda) + Panel Vehículos (derecha) */
+.rm-fleet-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(320px, 1fr);
+  gap: 0.75rem;
+  align-items: stretch;
+}
+
+@media (max-width: 1080px) {
+  .rm-fleet-main-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Contenedor del mapa Canvas */
+.rm-fleet-map-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 470px;
+}
+
+.rm-fleet-map-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.85rem;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg);
+  flex-wrap: wrap;
+}
+
+.rm-fleet-brush-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+
+.rm-fleet-brush-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.22rem 0.55rem;
+  border-radius: 9999px;
+  border: 1.5px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  font-family: inherit;
+}
+
+.rm-fleet-brush-btn:hover {
+  color: var(--color-text-main);
+}
+
+.rm-fleet-brush-btn.active {
+  color: var(--color-text-main);
+  box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.22);
+}
+
+.rm-fleet-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.rm-fleet-canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 415px;
+  background: var(--color-surface);
+}
+
+.rm-fleet-canvas-wrap canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: crosshair;
+}
+
+.rm-fleet-map-legend {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  font-size: 0.71rem;
+  color: var(--color-text-muted);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 0.28rem 0.6rem;
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+}
+
+.rm-fleet-map-zoom {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.rm-fleet-zoom-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-main);
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow-sm);
+}
+
+.rm-fleet-zoom-btn:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.rm-fleet-tooltip {
+  position: absolute;
+  z-index: 25;
+  pointer-events: none;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  padding: 0.5rem 0.68rem;
+  font-size: 0.76rem;
+  line-height: 1.35;
+  min-width: 185px;
+  max-width: 250px;
+  color: var(--color-text-main);
+}
+
+.rm-fleet-loading-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.25);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 20;
+}
+
+.rm-fleet-loading-pill {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 9999px;
+  padding: 0.45rem 0.9rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--color-text-main);
+  box-shadow: var(--shadow-md);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+/* Panel derecho: Tarjetas de Vehículos + KPIs */
+.rm-fleet-side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.rm-fleet-kpis-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.rm-fleet-kpi-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 0.55rem 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.rm-fleet-kpi-label {
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.rm-fleet-kpi-val {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--color-text-main);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.rm-fleet-kpi-sub {
+  font-size: 0.69rem;
+  color: var(--color-text-muted);
+}
+
+.rm-fleet-veh-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  flex: 1;
+}
+
+.rm-fleet-veh-card {
+  background: var(--color-surface);
+  border: 1.5px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: 0.68rem 0.82rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.rm-fleet-veh-card:hover {
+  border-color: var(--color-primary);
+}
+
+.rm-fleet-veh-card.selected-brush {
+  box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.22);
+}
+
+.rm-fleet-veh-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.rm-fleet-veh-title {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--color-text-main);
+}
+
+.rm-fleet-veh-load {
+  font-size: 0.92rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-main);
+}
+
+.rm-fleet-bar-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  overflow: hidden;
+  position: relative;
+}
+
+.rm-fleet-bar-fill {
+  height: 100%;
+  border-radius: 9999px;
+  transition: width 0.22s ease;
+}
+
+.rm-fleet-veh-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+  flex-wrap: wrap;
+}
+
+.rm-fleet-veh-communes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.24rem;
+}
+
+.rm-fleet-com-tag {
+  font-size: 0.69rem;
+  font-weight: 600;
+  padding: 0.1rem 0.42rem;
+  border-radius: 5px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-main);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+}
+
+.rm-fleet-com-tag .rm-com-remove {
+  opacity: 0.55;
+  cursor: pointer;
+  font-size: 0.76rem;
+  line-height: 1;
+}
+
+.rm-fleet-com-tag .rm-com-remove:hover {
+  opacity: 1;
+  color: #ef4444;
+}
+
+/* Tabla de 36 comunas RM */
+.rm-fleet-table-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.rm-fleet-table-head {
+  padding: 0.6rem 0.9rem;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.rm-fleet-table-wrap {
+  overflow-x: auto;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.rm-fleet-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.79rem;
+}
+
+.rm-fleet-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--color-bg);
+  color: var(--color-text-muted);
+  font-size: 0.71rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  padding: 0.52rem 0.65rem;
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.rm-fleet-table th.num,
+.rm-fleet-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.rm-fleet-table td {
+  padding: 0.44rem 0.65rem;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-main);
+  vertical-align: middle;
+}
+
+.rm-fleet-table tbody tr:hover {
+  background: rgba(99, 102, 241, 0.05);
+}
+
+.rm-fleet-table tbody tr.is-highlighted {
+  background: rgba(99, 102, 241, 0.11);
+}
+
+.rm-fleet-assign-select {
+  height: 26px;
+  padding: 0 0.4rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text-main);
+  font-size: 0.74rem;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.rm-fleet-search {
+  height: 30px;
+  padding: 0 0.6rem 0 1.8rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text-main);
+  font-size: 0.76rem;
+  width: 210px;
+  font-family: inherit;
+}
+
+.rm-fleet-spin {
+  display: inline-block;
+  animation: rmFleetSpin 0.9s linear infinite;
+}
+
+@keyframes rmFleetSpin {
+  to { transform: rotate(360deg); }
+}

@@ -260,6 +260,8 @@
               
               const badge = document.getElementById('agendas-stk-badge');
               if (badge) badge.textContent = `${keys.length}/36`;
+              const rmFleetBadge = document.getElementById('rm-fleet-tab-badge');
+              if (rmFleetBadge) rmFleetBadge.textContent = keys.length > 0 ? `${keys.length}/36 STK` : '36 RM';
               
               if (typeof refreshTableBodyOnly === 'function') {
                 refreshTableBodyOnly();
@@ -2612,6 +2614,8 @@
 
         const badge = document.getElementById('agendas-stk-badge');
         if (badge) badge.textContent = `${selectedKeys.length}/36`;
+        const rmFleetBadge = document.getElementById('rm-fleet-tab-badge');
+        if (rmFleetBadge) rmFleetBadge.textContent = selectedKeys.length > 0 ? `${selectedKeys.length}/36 STK` : '36 RM';
 
         refreshTableBodyOnly();
 

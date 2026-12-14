@@ -18078,6 +18078,11 @@ async function renderAdminOrders() {
             <span>Gestión de Agendas</span>
             <span class="tab-badge" id="agendas-tab-count">${typeof window.getEligibleAgendasCount === 'function' ? window.getEligibleAgendasCount() : (window.loadedOrders || []).filter(o => !o._isOverdueBacklog && !['despachado','cancelado','entregado','retirado','archivado'].includes((o.status||'').toLowerCase()) && !['Despachado','Cancelado','Archivado'].includes(o.estado_wms)).length}</span>
           </button>
+          <button type="button" id="btn-subnav-rm-fleet-map" class="orders-subnav-tab" onclick="window.switchOrdersSubView('rm_fleet_map')">
+            <i class="ri-map-pin-range-line tab-icon"></i>
+            <span>Mapa Flota RM</span>
+            <span class="tab-badge" id="rm-fleet-tab-badge">${window.coberturaStkComunas instanceof Set && window.coberturaStkComunas.size > 0 ? `${window.coberturaStkComunas.size}/36 STK` : '36 RM'}</span>
+          </button>
           <button type="button" id="btn-subnav-merchants-radar" class="orders-subnav-tab" onclick="window.switchOrdersSubView('merchants_radar')">
             <span class="radar-live-dot" style="margin-right: 0.1rem;"></span>
             <i class="ri-radar-line tab-icon"></i>
@@ -19038,33 +19043,44 @@ async function renderAdminOrders() {
       <!-- Contenedor 2: Gestión de Agendas (Grilla Excel) -->
       <div id="subview-agendas-grid" style="display: none;"></div>
 
+      <!-- Contenedor 2.b: Mapa Interactivo Flota RM & Simulador de Vehículos -->
+      <div id="subview-rm-fleet-map" style="display: none;"></div>
+
       <!-- Contenedor 3: Radar de Comercios en Tiempo Real -->
       <div id="subview-merchants-radar" style="display: none;"></div>
     `;
 
-    // Función para alternar entre Torre de Control, Gestión de Agendas y Radar de Comercios
+    // Función para alternar entre Torre de Control, Gestión de Agendas, Mapa Flota RM y Radar de Comercios
     window.switchOrdersSubView = function(subview) {
       window.wmsOrdersActiveSubView = subview;
       localStorage.setItem('wms_orders_active_subview', subview);
 
       const btnTower = document.getElementById('btn-subnav-control-tower');
       const btnAgendas = document.getElementById('btn-subnav-agendas-grid');
+      const btnFleetMap = document.getElementById('btn-subnav-rm-fleet-map');
       const btnRadar = document.getElementById('btn-subnav-merchants-radar');
       const viewTower = document.getElementById('subview-control-tower');
       const viewAgendas = document.getElementById('subview-agendas-grid');
+      const viewFleetMap = document.getElementById('subview-rm-fleet-map');
       const viewRadar = document.getElementById('subview-merchants-radar');
 
       if (btnTower) btnTower.classList.toggle('active', subview === 'control_tower' || (!subview));
       if (btnAgendas) btnAgendas.classList.toggle('active', subview === 'agendas_grid');
+      if (btnFleetMap) btnFleetMap.classList.toggle('active', subview === 'rm_fleet_map');
       if (btnRadar) btnRadar.classList.toggle('active', subview === 'merchants_radar');
 
       if (viewTower) viewTower.style.display = (subview === 'control_tower' || !subview) ? 'block' : 'none';
       if (viewAgendas) viewAgendas.style.display = subview === 'agendas_grid' ? 'block' : 'none';
+      if (viewFleetMap) viewFleetMap.style.display = subview === 'rm_fleet_map' ? 'block' : 'none';
       if (viewRadar) viewRadar.style.display = subview === 'merchants_radar' ? 'block' : 'none';
 
       if (subview === 'agendas_grid') {
         if (typeof window.renderAgendasGrid === 'function') {
           window.renderAgendasGrid();
+        }
+      } else if (subview === 'rm_fleet_map') {
+        if (typeof window.renderRmFleetMap === 'function') {
+          window.renderRmFleetMap();
         }
       } else if (subview === 'merchants_radar') {
         if (typeof window.renderMerchantsRadar === 'function') {
@@ -19083,7 +19099,7 @@ async function renderAdminOrders() {
 
     // Restaurar sub-vista activa guardada
     const savedOrdersSubView = localStorage.getItem('wms_orders_active_subview');
-    if (savedOrdersSubView === 'agendas_grid' || savedOrdersSubView === 'merchants_radar') {
+    if (savedOrdersSubView === 'agendas_grid' || savedOrdersSubView === 'rm_fleet_map' || savedOrdersSubView === 'merchants_radar') {
       window.switchOrdersSubView(savedOrdersSubView);
     }
 
@@ -20360,6 +20376,9 @@ window.applyWmsFiltersAndRender = function() {
   }
   if (window.wmsOrdersActiveSubView === 'merchants_radar' && typeof window.renderMerchantsRadar === 'function') {
     window.renderMerchantsRadar({ preserveFocus: true });
+  }
+  if (window.wmsOrdersActiveSubView === 'rm_fleet_map' && typeof window.refreshRmFleetMapIfActive === 'function') {
+    window.refreshRmFleetMapIfActive();
   }
 
   const isSinRegFilterActive = selectedTag === 'Picker: Sin registro';
