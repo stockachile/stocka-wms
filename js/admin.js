@@ -14624,6 +14624,10 @@ window.resetWmsAllFilters = async function() {
 
   const merchantSelect = document.getElementById('filter-merchant');
   if (merchantSelect) merchantSelect.value = '';
+  window.wmsAssignedUserFilter = '';
+  if (typeof window.syncWmsMerchantPickerUI === 'function') {
+    window.syncWmsMerchantPickerUI();
+  }
 
   const warehouseSelect = document.getElementById('filter-warehouse');
   if (warehouseSelect) warehouseSelect.value = '';
@@ -14968,11 +14972,15 @@ window.openWmsDrawerFilters = function() {
     const loadedMerchants = (window.loadedOrders || []).map(o => o.comercio).filter(Boolean);
     const knownList = Array.from(window.allKnownComerciosSet || []);
     const uniqueMerchants = [...new Set([...loadedMerchants, ...knownList])].sort();
-    let mHtml = '<option value="">Todos los comercios</option>';
-    uniqueMerchants.forEach(m => {
-      mHtml += `<option value="${m}">${m}</option>`;
-    });
-    merchantSelect.innerHTML = mHtml;
+    if (typeof window.buildWmsMerchantSelectOptionsHtml === 'function') {
+      merchantSelect.innerHTML = window.buildWmsMerchantSelectOptionsHtml(uniqueMerchants);
+    } else {
+      let mHtml = '<option value="">Todos los comercios</option>';
+      uniqueMerchants.forEach(m => {
+        mHtml += `<option value="${m}">${m}</option>`;
+      });
+      merchantSelect.innerHTML = mHtml;
+    }
     if (currentMerchant) merchantSelect.value = currentMerchant;
   }
 
@@ -15192,6 +15200,10 @@ window.applyWmsDrawerFilters = async function() {
     // 1. Sincronizar inputs de la barra superior para reflejar visualmente los filtros aplicados
     const topMerchant = document.getElementById('filter-merchant');
     if (topMerchant) topMerchant.value = merchant;
+    if (merchant) window.wmsAssignedUserFilter = '';
+    if (typeof window.syncWmsMerchantPickerUI === 'function') {
+      window.syncWmsMerchantPickerUI();
+    }
     const topWarehouse = document.getElementById('filter-warehouse');
     if (topWarehouse) topWarehouse.value = warehouse;
     const topOrigen = document.getElementById('filter-origen');
@@ -15520,9 +15532,15 @@ async function renderAdminOrders() {
     // Cargar configuraciones adicionales de los comercios
     let commerceConfigMap = {};
     try {
-      const { data: configData } = await supabase
+      let cfgRes = await supabase
         .from('comercios_adicional_config')
-        .select('comercio, inventario_seguimiento, inventario_inicio_pedidos, default_warehouse_id, enviame_id');
+        .select('comercio, inventario_seguimiento, inventario_inicio_pedidos, default_warehouse_id, enviame_id, assigned_admin_user_id, assigned_admin_updated_at');
+      if (cfgRes.error && (cfgRes.error.code === '42703' || String(cfgRes.error.message || '').includes('assigned_admin_user_id'))) {
+        cfgRes = await supabase
+          .from('comercios_adicional_config')
+          .select('comercio, inventario_seguimiento, inventario_inicio_pedidos, default_warehouse_id, enviame_id');
+      }
+      const configData = cfgRes.data;
       if (configData) {
         configData.forEach(cfg => {
           commerceConfigMap[cfg.comercio] = cfg;
@@ -15532,6 +15550,9 @@ async function renderAdminOrders() {
       console.error('Error fetching commerce configs for stock tracking check:', e);
     }
     window.loadedCommerceConfigsMap = commerceConfigMap;
+    if (typeof window.loadWmsMerchantAssignments === 'function') {
+      window.loadWmsMerchantAssignments(false).catch(() => {});
+    }
 
     // Obtener las opciones únicas de Comercios/Clientes para el filtro
     const uniqueMerchants = [...new Set((window.loadedOrders || []).map(o => o.comercio).filter(Boolean))].sort();
@@ -15558,6 +15579,9 @@ async function renderAdminOrders() {
       optionsHtml += uniqueMerchantsList.map(m => `<option value="${m}">${m}</option>`).join('');
       select.innerHTML = optionsHtml;
       select.value = currentVal;
+      if (typeof window.syncWmsMerchantPickerUI === 'function') {
+        window.syncWmsMerchantPickerUI();
+      }
     };
 
     window.clearSingleOrderWmsCache = function(o) {
@@ -19713,6 +19737,9 @@ async function renderAdminOrders() {
       }
     }
     if (merchantSelect) merchantSelect.addEventListener('change', triggerFilterUpdate);
+    if (typeof window.initWmsMerchantPicker === 'function') {
+      window.initWmsMerchantPicker();
+    }
     if (origenSelect) origenSelect.addEventListener('change', triggerFilterUpdate);
     if (statusSelect) statusSelect.addEventListener('change', triggerFilterUpdate);
     if (categoriaSelect) categoriaSelect.addEventListener('change', triggerFilterUpdate);
@@ -19944,6 +19971,9 @@ window.getWmsFilteredOrders = function(excludeColKey = null, forTab = null, opti
     const platform = order.origen || order.external_platform || 'Manual';
     const effOrigen = window.getOrderEffectiveOrigen ? window.getOrderEffectiveOrigen(order) : platform;
     if (selectedMerchant && order.comercio !== selectedMerchant) return false;
+    if (!selectedMerchant && window.wmsAssignedUserFilter && typeof window.doesOrderMatchAssignedUserFilter === 'function') {
+      if (!window.doesOrderMatchAssignedUserFilter(order, window.wmsAssignedUserFilter)) return false;
+    }
     if (selectedOrigen && effOrigen.toLowerCase() !== selectedOrigenLower && platform.toLowerCase() !== selectedOrigenLower) return false;
     if (selectedStatus && order.status !== selectedStatus) return false;
 
@@ -20227,6 +20257,12 @@ window.buildWmsOverdueDividerRowHtml = function(overdueOrders, dateFrom) {
 
 window.applyWmsFiltersAndRender = function() {
   window._pendingWmsRenderAfterModal = false;
+  if (document.getElementById('filter-merchant')?.value) {
+    window.wmsAssignedUserFilter = '';
+  }
+  if (typeof window.syncWmsMerchantPickerUI === 'function') {
+    window.syncWmsMerchantPickerUI();
+  }
   const orderTagSelect = document.getElementById('filter-order-tag');
   const selectedTag = orderTagSelect?.value || '';
   const categoriaSelect = document.getElementById('filter-categoria-entrega');
@@ -23803,6 +23839,15 @@ window.refreshWmsOrders = async function(btn, mode = 'filtered') {
       }
       if (selectedMerchant) {
         query = query.eq('comercio', selectedMerchant);
+      } else if (
+        window.wmsAssignedUserFilter &&
+        window.wmsAssignedUserFilter !== '__UNASSIGNED__' &&
+        typeof window.getWmsMerchantsForAssignedUserFilter === 'function'
+      ) {
+        const assignedComercios = window.getWmsMerchantsForAssignedUserFilter(window.wmsAssignedUserFilter);
+        if (Array.isArray(assignedComercios) && assignedComercios.length > 0) {
+          query = query.in('comercio', assignedComercios);
+        }
       }
       if (selectedStatus) {
         query = query.eq('status', selectedStatus);
@@ -102935,6 +102980,11 @@ async function renderMerchantsAdmin() {
     
     if (profilesErr) console.warn("Error al cargar perfiles:", profilesErr);
 
+    // 4.1 Asegurar carga de asignaciones operativas de Torre de Control (usuarios admin + colores)
+    if (typeof window.loadWmsMerchantAssignments === 'function') {
+      await window.loadWmsMerchantAssignments(false);
+    }
+
     // 5. Cargar integraciones
     const { data: integrations, error: integrationsErr } = await supabase
       .from('merchant_integrations')
@@ -103038,6 +103088,12 @@ async function renderMerchantsAdmin() {
           };
 
       const assignedWh = extra.default_warehouse_id ? (warehousesMap.get(extra.default_warehouse_id) || null) : null;
+      const assignedAdminUid = extra.assigned_admin_user_id
+        || (typeof window.getMerchantAssignedUserId === 'function' ? window.getMerchantAssignedUserId(c.nombre) : null)
+        || null;
+      const assignedAdminUser = assignedAdminUid && typeof window.getAdminUserMeta === 'function'
+        ? window.getAdminUserMeta(assignedAdminUid)
+        : null;
 
       // Usuarios asociados: filtramos perfiles de rol client donde el comercio incluya este nombre
       const associatedUsers = (profiles || []).filter(p => {
@@ -103072,6 +103128,11 @@ async function renderMerchantsAdmin() {
         kam_email: (extra.kam_email || '').trim(),
         kam_telefono: (extra.kam_telefono || '').trim(),
         kam_notas: (extra.kam_notas || '').trim(),
+        assigned_admin_user_id: assignedAdminUid,
+        assigned_admin_updated_at: extra.assigned_admin_updated_at || null,
+        assigned_admin_user: assignedAdminUser,
+        assigned_admin_name: assignedAdminUser?.fullName || '',
+        assigned_admin_email: assignedAdminUser?.email || '',
         plat_siglas_config: extra.plat_siglas_config || {},
         email_colaborador: extra.email_colaborador || '',
         enviame_id: extra.enviame_id || '',
@@ -103143,6 +103204,9 @@ async function renderMerchantsAdmin() {
     }
     if (window.adminMerchantsWarehouseFilter === undefined) {
       window.adminMerchantsWarehouseFilter = 'all';
+    }
+    if (window.adminMerchantsOpUserFilter === undefined) {
+      window.adminMerchantsOpUserFilter = 'all';
     }
 
     let migrationBannerHtml = '';
@@ -103805,6 +103869,7 @@ async function renderMerchantsAdmin() {
       const searchEl = document.getElementById('merchant-search-input');
       const query = (searchEl?.value || '').toLowerCase().trim();
       const whFilter = window.adminMerchantsWarehouseFilter || 'all';
+      const opUserFilter = window.adminMerchantsOpUserFilter || 'all';
 
       return getStatusFilteredBaseList().filter(c => {
         if (whFilter === '__unassigned__') {
@@ -103812,8 +103877,18 @@ async function renderMerchantsAdmin() {
         } else if (whFilter !== 'all') {
           if (c.default_warehouse_id !== whFilter) return false;
         }
+        if (opUserFilter === '__unassigned__') {
+          if (c.assigned_admin_user_id) return false;
+        } else if (opUserFilter !== 'all') {
+          if (c.assigned_admin_user_id !== opUserFilter) return false;
+        }
         if (!query) return true;
         const optiProv = (c.optiroute_proveedor || '').toLowerCase();
+        const opUserMeta = c.assigned_admin_user_id && typeof window.getAdminUserMeta === 'function'
+          ? window.getAdminUserMeta(c.assigned_admin_user_id)
+          : c.assigned_admin_user;
+        const opUserName = (opUserMeta?.fullName || c.assigned_admin_name || '').toLowerCase();
+        const opUserEmail = (opUserMeta?.email || c.assigned_admin_email || '').toLowerCase();
         return (
           c.nombre.toLowerCase().includes(query) ||
           c.sigla.toLowerCase().includes(query) ||
@@ -103821,6 +103896,8 @@ async function renderMerchantsAdmin() {
           (c.rut && c.rut.toLowerCase().includes(query)) ||
           (c.kam_nombre && c.kam_nombre.toLowerCase().includes(query)) ||
           (c.kam_email && c.kam_email.toLowerCase().includes(query)) ||
+          (opUserName && opUserName.includes(query)) ||
+          (opUserEmail && opUserEmail.includes(query)) ||
           (c.warehouse_name && c.warehouse_name.toLowerCase().includes(query)) ||
           (c.warehouse_comuna && c.warehouse_comuna.toLowerCase().includes(query)) ||
           (optiProv && optiProv.includes(query))
@@ -103832,14 +103909,22 @@ async function renderMerchantsAdmin() {
       const baseList = getStatusFilteredBaseList();
       const filteredCount = getFilteredMerchantsList().length;
       const curWh = window.adminMerchantsWarehouseFilter || 'all';
+      const curOpUser = window.adminMerchantsOpUserFilter || 'all';
 
       const countsByWh = new Map();
       let unassignedCount = 0;
+      const countsByOpUser = new Map();
+      let unassignedOpCount = 0;
       baseList.forEach(c => {
         if (c.default_warehouse_id) {
           countsByWh.set(c.default_warehouse_id, (countsByWh.get(c.default_warehouse_id) || 0) + 1);
         } else {
           unassignedCount++;
+        }
+        if (c.assigned_admin_user_id) {
+          countsByOpUser.set(c.assigned_admin_user_id, (countsByOpUser.get(c.assigned_admin_user_id) || 0) + 1);
+        } else {
+          unassignedOpCount++;
         }
       });
 
@@ -103851,6 +103936,19 @@ async function renderMerchantsAdmin() {
           <button type="button" class="merchants-wh-pill ${isActive ? 'active' : ''}" onclick="window.setAdminMerchantsWarehouseFilter('${wh.id}')" title="Filtrar comercios en ${window.escapeHtml(wh.name)}${meta.comuna ? ' (' + window.escapeHtml(meta.comuna) + ')' : ''}">
             <i class="${meta.icon}" style="${isActive ? 'color: #ffffff;' : `color: ${meta.color};`}"></i>
             <span>${window.escapeHtml(wh.name)}</span>
+            <span class="merchants-wh-pill-count">${count}</span>
+          </button>
+        `;
+      }).join('');
+
+      const adminUsersList = window.wmsMerchantAssignmentsState?.adminUsers || [];
+      const opUserPills = adminUsersList.map(u => {
+        const count = countsByOpUser.get(u.id) || 0;
+        const isActive = curOpUser === u.id;
+        return `
+          <button type="button" class="merchants-wh-pill ${isActive ? 'active' : ''}" onclick="window.setAdminMerchantsOpUserFilter('${u.id}')" title="Filtrar comercios asignados a ${window.escapeHtml(u.fullName)} en Torre de Control" style="${isActive ? `background: ${u.color}; border-color: ${u.color}; color: #ffffff;` : ''}">
+            <span style="width: 8px; height: 8px; border-radius: 99px; background: ${isActive ? '#ffffff' : u.color}; display: inline-block; flex-shrink: 0;"></span>
+            <span>${window.escapeHtml(u.shortName)}</span>
             <span class="merchants-wh-pill-count">${count}</span>
           </button>
         `;
@@ -103873,12 +103971,27 @@ async function renderMerchantsAdmin() {
         <div class="merchants-result-meta">
           Mostrando <strong>${filteredCount}</strong> de ${baseList.length} comercios
         </div>
+        ${adminUsersList.length > 0 ? `
+          <div class="merchants-wh-bar-pills" style="width: 100%; padding-top: 0.45rem; border-top: 1px dashed var(--color-border);">
+            <span class="merchants-wh-bar-label"><i class="ri-user-settings-line"></i> Usuario Torre:</span>
+            <button type="button" class="merchants-wh-pill ${curOpUser === 'all' ? 'active' : ''}" onclick="window.setAdminMerchantsOpUserFilter('all')">
+              <span>Todos</span>
+              <span class="merchants-wh-pill-count">${baseList.length}</span>
+            </button>
+            ${opUserPills}
+            <button type="button" class="merchants-wh-pill ${curOpUser === '__unassigned__' ? 'active' : ''}" onclick="window.setAdminMerchantsOpUserFilter('__unassigned__')" title="Comercios sin usuario operativo asignado en Torre de Control">
+              <i class="ri-user-unfollow-line" style="${curOpUser === '__unassigned__' ? 'color: #ffffff;' : 'color: var(--color-text-muted);'}"></i>
+              <span>Sin asignar</span>
+              <span class="merchants-wh-pill-count">${unassignedOpCount}</span>
+            </button>
+          </div>
+        ` : ''}
       `;
     };
 
     const renderTableRows = (list) => {
       if (list.length === 0) {
-        return `<tr><td colspan="9" class="text-center" style="padding: 2.5rem 1.5rem; color: var(--color-text-muted);">
+        return `<tr><td colspan="10" class="text-center" style="padding: 2.5rem 1.5rem; color: var(--color-text-muted);">
           <i class="ri-store-3-line" style="font-size: 1.75rem; display: block; margin-bottom: 0.4rem; opacity: 0.5;"></i>
           No se encontraron comercios para este filtro.
         </td></tr>`;
@@ -103954,6 +104067,31 @@ async function renderMerchantsAdmin() {
             <span class="m-wh-sub" title="${window.escapeHtml(whSubLine)}">${window.escapeHtml(whSubLine)}</span>
           </div>
         `;
+
+        // 3.5 Usuario Torre de Control (Asignación operativa independiente del KAM)
+        const opUserMeta = (c.assigned_admin_user_id && typeof window.getAdminUserMeta === 'function')
+          ? window.getAdminUserMeta(c.assigned_admin_user_id)
+          : c.assigned_admin_user;
+        const opUserCellHtml = opUserMeta
+          ? `
+            <div>
+              <button type="button" class="m-op-user-badge" onclick="window.openQuickAssignMerchantUserModal('${safeNameAttr}')" title="Usuario Torre de Control: ${window.escapeHtml(opUserMeta.fullName)}${opUserMeta.email ? ' (' + window.escapeHtml(opUserMeta.email) + ')' : ''} • Clic para cambiar" style="background: ${opUserMeta.color}1f; color: ${opUserMeta.color}; border: 1px solid ${opUserMeta.color}55;">
+                <span style="width: 18px; height: 18px; border-radius: 99px; background: ${opUserMeta.color}; color: #ffffff; display: inline-flex; align-items: center; justify-content: center; font-size: 0.58rem; font-weight: 800; flex-shrink: 0;">${window.escapeHtml(opUserMeta.initials)}</span>
+                <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${window.escapeHtml(opUserMeta.shortName)}</span>
+                <i class="ri-pencil-line m-wh-edit-ic"></i>
+              </button>
+              <span class="m-wh-sub" title="${window.escapeHtml(opUserMeta.fullName)}">${window.escapeHtml(opUserMeta.fullName)}</span>
+            </div>
+          `
+          : `
+            <div>
+              <button type="button" class="m-op-user-badge" onclick="window.openQuickAssignMerchantUserModal('${safeNameAttr}')" title="Sin usuario operativo asignado en Torre de Control • Clic para asignar" style="background: transparent; color: var(--color-text-muted); border: 1px dashed var(--color-border);">
+                <i class="ri-user-add-line" style="font-size: 0.85rem;"></i>
+                <span>Sin asignar</span>
+                <i class="ri-pencil-line m-wh-edit-ic"></i>
+              </button>
+            </div>
+          `;
 
         // 4. Ejecutivo (KAM)
         const kamInitials = c.kam_nombre
@@ -104056,6 +104194,7 @@ async function renderMerchantsAdmin() {
             </td>
             <td style="min-width: 185px;">${companyInfo}</td>
             <td style="min-width: 160px;">${warehouseCellHtml}</td>
+            <td style="min-width: 145px;">${opUserCellHtml}</td>
             <td style="min-width: 155px;">${kamInfo}</td>
             <td style="width: 105px;">${billingBadge}</td>
             <td style="min-width: 155px;">${wmsFlagsHtml}</td>
@@ -104106,6 +104245,11 @@ async function renderMerchantsAdmin() {
       refreshMerchantsTableUI();
     };
 
+    window.setAdminMerchantsOpUserFilter = function(uid) {
+      window.adminMerchantsOpUserFilter = uid || 'all';
+      refreshMerchantsTableUI();
+    };
+
     const curFilter = window.adminMerchantsStatusFilter || 'activos';
 
     appContent.innerHTML = `
@@ -104121,6 +104265,9 @@ async function renderMerchantsAdmin() {
         <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
           <button class="btn btn-sm" onclick="window.openBulkAssignWarehouseModalFromTable()" style="background: #ffffff; color: var(--color-primary); font-weight: 700; border: none; cursor: pointer; display: flex; align-items: center; gap: 0.35rem; font-size: 0.83rem; padding: 0.4rem 0.85rem; border-radius: 5px;">
             <i class="ri-building-2-line"></i> Asignar Bodega Masivo
+          </button>
+          <button class="btn btn-sm" onclick="window.openBulkAssignMerchantUserModalFromTable()" style="background: #ffffff; color: var(--color-primary); font-weight: 700; border: none; cursor: pointer; display: flex; align-items: center; gap: 0.35rem; font-size: 0.83rem; padding: 0.4rem 0.85rem; border-radius: 5px;">
+            <i class="ri-user-settings-line"></i> Asignar Usuario Torre
           </button>
           <button class="btn btn-sm" onclick="window.bulkToggleMerchantOnboarding(true)" style="background: rgba(255,255,255,0.2); color: #ffffff; font-weight: 600; border: none; cursor: pointer; display: flex; align-items: center; gap: 0.35rem; font-size: 0.83rem; padding: 0.4rem 0.85rem; border-radius: 5px;">
             <i class="ri-rocket-line"></i> Activar Onboarding
@@ -104142,7 +104289,7 @@ async function renderMerchantsAdmin() {
           <div style="flex: 1 1 300px; min-width: 240px;">
             <h3 style="margin: 0; font-size: 1.15rem; font-weight: 700; color: var(--color-text-main);">Configuración de Comercios</h3>
             <p style="color: var(--color-text-muted); font-size: 0.8rem; margin: 0.2rem 0 0 0; font-weight: normal; max-width: 520px;">
-              Administra bodega asignada, ejecutivo (KAM), facturación, configuración WMS y canales activos.
+              Administra bodega asignada, usuario de Torre de Control, ejecutivo (KAM), facturación, configuración WMS y canales activos.
             </p>
           </div>
           <div style="display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap;">
@@ -104158,12 +104305,15 @@ async function renderMerchantsAdmin() {
                 Todos (${totalComercios})
               </button>
             </div>
+            <button type="button" class="btn btn-outline" onclick="window.openWmsMerchantAssignmentsModal()" style="height: 35px; display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.79rem; font-weight: 600; padding: 0 0.72rem; border-radius: 6px; white-space: nowrap; cursor: pointer;" title="Gestionar usuarios responsables de cada comercio en Torre de Control">
+              <i class="ri-user-settings-line" style="color: var(--color-primary);"></i> Asignaciones Torre
+            </button>
             <button class="btn btn-primary" onclick="window.showMerchantCreateModal()" style="background-color: var(--color-primary); color: #ffffff; font-weight: 600; height: 35px; display: inline-flex; align-items: center; gap: 0.28rem; font-size: 0.8rem; border: none; cursor: pointer; padding: 0 0.75rem; border-radius: 6px; white-space: nowrap;">
               <i class="ri-add-line"></i> Crear Comercio
             </button>
             <div style="position: relative; width: 255px;" id="merchant-search-wrapper">
               <i class="ri-search-line" style="position: absolute; left: 0.68rem; top: 50%; transform: translateY(-50%); color: var(--color-text-muted); font-size: 0.86rem;"></i>
-              <input type="text" id="merchant-search-input" class="form-input" placeholder="Buscar comercio, sigla, bodega o KAM..." style="padding-left: 2.1rem; margin: 0; font-size: 0.78rem; height: 35px; border: 1px solid var(--color-border); border-radius: 6px; width: 100%;">
+              <input type="text" id="merchant-search-input" class="form-input" placeholder="Buscar comercio, sigla, bodega, usuario o KAM..." style="padding-left: 2.1rem; margin: 0; font-size: 0.78rem; height: 35px; border: 1px solid var(--color-border); border-radius: 6px; width: 100%;">
             </div>
           </div>
         </div>
@@ -104201,6 +104351,7 @@ async function renderMerchantsAdmin() {
                     <th>Comercio</th>
                     <th>Empresa / Datos Fiscales</th>
                     <th>Bodega Asignada</th>
+                    <th>Usuario Torre</th>
                     <th>Ejecutivo (KAM)</th>
                     <th>Facturación</th>
                     <th>Config. WMS</th>
@@ -108342,6 +108493,13 @@ window.showMerchantEditModal = async function(comercioName) {
   } catch (err) {
     console.error('Error fetching warehouses:', err);
   }
+  if (typeof window.loadWmsMerchantAssignments === 'function') {
+    await window.loadWmsMerchantAssignments(false);
+  }
+  const adminOpUsersList = window.wmsMerchantAssignmentsState?.adminUsers || [];
+  const currentAssignedAdminUid = commerce.assigned_admin_user_id
+    || (typeof window.getMerchantAssignedUserId === 'function' ? window.getMerchantAssignedUserId(commerce.nombre) : '')
+    || '';
 
   // Intentar autocompletar desde onboarding_requests si no tiene razón social o rut
   if (!commerce.razon_social || !commerce.rut || !commerce.rep_legal_nombre) {
@@ -108733,6 +108891,28 @@ window.showMerchantEditModal = async function(comercioName) {
                       <input type="email" id="merchant-edit-rep-legal-email" class="form-input" value="${commerce.rep_legal_email || ''}" placeholder="rep@empresa.com" style="width: 100%; box-sizing: border-box; height: 32px; font-size: 0.8rem; padding: 0.35rem 0.6rem;">
                     </div>
                   </div>
+                </div>
+              </div>
+
+              <!-- Usuario Asignado en Torre de Control (Operaciones) -->
+              <div class="merchant-section-card" style="margin: 0; grid-column: 1 / -1;">
+                <div class="merchant-card-title">
+                  <span class="title-text">
+                    <i class="ri-user-settings-line" style="color: var(--color-primary); font-size: 1.05rem;"></i>
+                    Usuario Asignado en Torre de Control (Operaciones)
+                  </span>
+                </div>
+                <div style="display: grid; grid-template-columns: minmax(220px, 1fr) 1.4fr; gap: 0.75rem; align-items: center;">
+                  <div class="form-group" style="margin: 0;">
+                    <label class="merchant-form-label">Usuario Administrador Responsable</label>
+                    <select id="merchant-edit-assigned-admin" class="form-input" style="width: 100%; box-sizing: border-box; height: 34px; font-size: 0.8rem; padding: 0 0.55rem;">
+                      <option value="">— Sin usuario asignado —</option>
+                      ${adminOpUsersList.map(u => `<option value="${u.id}" ${currentAssignedAdminUid === u.id ? 'selected' : ''}>${window.escapeHtml(u.fullName)}${u.email ? ` (${window.escapeHtml(u.email)})` : ''}</option>`).join('')}
+                    </select>
+                  </div>
+                  <p class="merchant-form-hint" style="margin: 0;">
+                    Asignación operativa independiente del KAM comercial. Muestra un distintivo de color en el listado <strong>Comercio / Cliente</strong> de Torre de Control y permite ordenar o filtrar pedidos por usuario.
+                  </p>
                 </div>
               </div>
 
@@ -109888,6 +110068,8 @@ window.showMerchantEditModal = async function(comercioName) {
 
       // 3. Guardar en comercios_adicional_config si la tabla existe
       if (!isMigration) {
+        const newAssignedAdminUid = document.getElementById('merchant-edit-assigned-admin')?.value || null;
+        const assignedAdminChanged = (newAssignedAdminUid || null) !== (commerce.assigned_admin_user_id || null);
         const updatePayload = {
           comercio: commerce.nombre,
           comercio_id: commerce.id,
@@ -109904,6 +110086,8 @@ window.showMerchantEditModal = async function(comercioName) {
           kam_email: newKamEmail || null,
           kam_telefono: newKamTelefono || null,
           kam_notas: newKamNotas || null,
+          assigned_admin_user_id: newAssignedAdminUid,
+          ...(assignedAdminChanged ? { assigned_admin_updated_at: new Date().toISOString() } : {}),
           plat_siglas_config: newPlatSiglasConfig,
           optiroute_proveedor: newOptirouteProveedor,
           email_colaborador: newEmailColaborador || null,
@@ -109917,9 +110101,13 @@ window.showMerchantEditModal = async function(comercioName) {
           .from('comercios_adicional_config')
           .upsert(updatePayload);
 
-        if (configErr && (configErr.code === '42703' || String(configErr.message || '').includes('optiroute_proveedor'))) {
-          console.warn('[Admin] Columna optiroute_proveedor no encontrada, reintentando con plat_siglas_config...');
-          delete updatePayload.optiroute_proveedor;
+        if (configErr && (configErr.code === '42703' || String(configErr.message || '').includes('optiroute_proveedor') || String(configErr.message || '').includes('assigned_admin_user_id'))) {
+          console.warn('[Admin] Columna opcional no encontrada en comercios_adicional_config, reintentando...', configErr.message);
+          if (String(configErr.message || '').includes('optiroute_proveedor')) delete updatePayload.optiroute_proveedor;
+          if (String(configErr.message || '').includes('assigned_admin')) {
+            delete updatePayload.assigned_admin_user_id;
+            delete updatePayload.assigned_admin_updated_at;
+          }
           const retryRes = await supabase.from('comercios_adicional_config').upsert(updatePayload);
           configErr = retryRes.error;
         }
@@ -109933,6 +110121,27 @@ window.showMerchantEditModal = async function(comercioName) {
         commerce.onboarding_checklist = updatedChecklist;
         commerce.optiroute_proveedor = newOptirouteProveedor;
         commerce.default_warehouse_id = newDefaultWh || null;
+        commerce.assigned_admin_user_id = newAssignedAdminUid;
+        const updatedOpUser = newAssignedAdminUid && typeof window.getAdminUserMeta === 'function'
+          ? window.getAdminUserMeta(newAssignedAdminUid)
+          : null;
+        commerce.assigned_admin_user = updatedOpUser;
+        commerce.assigned_admin_name = updatedOpUser?.fullName || '';
+        commerce.assigned_admin_email = updatedOpUser?.email || '';
+        if (window.wmsMerchantAssignmentsState?.assignmentsByKey) {
+          const normC = String(commerce.nombre || '').trim().toUpperCase();
+          const prevRec = window.wmsMerchantAssignmentsState.assignmentsByKey.get(normC) || {};
+          window.wmsMerchantAssignmentsState.assignmentsByKey.set(normC, {
+            ...prevRec,
+            comercio: commerce.nombre,
+            comercio_id: commerce.id || prevRec.comercio_id || null,
+            assigned_admin_user_id: newAssignedAdminUid,
+            assigned_admin_updated_at: new Date().toISOString()
+          });
+        }
+        if (typeof window.syncWmsMerchantPickerUI === 'function') {
+          window.syncWmsMerchantPickerUI();
+        }
         const updatedWhObj = newDefaultWh ? ((allWhs || window.cachedAdminWarehouses || []).find(w => w.id === newDefaultWh) || null) : null;
         commerce.warehouse = updatedWhObj;
         commerce.warehouse_name = updatedWhObj?.name || '';

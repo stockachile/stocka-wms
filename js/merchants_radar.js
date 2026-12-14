@@ -1598,6 +1598,7 @@ window.radarDrillDownToTower = function(merchantName, origenFilter, wmsTab, tagF
   window.wmsActiveSlaFilter = null;
   window.wmsActiveDeliveryTypeFilter = null;
   window.wmsActiveCoverageFilter = null;
+  window.wmsAssignedUserFilter = '';
 
   const merchantSelect = document.getElementById('filter-merchant');
   if (merchantSelect) {
@@ -1618,6 +1619,9 @@ window.radarDrillDownToTower = function(merchantName, origenFilter, wmsTab, tagF
       merchantSelect.value = merchantName;
     } else {
       merchantSelect.value = '';
+    }
+    if (typeof window.syncWmsMerchantPickerUI === 'function') {
+      window.syncWmsMerchantPickerUI();
     }
   }
 
