@@ -85,8 +85,8 @@ function saveForwardingState(state) {
   try {
     const dir = path.dirname(file);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    if (Array.isArray(state.history) && state.history.length > 200) {
-      state.history = state.history.slice(0, 200);
+    if (Array.isArray(state.history) && state.history.length > 300) {
+      state.history = state.history.slice(0, 300);
     }
     fs.writeFileSync(file, JSON.stringify(state, null, 2), 'utf8');
   } catch (err) {
@@ -187,6 +187,7 @@ function registerTrackedContact({
   targetGroup = NOTIFICACIONES_STOX_GROUP,
   targetGroupName = 'NOTIFICACIONES STOX',
   sentBy = 'Torre de Control WMS',
+  sentAt: customSentAt = null,
   ttlHours = 168 // 7 días de escucha activa por defecto
 }) {
   const phone = normalizePhoneDigits(to || jid);
@@ -194,11 +195,40 @@ function registerTrackedContact({
 
   const state = loadForwardingState();
   const now = new Date();
-  const sentAt = now.toISOString();
+  const sentAt = customSentAt || now.toISOString();
   const expiresAt = new Date(now.getTime() + (Number(ttlHours) || 168) * 3600 * 1000).toISOString();
   const existing = state.contacts[phone];
 
   const cleanMsg = String(message || '').replace(/^🤖\s*\*Stox:\*\n?/i, '').trim();
+
+  const prevOutbounds = Array.isArray(existing?.outboundMessages)
+    ? existing.outboundMessages.slice(-29)
+    : (existing?.sentMessage
+        ? [{
+            text: existing.sentMessage,
+            sentAt: existing.sentAt,
+            sentBy: existing.sentBy || 'Torre de Control WMS',
+            orderId: existing.orderId || null,
+            orderNumber: existing.orderNumber || ''
+          }]
+        : []);
+
+  const outboundMessages = [...prevOutbounds];
+  if (cleanMsg) {
+    const lastOut = outboundMessages[outboundMessages.length - 1];
+    const lastTs = lastOut?.sentAt ? new Date(lastOut.sentAt).getTime() : 0;
+    const curTs = new Date(sentAt).getTime();
+    const isDupOutbound = lastOut && lastOut.text === cleanMsg && Math.abs(curTs - lastTs) < 60000;
+    if (!isDupOutbound) {
+      outboundMessages.push({
+        text: cleanMsg,
+        sentAt,
+        sentBy: sentBy || 'Torre de Control WMS',
+        orderId: orderId || existing?.orderId || null,
+        orderNumber: orderNumber || existing?.orderNumber || ''
+      });
+    }
+  }
 
   const record = {
     id: `trk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -214,6 +244,7 @@ function registerTrackedContact({
     shippingAddress: shippingAddress || existing?.shippingAddress || '',
     shippingCity: shippingCity || existing?.shippingCity || '',
     sentMessage: cleanMsg,
+    outboundMessages: outboundMessages.slice(-30),
     sentBy: sentBy || 'Torre de Control WMS',
     sentAt,
     expiresAt,
@@ -228,7 +259,7 @@ function registerTrackedContact({
     repliesCount: existing?.repliesCount || 0,
     lastReplyAt: existing?.lastReplyAt || null,
     lastReplyText: existing?.lastReplyText || null,
-    replies: Array.isArray(existing?.replies) ? existing.replies.slice(-15) : []
+    replies: Array.isArray(existing?.replies) ? existing.replies.slice(-50) : []
   };
 
   state.contacts[phone] = record;
@@ -298,7 +329,8 @@ async function syncRecentAuditLogsToTrackedState(sock = null) {
           shippingCity: d.shipping_city || '',
           targetGroup: d.target_group || NOTIFICACIONES_STOX_GROUP,
           targetGroupName: d.target_group_name || 'NOTIFICACIONES STOX',
-          sentBy: d.sent_by || row.user_email || 'Torre de Control WMS'
+          sentBy: d.sent_by || row.user_email || 'Torre de Control WMS',
+          sentAt: row.created_at
         });
         added++;
       } else if (lid && !state.contacts[phone].lid) {
@@ -559,8 +591,9 @@ async function flushPendingRepliesForContact(contactKeyOrPhone, sock, formatJid,
     : (entry.targetGroup || NOTIFICACIONES_STOX_GROUP);
   const groupJid = typeof formatJid === 'function' ? formatJid(targetGroupRaw) : targetGroupRaw;
 
-  const headerRef = entry.orderNumber
-    ? `Pedido #${entry.orderNumber}${entry.comercio ? ` (${entry.comercio})` : ''}`
+  const cleanOrderNum = entry.orderNumber ? String(entry.orderNumber).trim().replace(/^#+/, '') : '';
+  const headerRef = cleanOrderNum
+    ? `Pedido #${cleanOrderNum}${entry.comercio ? ` (${entry.comercio})` : ''}`
     : (entry.comercio || 'Contacto');
 
   const forwardLines = [
@@ -571,6 +604,14 @@ async function flushPendingRepliesForContact(contactKeyOrPhone, sock, formatJid,
   ];
 
   const forwardMessage = forwardLines.join('\n');
+
+  const individualMessages = pending
+    .map(p => ({
+      text: String(p?.text || '').trim(),
+      pushName: p?.pushName || '',
+      receivedAt: p?.receivedAt || new Date().toISOString()
+    }))
+    .filter(m => Boolean(m.text));
 
   try {
     await sock.sendMessage(groupJid, { text: forwardMessage });
@@ -590,10 +631,16 @@ async function flushPendingRepliesForContact(contactKeyOrPhone, sock, formatJid,
     entry.replies.push({
       text: summarizedText,
       messagesCount: pending.length,
+      messages: individualMessages,
+      orderId: entry.orderId || null,
+      orderNumber: entry.orderNumber || '',
       pushName,
       receivedAt: nowIso,
       forwardedTo: groupJid
     });
+    if (entry.replies.length > 50) {
+      entry.replies = entry.replies.slice(-50);
+    }
     state.contacts[targetKey] = entry;
 
     state.history.unshift({
@@ -605,6 +652,7 @@ async function flushPendingRepliesForContact(contactKeyOrPhone, sock, formatJid,
       orderNumber: entry.orderNumber,
       comercio: entry.comercio,
       messagesCount: pending.length,
+      individualMessages,
       message: summarizedText,
       originalMessage: entry.sentMessage,
       targetGroup: groupJid,
@@ -624,8 +672,12 @@ async function flushPendingRepliesForContact(contactKeyOrPhone, sock, formatJid,
           details: {
             comment: `Respuesta consolidada (${pending.length} msg) de ${contactLabel} (+${entry.phone}) reenviada a ${entry.targetGroupName || 'NOTIFICACIONES STOX'}: "${summarizedText}"`,
             phone: entry.phone,
+            contact_name: contactLabel,
+            order_number: entry.orderNumber || '',
+            comercio: entry.comercio || '',
             messages_count: pending.length,
             reply_text: summarizedText,
+            individual_messages: individualMessages,
             forwarded_group: groupJid
           }
         });
@@ -689,7 +741,7 @@ function getTrackedMessagesSummary() {
   return {
     activeCount: activeContacts.length,
     activeContacts,
-    history: (state.history || []).slice(0, 80)
+    history: (state.history || []).slice(0, 150)
   };
 }
 
