@@ -233,8 +233,8 @@ export function downloadBulkOrdersTemplateExcel() {
     ['sku', 'Sí', 'SKU exacto del Catálogo Master', 'Debe existir en tu catálogo de WMS Stocka (se valida automáticamente).'],
     ['cantidad', 'Sí', 'Número entero > 0', 'Unidades del SKU en este pedido.'],
     ['nombre_cliente', 'Sí', 'Texto', 'Nombre completo de quien recibe el pedido.'],
-    ['telefono', 'Recomendada', 'Ej: +56912345678', 'Teléfono de contacto para el courier o retiro.'],
-    ['email', 'Opcional', 'Ej: clienta@dominio.cl', 'Correo electrónico del destinatario.'],
+    ['telefono', 'Sí', 'Ej: +56912345678', 'Teléfono de contacto obligatorio para el courier o retiro.'],
+    ['email', 'Sí', 'Ej: cliente@dominio.cl', 'Correo electrónico obligatorio del destinatario (ej. notificaciones y tracking).'],
     ['tipo_entrega', 'Opcional', 'despacho | retiro_sucursal | retiro', 'Por defecto: despacho. Usa retiro_sucursal para agencias Starken/BlueExpress y retiro para Punto Stocka Ñuñoa.'],
     ['modalidad_flete', 'Opcional', 'pagado | por_pagar', 'Por defecto: pagado (Stocka paga al courier y factura a fin de mes). Usa por_pagar si la clienta paga al recibir/retirar.'],
     ['courier', 'Recomendada', 'STARKEN | CHILEXPRESS | BLUEX', 'Courier elegido para la emisión de guía.'],
@@ -612,12 +612,20 @@ async function parseAndValidateFile(file) {
       }
     }
 
-    // 2. Datos de cliente
+    // 2. Datos de cliente (nombre, teléfono y email obligatorios)
     const customerName = getCell(row, 'nombre_cliente');
-    const customerPhone = getCell(row, 'telefono') || 'No especificado';
-    const customerEmail = getCell(row, 'email') || `no-email@${commerce.toLowerCase().replace(/[^a-z0-9]/g, '')}.cl`;
+    const customerPhone = getCell(row, 'telefono');
+    const customerEmail = getCell(row, 'email');
     if (!customerName) {
       errors.push(`Fila ${grp.firstRowNum}: falta el nombre del destinatario (nombre_cliente).`);
+    }
+    if (!customerPhone) {
+      errors.push(`Fila ${grp.firstRowNum}: falta el teléfono de contacto (telefono).`);
+    }
+    if (!customerEmail) {
+      errors.push(`Fila ${grp.firstRowNum}: falta el correo electrónico del destinatario (email).`);
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) {
+      errors.push(`Fila ${grp.firstRowNum}: el formato de email ("${customerEmail}") no es válido.`);
     }
 
     // 3. Entrega, courier, sucursal y modalidad de flete
