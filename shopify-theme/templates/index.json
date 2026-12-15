@@ -6,7 +6,7 @@
       "settings": {
         "kpi_endpoint": "https://ejtjfaucnxbikrwjwwdu.supabase.co/functions/v1/public-wms-kpis",
         "blog_handle": "news",
-        "show_agenda_notice": false
+        "show_agenda_notice": true
       }
     }
   },

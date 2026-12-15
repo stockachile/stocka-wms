@@ -3342,13 +3342,13 @@
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5c24ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
               <span>Calendario Stocka · Google Meet</span>
             </span>
-            <span class="meet-embed-pill"><i></i>Confirmación inmediata</span>
+            <span class="meet-embed-pill"><i></i>{%- if section.settings.show_agenda_notice -%}Reabre 05 ene 2027{%- else -%}Confirmación inmediata{%- endif -%}</span>
           </div>
           {%- if section.settings.show_agenda_notice -%}
             <div class="meet-notice-box" role="status">
-              <div class="meet-notice-badge">{{ section.settings.agenda_notice_badge | default: "AGENDA PAUSADA" }}</div>
-              <h4>{{ section.settings.agenda_notice_title | default: "Agenda para información de servicio temporalmente pausada" }}</h4>
-              <p>{{ section.settings.agenda_notice_text }}</p>
+              <div class="meet-notice-badge">{{ section.settings.agenda_notice_badge | default: "CAMPAÑA NAVIDEÑA · AGENDA CERRADA" }}</div>
+              <h4>{{ section.settings.agenda_notice_title | default: "Agenda de reuniones cerrada hasta el 05 de enero de 2027" }}</h4>
+              <p>{{ section.settings.agenda_notice_text | default: "Estamos 100% enfocados en la operación de campaña navideña para nuestros clientes, por lo que no tendremos agenda para reuniones hasta el 05 de enero de 2027. Mientras tanto, puedes simular tus costos en el Cotizador Online o escribirnos por WhatsApp." }}</p>
             </div>
           {%- endif -%}
           <div class="meet-iframe-wrap">
@@ -3922,26 +3922,26 @@
     {
       "type": "checkbox",
       "id": "show_agenda_notice",
-      "label": "Mostrar aviso de agenda pausada (Cyber / Black Friday)",
-      "default": false
+      "label": "Mostrar aviso de agenda cerrada (Campaña Navideña)",
+      "default": true
     },
     {
       "type": "text",
       "id": "agenda_notice_badge",
       "label": "Etiqueta del aviso",
-      "default": "ALTA DEMANDA · AGENDA PAUSADA"
+      "default": "CAMPAÑA NAVIDEÑA · AGENDA CERRADA"
     },
     {
       "type": "text",
       "id": "agenda_notice_title",
       "label": "Título del aviso",
-      "default": "Agenda para información de servicio temporalmente pausada"
+      "default": "Agenda de reuniones cerrada hasta el 05 de enero de 2027"
     },
     {
       "type": "textarea",
       "id": "agenda_notice_text",
       "label": "Texto del aviso",
-      "default": "Estamos enfocados en nuestra operación de alta demanda. Mientras tanto, puedes simular tus costos en el Cotizador Online o escribirnos por WhatsApp."
+      "default": "Estamos 100% enfocados en la operación de campaña navideña para nuestros clientes, por lo que no tendremos agenda para reuniones hasta el 05 de enero de 2027. Mientras tanto, puedes simular tus costos en el Cotizador Online o escribirnos por WhatsApp."
     }
   ],
   "presets": [

@@ -9,8 +9,8 @@
 
 {%- if show_bf or show_legacy -%}
   {%- if show_bf -%}
-    {%- assign bar_badge = section.settings.bf_badge_text | default: "BLACK FRIDAY" -%}
-    {%- assign bar_message = section.settings.bf_message | default: "Operación enfocada en Black Friday: nuestra agenda de reuniones para información de servicio estará cerrada hasta el 9/12." -%}
+    {%- assign bar_badge = section.settings.bf_badge_text | default: "CAMPAÑA NAVIDEÑA" -%}
+    {%- assign bar_message = section.settings.bf_message | default: "Agenda cerrada por campaña navideña: no tendremos agenda para reuniones hasta el 05 de enero de 2027." -%}
     {%- assign bar_cta_text = section.settings.bf_cta_text | default: "Cotizar online" -%}
     {%- assign bar_cta_link = section.settings.bf_cta_link | default: "/pages/cotizador" -%}
     {%- assign bar_show_close = section.settings.bf_show_close -%}
@@ -205,7 +205,7 @@
     data-section-type="announcement"
     class="announcement-bar stocka-bf-bar relative"
     role="region"
-    aria-label="Aviso Black Friday Stocka"
+    aria-label="Aviso Campaña Navideña Stocka"
   >
     <div class="announcement-bar__content">
       {%- if bar_badge != blank -%}
@@ -243,7 +243,7 @@
       (function () {
         var bar = document.getElementById('stocka-announcement-bar');
         if (!bar) return;
-        var dismissKey = 'stocka_bf_banner_closed_2026_12_09';
+        var dismissKey = 'stocka_navidad_banner_closed_2027_01_05';
         function syncAnnouncementHeight() {
           var h = bar && bar.isConnected ? bar.offsetHeight : 0;
           document.documentElement.style.setProperty('--sf-announcement-height', h + 'px');
@@ -279,25 +279,25 @@
   "settings": [
     {
       "type": "header",
-      "content": "Banner Black Friday / Aviso Agenda"
+      "content": "Banner Campaña / Aviso Agenda"
     },
     {
       "type": "checkbox",
       "id": "show_blackfriday_banner",
-      "label": "Mostrar banner Black Friday (toda la web)",
+      "label": "Mostrar banner de campaña (toda la web)",
       "default": true
     },
     {
       "type": "text",
       "id": "bf_badge_text",
       "label": "Etiqueta / Badge",
-      "default": "BLACK FRIDAY"
+      "default": "CAMPAÑA NAVIDEÑA"
     },
     {
       "type": "textarea",
       "id": "bf_message",
       "label": "Mensaje del banner",
-      "default": "Operación enfocada en Black Friday: nuestra agenda de reuniones para información de servicio estará cerrada hasta el 9/12."
+      "default": "Agenda cerrada por campaña navideña: no tendremos agenda para reuniones hasta el 05 de enero de 2027."
     },
     {
       "type": "text",
@@ -342,7 +342,7 @@
       "type": "textarea",
       "id": "message",
       "label": "Message",
-      "default": "Operación enfocada en Black Friday: nuestra agenda de reuniones para información de servicio estará cerrada hasta el 9/12."
+      "default": "Agenda cerrada por campaña navideña: no tendremos agenda para reuniones hasta el 05 de enero de 2027."
     },
     {
       "type": "url",
