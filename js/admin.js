@@ -74840,42 +74840,26 @@ window.openBulkDeclarationStatusModal = async function() {
         : (typeof getDeclarationProducts === 'function' ? JSON.parse(JSON.stringify(getDeclarationProducts(latestDec) || [])) : []);
 
       // 2. Si retrocede desde etapa cerrada o conteo en paralelo y el usuario activó revertir stock físico
-      const wasCreditedStage = ['Recibido Conforme', 'Recepción Parcial', 'Recibido con Incidencias'].includes(prevStatus) || latestDec.parallel_count;
+      const isPrevClosedStageBulk = ['Recibido Conforme', 'Recepción Parcial', 'Recibido con Incidencias'].includes(prevStatus);
+      const wasCreditedStage = isPrevClosedStageBulk || latestDec.parallel_count === true;
+      let didRevertCreditedStockBulk = false;
       if (isRollback && wasCreditedStage && bulkConfig.revertInventory && effectiveWarehouseId) {
+        const revertResBulk = await window.revertDeclarationCreditedStock({
+          dec: latestDec,
+          warehouseId: effectiveWarehouseId,
+          productsList,
+          isPrevClosedStage: isPrevClosedStageBulk,
+          reason: `Reversa Masiva por retroceso de Ingreso (${prevStatus} -> ${nextStatus}) [#ING-${decShortCode}]: ${latestDec.title}`,
+          refDocLabel: `Reversa Masiva por retroceso de Ingreso (${prevStatus} -> ${nextStatus}) [#ING-${decShortCode}]: ${latestDec.title}`
+        });
+        totalStockReverted += revertResBulk.revertedUnits || 0;
+        didRevertCreditedStockBulk = true;
+        const isPreArrivalBulkRollback = ['Creada', 'Bodega Asignada'].includes(nextStatus);
         for (const item of productsList) {
-          const addedQty = getEffectiveClosedAddedQty(item);
-          if (addedQty > 0 && item.sku) {
-            const { data: prod } = await supabase
-              .from('products')
-              .select('id')
-              .eq('comercio', latestDec.comercio)
-              .ilike('sku', item.sku.trim())
-              .limit(1)
-              .maybeSingle();
-
-            if (prod && prod.id) {
-              const { data: inv } = await supabase
-                .from('inventory')
-                .select('id, quantity')
-                .eq('product_id', prod.id)
-                .eq('warehouse_id', effectiveWarehouseId)
-                .maybeSingle();
-
-              if (inv) {
-                const newQty = Math.max(0, (inv.quantity || 0) - addedQty);
-                await supabase.from('inventory').update({ quantity: newQty }).eq('id', inv.id);
-                await supabase.from('movements').insert([{
-                  product_id: prod.id,
-                  warehouse_id: effectiveWarehouseId,
-                  type: 'out',
-                  quantity: addedQty,
-                  reference_doc: `Reversa Masiva por retroceso de Ingreso (${prevStatus} -> ${nextStatus}) [#ING-${decShortCode}]: ${latestDec.title}`
-                }]);
-                totalStockReverted += addedQty;
-              }
-            }
-          }
           item.qty_inventory_added = 0;
+          if (isPreArrivalBulkRollback) {
+            delete item.qty_confirmed;
+          }
         }
       }
 
@@ -75019,7 +75003,10 @@ window.openBulkDeclarationStatusModal = async function() {
         : ((latestDec.real_cost !== null && latestDec.real_cost !== undefined) ? latestDec.real_cost : costCalc.realCostUf);
 
       // 6. Procesar Acreditación en Inventario Físico y Kardex (Si corresponde por cierre o por Conteo en Paralelo)
-      const isParallelActive = isFinishingStatus ? false : (bulkConfig.activateParallel || latestDec.parallel_count === true);
+      const didDisableParallelByRollback = Boolean(isRollback && wasCreditedStage && bulkConfig.revertInventory);
+      const isParallelActive = (isFinishingStatus || didDisableParallelByRollback)
+        ? false
+        : (bulkConfig.activateParallel || latestDec.parallel_count === true);
       const shouldCreditStock = ((isStockReceivingStatus && bulkConfig.creditInventory) || (isParallelActive && bulkConfig.activateParallel)) && effectiveWarehouseId;
 
       if (isFinishingStatus && pickerSupabase) {
@@ -75174,13 +75161,22 @@ window.openBulkDeclarationStatusModal = async function() {
           ...(latestDec.parallel_count_data || {}),
           initiated_at: new Date().toISOString(),
           initiated_by: currentUserEmail,
-          initial_qty_added: productsList.reduce((s, p) => s + (parseInt(p.qty_inventory_added, 10) || 0), 0)
+          initial_qty_added: productsList.reduce((s, p) => s + (parseInt(p.qty_inventory_added, 10) || 0), 0),
+          previous_status: latestDec.parallel_count_data?.previous_status || prevStatus
         };
+      } else if (didDisableParallelByRollback) {
+        updateData.parallel_count = false;
+        updateData.parallel_count_data = {};
       }
 
       if (isReceptionOrLater) {
         updateData.volume_confirmed = volumeConfirmed;
         updateData.labeling_qty_confirmed = labelingQtyConfirmed;
+      } else if (didDisableParallelByRollback && ['Creada', 'Bodega Asignada'].includes(nextStatus)) {
+        updateData.volume_confirmed = 0;
+        updateData.real_cost = 0;
+        updateData.labeling_qty_confirmed = 0;
+        updateData.additional_costs = [];
       }
 
       if (bulkConfig.stageComment) {
@@ -75703,7 +75699,9 @@ window.renderStageTransitionController = function(dec, targetStatus) {
   if (prevStatus) {
     const isRollbackSelected = activeTarget === prevStatus;
     let rollbackDesc = `Regresa el ingreso a "${prevStatus}" para corregir datos o continuar el proceso.`;
-    if (isFinalized) {
+    if (dec.parallel_count) {
+      rollbackDesc = `Desactiva el Conteo en Paralelo, revierte del inventario y Kardex las unidades provisionales acreditadas y regresa el ingreso a "${prevStatus}".`;
+    } else if (isFinalized) {
       rollbackDesc = 'Reabre este ingreso a la fase de conteo. Las unidades físicas sumadas serán revertidas temporalmente del inventario.';
     }
 
@@ -75804,13 +75802,16 @@ window.setTargetManageStatus = function(targetStatus, actionType) {
         commentInput.placeholder = `Describe qué ocurrió o se realizó al avanzar a "${targetStatus}"... (ej: Carga recibida en andén, se inicia conteo)`;
       }
     } else if (actionType === 'rollback') {
+      const parallelRollbackNote = dec.parallel_count
+        ? ' (Anulará Conteo en Paralelo y revertirá stock en Kardex)'
+        : '';
       indicatorEl.innerHTML = `
         <div style="background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 6px; padding: 0.5rem 0.75rem; display: flex; align-items: center; justify-content: space-between; font-size: 0.82rem; gap: 0.5rem; flex-wrap: wrap;">
           <span style="display: flex; align-items: center; gap: 0.4rem; color: #d97706; font-weight: 700;">
             <i class="ri-arrow-left-circle-line" style="font-size: 1.1rem;"></i>
-            Acción: Retroceder de "${currentStatus}" ➔ "${targetStatus}"
+            Acción: Retroceder de "${currentStatus}" ➔ "${targetStatus}"${parallelRollbackNote}
           </span>
-          <span class="badge" style="background: #d97706; color: white; font-size: 0.7rem; font-weight: 700;">Retroceder Etapa</span>
+          <span class="badge" style="background: #d97706; color: white; font-size: 0.7rem; font-weight: 700;">${dec.parallel_count ? 'Retroceder y Revertir Paralelo' : 'Retroceder Etapa'}</span>
         </div>
       `;
       if (commentInput) {
@@ -78189,9 +78190,15 @@ document.addEventListener('submit', async (e) => {
       const shouldNotifyWarehouseChange = notifyWhChangeCheckbox ? notifyWhChangeCheckbox.checked : true;
 
       const decShortCode = id ? id.substring(0, 8).toUpperCase() : '';
+      const isPrevClosedStage = ['Recibido Conforme', 'Recepción Parcial', 'Recibido con Incidencias'].includes(prevStatus);
+      const isPrevParallelCount = latestDec.parallel_count === true;
+      const wasCreditedStage = isPrevClosedStage || isPrevParallelCount;
       const getEffectiveClosedAddedQty = (p) => {
         if (p.qty_inventory_added !== undefined && p.qty_inventory_added !== null) {
           return parseInt(p.qty_inventory_added, 10) || 0;
+        }
+        if (!isPrevClosedStage) {
+          return 0;
         }
         if (p.qty_confirmed !== undefined && p.qty_confirmed !== null) {
           return parseInt(p.qty_confirmed, 10) || 0;
@@ -78199,23 +78206,40 @@ document.addEventListener('submit', async (e) => {
         return parseInt(p.qty, 10) || 0;
       };
 
-      // Si retrocede desde una etapa de recepción cerrada (Recibido Conforme, Recepción Parcial, Recibido con Incidencias),
-      // confirmar y revertir stock físico si ya se había sumado
-      if (isRollback && ['Recibido Conforme', 'Recepción Parcial', 'Recibido con Incidencias'].includes(prevStatus)) {
-        const hasStockAdded = (latestDec.products_list || []).some(p => getEffectiveClosedAddedQty(p) > 0);
-        if (hasStockAdded) {
-          const confirmRollback = await Swal.fire({
-            title: '¿Confirmar retroceso de etapa?',
-            html: `
+      // Si retrocede desde una etapa de recepción cerrada o desde Conteo en Paralelo activo,
+      // confirmar, desactivar Conteo en Paralelo y revertir stock físico de forma atómica
+      let didRollbackStockAndParallel = false;
+      let revertedUnitsOnRollback = 0;
+      if (isRollback && wasCreditedStage) {
+        const totalCreditedUnits = (latestDec.products_list || []).reduce((sum, p) => sum + getEffectiveClosedAddedQty(p), 0);
+        const hasStockAdded = totalCreditedUnits > 0;
+        if (hasStockAdded || isPrevParallelCount) {
+          const whLabelRollback = latestDec.warehouses?.name || 'bodega asignada';
+          const rollbackTitle = isPrevParallelCount
+            ? '¿Confirmar retroceso y anular Conteo en Paralelo?'
+            : '¿Confirmar retroceso de etapa?';
+          const rollbackBodyHtml = isPrevParallelCount
+            ? `
               <div style="text-align: left; font-size: 0.9rem; line-height: 1.5;">
-                <p>Este ingreso se encontraba en <strong>${prevStatus}</strong> y pasará a <strong>${status}</strong>.</p>
-                <p>Las unidades físicas que ya habían sido acreditadas en el inventario serán revertidas de forma segura para permitir un nuevo conteo sin duplicidad de stock.</p>
+                <p>Este ingreso tiene <strong>Conteo en Paralelo activo</strong> en <strong>${window.escapeHtml(prevStatus)}</strong> y pasará a <strong>${window.escapeHtml(status)}</strong>.</p>
+                <p>Se desactivará el <strong>Conteo en Paralelo</strong> y ${hasStockAdded ? `se revertirán <strong>${totalCreditedUnits.toLocaleString('es-CL')} unidades</strong> acreditadas provisionalmente en <strong>${window.escapeHtml(whLabelRollback)}</strong> (actualizando inventario y Kardex)` : 'se limpiará su estado provisional'}.</p>
+                <p style="color: #d97706; font-weight: 700; margin-top: 0.5rem;">¿Deseas continuar con el retroceso y reverso?</p>
+              </div>
+            `
+            : `
+              <div style="text-align: left; font-size: 0.9rem; line-height: 1.5;">
+                <p>Este ingreso se encontraba en <strong>${window.escapeHtml(prevStatus)}</strong> y pasará a <strong>${window.escapeHtml(status)}</strong>.</p>
+                <p>Las <strong>${totalCreditedUnits.toLocaleString('es-CL')} unidades</strong> físicas que ya habían sido acreditadas en el inventario serán revertidas de forma segura en Kardex para permitir un nuevo conteo sin duplicidad de stock.</p>
                 <p style="color: #d97706; font-weight: 700; margin-top: 0.5rem;">¿Deseas continuar con el retroceso?</p>
               </div>
-            `,
+            `;
+
+          const confirmRollback = await Swal.fire({
+            title: rollbackTitle,
+            html: rollbackBodyHtml,
             icon: 'warning',
             showCancelButton: true,
-            confirmButtonText: 'Sí, retroceder y revertir',
+            confirmButtonText: isPrevParallelCount ? 'Sí, anular paralelo y revertir' : 'Sí, retroceder y revertir',
             cancelButtonText: 'Cancelar',
             confirmButtonColor: '#d97706'
           });
@@ -78228,60 +78252,40 @@ document.addEventListener('submit', async (e) => {
             return;
           }
 
-          // Ejecutar reversa de inventario físico
+          // Ejecutar reversa atómica de inventario físico (pre-valida stock antes de mutar nada)
           const targetWarehouseId = latestDec.warehouse_id || warehouseId;
-          if (targetWarehouseId) {
-            for (const item of (latestDec.products_list || [])) {
-              const addedQty = getEffectiveClosedAddedQty(item);
-              if (addedQty > 0 && item.sku) {
-                try {
-                  const { data: prod } = await supabase
-                    .from('products')
-                    .select('id')
-                    .eq('comercio', latestDec.comercio)
-                    .ilike('sku', item.sku.trim())
-                    .limit(1)
-                    .maybeSingle();
+          if (hasStockAdded && targetWarehouseId) {
+            const revReason = isPrevParallelCount
+              ? `Reversa Conteo en Paralelo por retroceso (${prevStatus} -> ${status}) [#ING-${decShortCode} - ${latestDec.title}]`
+              : `Reversa por retroceso de Ingreso (${prevStatus} -> ${status}) [#ING-${decShortCode} - ${latestDec.title}]`;
+            const revRefDoc = isPrevParallelCount
+              ? `Reversa Conteo en Paralelo por retroceso (${prevStatus} -> ${status}) [#ING-${decShortCode}]: ${latestDec.title}`
+              : `Reversa por retroceso de Ingreso (${prevStatus} -> ${status}) [#ING-${decShortCode}]: ${latestDec.title}`;
 
-                  if (prod && prod.id) {
-                    const { data: inv } = await supabase
-                      .from('inventory')
-                      .select('id, quantity')
-                      .eq('product_id', prod.id)
-                      .eq('warehouse_id', targetWarehouseId)
-                      .maybeSingle();
-
-                    if (inv) {
-                      const newQty = Math.max(0, (inv.quantity || 0) - addedQty);
-                      await supabase
-                        .from('inventory')
-                        .update({ quantity: newQty })
-                        .eq('id', inv.id);
-
-                      await supabase
-                        .from('movements')
-                        .insert([{
-                          product_id: prod.id,
-                          warehouse_id: targetWarehouseId,
-                          type: 'out',
-                          quantity: addedQty,
-                          reference_doc: `Reversa por retroceso de Ingreso (${prevStatus} -> ${status}) [#ING-${decShortCode}]: ${latestDec.title}`
-                        }]);
-                    }
-                  }
-                } catch (revertErr) {
-                  console.error('Error revirtiendo inventario al retroceder:', revertErr);
-                }
-              }
-              item.qty_inventory_added = 0;
-            }
+            const revertRes = await window.revertDeclarationCreditedStock({
+              dec: latestDec,
+              warehouseId: targetWarehouseId,
+              productsList: latestDec.products_list || [],
+              isPrevClosedStage,
+              reason: revReason,
+              refDocLabel: revRefDoc
+            });
+            revertedUnitsOnRollback = revertRes.revertedUnits || 0;
           }
+
+          for (const item of (latestDec.products_list || [])) {
+            item.qty_inventory_added = 0;
+          }
+          if (Array.isArray(window.currentDeclarationProductsEditing) && window.currentDeclarationProductsEditing_id === id) {
+            window.currentDeclarationProductsEditing.forEach(p => { p.qty_inventory_added = 0; });
+          }
+          didRollbackStockAndParallel = true;
         }
       }
 
       let actionTag = '[ACTUALIZACIÓN]';
       if (isAdvance) actionTag = '[AVANCE]';
-      if (isRollback) actionTag = '[RETROCESO]';
+      if (isRollback) actionTag = (didRollbackStockAndParallel && isPrevParallelCount) ? '[RETROCESO / REVERSA CONTEO EN PARALELO]' : '[RETROCESO]';
       if (isWarehouseChanged && isStay) actionTag = '[CAMBIO DE SUCURSAL]';
 
       let whChangeCommentPrefix = '';
@@ -78291,11 +78295,15 @@ document.addEventListener('submit', async (e) => {
         whChangeCommentPrefix = `Sucursal cambiada de "${prevWhLabel}" a "${selectedOptionText}". `;
       }
 
+      const parallelRevertSuffix = (didRollbackStockAndParallel && isPrevParallelCount)
+        ? ` (Conteo en Paralelo desactivado${revertedUnitsOnRollback > 0 ? `, -${revertedUnitsOnRollback.toLocaleString('es-CL')} uds revertidas en Kardex` : ''}).`
+        : '';
+
       const existingHistory = latestDec.history || [];
       const newHistoryEntry = {
         status: status,
         timestamp: new Date().toISOString(),
-        comment: `${actionTag} ${whChangeCommentPrefix}${stageComment}`
+        comment: `${actionTag} ${whChangeCommentPrefix}${stageComment}${parallelRevertSuffix}`
       };
 
       const cleanAdditionalCosts = Array.isArray(window.currentDeclarationAdditionalCosts)
@@ -78413,17 +78421,39 @@ document.addEventListener('submit', async (e) => {
       if (warehouseId) {
         updateData.warehouse_id = warehouseId;
       }
-      if (isRollback && ['Recibido Conforme', 'Recepción Parcial', 'Recibido con Incidencias'].includes(prevStatus)) {
-        if (updateData.products_list) {
-          updateData.products_list.forEach(p => { p.qty_inventory_added = 0; });
+
+      const isPreArrivalRollback = isRollback && ['Creada', 'Bodega Asignada'].includes(status);
+      if (didRollbackStockAndParallel) {
+        const listToReset = updateData.products_list || (Array.isArray(latestDec.products_list) ? JSON.parse(JSON.stringify(latestDec.products_list)) : null);
+        if (listToReset) {
+          listToReset.forEach(p => {
+            p.qty_inventory_added = 0;
+            if (isPreArrivalRollback) {
+              delete p.qty_confirmed;
+            }
+          });
+          updateData.products_list = listToReset;
+        }
+        if (isPreArrivalRollback) {
+          updateData.quantity_received = 0;
+          updateData.quantity_incidents = 0;
+          updateData.incidents_list = [];
+          updateData.volume_confirmed = 0;
+          updateData.real_cost = 0;
+          updateData.labeling_qty_confirmed = 0;
+          updateData.additional_costs = [];
         }
       }
 
-      // Mantener o desactivar parallel_count si se finaliza
+      // Mantener o desactivar parallel_count si se finaliza o si se revirtió por retroceso
       const isFinishingStatus = ['Recibido Conforme', 'Recibido con Incidencias'].includes(status);
-      const isParallelCountActive = (latestDec.parallel_count === true);
-      updateData.parallel_count = isFinishingStatus ? false : isParallelCountActive;
-      if (latestDec.parallel_count_data) {
+      const isParallelCountActive = (isFinishingStatus || didRollbackStockAndParallel)
+        ? false
+        : (latestDec.parallel_count === true);
+      updateData.parallel_count = isParallelCountActive;
+      if (didRollbackStockAndParallel) {
+        updateData.parallel_count_data = {};
+      } else if (latestDec.parallel_count_data) {
         updateData.parallel_count_data = latestDec.parallel_count_data;
       }
 
@@ -78950,12 +78980,20 @@ document.addEventListener('submit', async (e) => {
         console.error('Error al enviar notificaciones:', notifErr);
       }
 
+      if (didRollbackStockAndParallel) {
+        const parallelBannerEl = document.getElementById('manage-dec-parallel-count-banner');
+        if (parallelBannerEl) parallelBannerEl.style.display = 'none';
+      }
+
       if (window.Swal) {
+        const successText = (didRollbackStockAndParallel && revertedUnitsOnRollback > 0)
+          ? `El ingreso volvió a etapa "${status}" y se revirtieron -${revertedUnitsOnRollback.toLocaleString('es-CL')} uds en bodega y Kardex.`
+          : `El ingreso ha sido guardado exitosamente en etapa: ${status}`;
         window.Swal.fire({
           icon: 'success',
           title: '¡Recepción Actualizada!',
-          text: `El ingreso ha sido guardado exitosamente en etapa: ${status}`,
-          timer: 2000,
+          text: successText,
+          timer: didRollbackStockAndParallel ? 3200 : 2000,
           showConfirmButton: false
         });
       } else {
@@ -78982,12 +79020,12 @@ document.addEventListener('submit', async (e) => {
           errorMsg = `El estado seleccionado ("${status}") no está permitido por la restricción de estados en Supabase (stock_declarations_status_check).`;
         }
       }
-      alertContainer.innerHTML = `<div class="alert alert-error" style="display:block;">Error al guardar cambios: ${errorMsg}</div>`;
+      alertContainer.innerHTML = `<div class="alert alert-error" style="display:block; white-space: pre-line;">Error al guardar cambios: ${errorMsg}</div>`;
       if (window.Swal) {
         window.Swal.fire({
           icon: 'error',
           title: 'Error al procesar ingreso',
-          html: `Ocurrió un error al guardar los cambios: <br><strong>${errorMsg}</strong>`
+          html: `<div style="text-align: left; white-space: pre-line; font-size: 0.88rem;">Ocurrió un error al guardar los cambios:<br><strong>${errorMsg}</strong></div>`
         });
       }
     } finally {
@@ -78999,7 +79037,232 @@ document.addEventListener('submit', async (e) => {
   }
 });
 
-// --- CONTEO EN PARALELO (STOCK INGRESADO Y CONCILIACIÓN FINAL) ---
+// --- CONTEO EN PARALELO (STOCK INGRESADO, ANULACIÓN Y CONCILIACIÓN FINAL) ---
+
+/**
+ * Helper reutilizable y seguro para revertir el stock acreditado por una declaración
+ * (etapa cerrada o Conteo en Paralelo) sin introducir descuadres entre Inventario y Kardex:
+ * 1) Pre-valida que todos los SKUs tengan saldo neto suficiente antes de mutar nada.
+ * 2) Usa el RPC atómico `reverse_kardex_movement` cuando los movimientos `[#ING-XXXX]` coinciden
+ *    exactamente con las unidades acreditadas (dejando el movimiento original marcado como reversado
+ *    y con auditoría en `kardex_audit_logs`), o ejecuta descuento + contramovimiento exacto en fallback.
+ */
+window.revertDeclarationCreditedStock = async function({
+  dec,
+  warehouseId,
+  productsList = null,
+  isPrevClosedStage = false,
+  reason = '',
+  refDocLabel = ''
+}) {
+  if (!dec || !warehouseId) {
+    return { revertedUnits: 0, revertedSkus: 0, reversedMovementsCount: 0, details: [] };
+  }
+
+  const decShortCode = String(dec.id || '').substring(0, 8).toUpperCase();
+  const list = Array.isArray(productsList)
+    ? productsList
+    : (Array.isArray(dec.products_list) ? dec.products_list : []);
+
+  const getAddedQty = (p) => {
+    if (!p) return 0;
+    if (p.qty_inventory_added !== undefined && p.qty_inventory_added !== null) {
+      return parseInt(p.qty_inventory_added, 10) || 0;
+    }
+    if (!isPrevClosedStage) {
+      return 0;
+    }
+    if (p.qty_confirmed !== undefined && p.qty_confirmed !== null) {
+      return parseInt(p.qty_confirmed, 10) || 0;
+    }
+    return parseInt(p.qty, 10) || 0;
+  };
+
+  // 1. Resolver productos y consolidar cantidades acreditadas por product_id
+  const aggregatedByProduct = new Map();
+  for (const item of list) {
+    const addedQty = getAddedQty(item);
+    if (addedQty <= 0 || !item.sku) continue;
+
+    let productId = item.product_id || null;
+    if (!productId) {
+      const { data: prod } = await supabase
+        .from('products')
+        .select('id')
+        .eq('comercio', dec.comercio)
+        .ilike('sku', item.sku.trim())
+        .limit(1)
+        .maybeSingle();
+      if (prod && prod.id) productId = prod.id;
+    }
+    if (!productId) continue;
+
+    const existing = aggregatedByProduct.get(productId);
+    if (existing) {
+      existing.qtyToRevert += addedQty;
+    } else {
+      aggregatedByProduct.set(productId, {
+        productId,
+        sku: String(item.sku || '').trim(),
+        name: item.name || item.sku || '',
+        qtyToRevert: addedQty
+      });
+    }
+  }
+
+  if (aggregatedByProduct.size === 0) {
+    return { revertedUnits: 0, revertedSkus: 0, reversedMovementsCount: 0, details: [] };
+  }
+
+  const productIds = Array.from(aggregatedByProduct.keys());
+
+  // 2. Pre-validación de stock neto suficiente para TODOS los SKUs (evita reversos parciales o descuadre Kardex)
+  const { data: invRows, error: invFetchErr } = await supabase
+    .from('inventory')
+    .select('id, product_id, quantity, deficit_quantity')
+    .eq('warehouse_id', warehouseId)
+    .in('product_id', productIds);
+
+  if (invFetchErr) throw invFetchErr;
+
+  const invMap = new Map();
+  (invRows || []).forEach(r => invMap.set(r.product_id, r));
+
+  const shortages = [];
+  for (const entry of aggregatedByProduct.values()) {
+    const inv = invMap.get(entry.productId);
+    const currentNet = inv ? ((parseInt(inv.quantity, 10) || 0) - (parseInt(inv.deficit_quantity, 10) || 0)) : 0;
+    if (currentNet < entry.qtyToRevert) {
+      shortages.push({
+        sku: entry.sku,
+        name: entry.name,
+        currentNet,
+        qtyToRevert: entry.qtyToRevert
+      });
+    }
+  }
+
+  if (shortages.length > 0) {
+    const detailLines = shortages
+      .map(s => `• ${s.sku}: stock actual ${s.currentNet} uds vs ${s.qtyToRevert} uds a revertir`)
+      .join('\n');
+    throw new Error(
+      `No es posible revertir el stock porque algunos SKU ya tuvieron salidas o tienen stock insuficiente en bodega:\n${detailLines}\n\nRevisa los despachos/movimientos recientes antes de revertir para no descuadrar el Kardex.`
+    );
+  }
+
+  // 3. Buscar movimientos activos (no reversados) etiquetados con [#ING-XXXX] en esta bodega
+  let activeMovsByProduct = new Map();
+  if (decShortCode) {
+    try {
+      const { data: activeMovs, error: movFetchErr } = await supabase
+        .from('movements')
+        .select('id, product_id, type, quantity, reference_doc, reversed_at, reversed_from_movement_id')
+        .eq('warehouse_id', warehouseId)
+        .in('product_id', productIds)
+        .ilike('reference_doc', `%[#ING-${decShortCode}]%`)
+        .is('reversed_at', null)
+        .is('reversed_from_movement_id', null);
+
+      if (!movFetchErr && Array.isArray(activeMovs)) {
+        activeMovs.forEach(m => {
+          if (!activeMovsByProduct.has(m.product_id)) activeMovsByProduct.set(m.product_id, []);
+          activeMovsByProduct.get(m.product_id).push(m);
+        });
+      }
+    } catch (movErr) {
+      console.warn('[revertDeclarationCreditedStock] No se pudieron consultar movimientos previos para reverso atómico:', movErr);
+    }
+  }
+
+  const cleanReason = (String(reason || '').trim().length >= 5)
+    ? String(reason).trim()
+    : `Reversa de stock en ingreso #ING-${decShortCode} (${dec.title || 'Sin título'})`;
+  const fallbackRefDoc = String(refDocLabel || '').trim()
+    || `Reversa Conteo en Paralelo / Retroceso [#ING-${decShortCode}]: ${dec.title || ''}`;
+
+  let revertedUnits = 0;
+  let revertedSkus = 0;
+  let reversedMovementsCount = 0;
+  const details = [];
+
+  // 4. Ejecutar reverso por SKU
+  for (const entry of aggregatedByProduct.values()) {
+    const { productId, sku, name, qtyToRevert } = entry;
+    const prodMovs = activeMovsByProduct.get(productId) || [];
+    const inMovs = prodMovs.filter(m => m.type === 'in');
+    const outMovs = prodMovs.filter(m => m.type === 'out');
+    const sumIn = inMovs.reduce((sum, m) => sum + (parseInt(m.quantity, 10) || 0), 0);
+
+    let usedRpcForProduct = false;
+    if (inMovs.length > 0 && outMovs.length === 0 && sumIn === qtyToRevert) {
+      let rpcMissing = false;
+      for (const m of inMovs) {
+        const { data: revRes, error: revErr } = await supabase.rpc('reverse_kardex_movement', {
+          p_movement_id: m.id,
+          p_reason: cleanReason,
+          p_sync_order_flag: false
+        });
+        if (revErr) {
+          const msg = String(revErr.message || '');
+          if ((revErr.code === 'PGRST202' || revErr.code === '42883' || msg.includes('reverse_kardex_movement')) && m === inMovs[0]) {
+            rpcMissing = true;
+            break;
+          }
+          throw revErr;
+        }
+        reversedMovementsCount += 1;
+        usedRpcForProduct = true;
+      }
+      if (usedRpcForProduct && !rpcMissing) {
+        revertedUnits += qtyToRevert;
+        revertedSkus += 1;
+        details.push({ productId, sku, name, reverted: qtyToRevert, method: 'rpc' });
+        continue;
+      }
+    }
+
+    // Fallback seguro (declaraciones editadas con salidas intermedias, legadas sin [#ING-XXXX] o sin RPC)
+    const { data: freshInv, error: freshInvErr } = await supabase
+      .from('inventory')
+      .select('id, quantity, deficit_quantity')
+      .eq('product_id', productId)
+      .eq('warehouse_id', warehouseId)
+      .maybeSingle();
+
+    if (freshInvErr) throw freshInvErr;
+    const freshQty = parseInt(freshInv?.quantity, 10) || 0;
+    const freshDef = parseInt(freshInv?.deficit_quantity, 10) || 0;
+    if (!freshInv || (freshQty - freshDef) < qtyToRevert) {
+      throw new Error(
+        `Stock insuficiente al revertir SKU ${sku} (actual: ${freshQty - freshDef} uds, requerido: ${qtyToRevert} uds).`
+      );
+    }
+
+    const { error: updInvErr } = await supabase
+      .from('inventory')
+      .update({ quantity: freshQty - qtyToRevert })
+      .eq('id', freshInv.id);
+    if (updInvErr) throw updInvErr;
+
+    const { error: insMovErr } = await supabase
+      .from('movements')
+      .insert([{
+        product_id: productId,
+        warehouse_id: warehouseId,
+        type: 'out',
+        quantity: qtyToRevert,
+        reference_doc: fallbackRefDoc
+      }]);
+    if (insMovErr) throw insMovErr;
+
+    revertedUnits += qtyToRevert;
+    revertedSkus += 1;
+    details.push({ productId, sku, name, reverted: qtyToRevert, method: 'direct' });
+  }
+
+  return { revertedUnits, revertedSkus, reversedMovementsCount, details };
+};
 
 window.startParallelCountStockIntake = async function() {
   const dec = window.currentDeclarationEditing;
@@ -79198,7 +79461,8 @@ window.startParallelCountStockIntake = async function() {
       parallel_count_data: {
         initiated_at: new Date().toISOString(),
         initiated_by: currentUserEmail,
-        initial_qty_added: totalToCredit
+        initial_qty_added: totalToCredit,
+        previous_status: dec.status || 'Bodega Asignada'
       },
       products_list: products,
       history: updatedHistory,
@@ -79288,6 +79552,297 @@ window.startParallelCountStockIntake = async function() {
       icon: 'error',
       title: 'Error al activar',
       text: err.message || 'Ocurrió un error inesperado al acreditar el inventario.'
+    });
+  }
+};
+
+window.cancelParallelCountStockIntake = async function() {
+  const dec = window.currentDeclarationEditing;
+  if (!dec || !dec.id) return;
+
+  try {
+    // 1. Obtener estado fresco desde Supabase para evitar operar sobre caché desactualizada
+    const { data: freshDec, error: fetchErr } = await supabase
+      .from('stock_declarations')
+      .select('*, warehouses(id, name, address, comuna, operating_days)')
+      .eq('id', dec.id)
+      .single();
+
+    if (fetchErr || !freshDec) throw (fetchErr || new Error('No se encontró la declaración en base de datos.'));
+
+    if (!freshDec.parallel_count) {
+      if (window.Swal) {
+        Swal.fire({
+          icon: 'info',
+          title: 'Conteo en Paralelo no activo',
+          text: 'Esta declaración ya no tiene el Conteo en Paralelo activo.'
+        });
+      }
+      const parallelBanner = document.getElementById('manage-dec-parallel-count-banner');
+      if (parallelBanner) parallelBanner.style.display = 'none';
+      return;
+    }
+
+    const warehouseId = freshDec.warehouse_id || dec.warehouse_id || document.getElementById('manage-dec-warehouse-select')?.value || '';
+    const whName = freshDec.warehouses?.name || dec.warehouses?.name || 'la bodega asignada';
+    const decShortCode = String(freshDec.id).substring(0, 8).toUpperCase();
+    const products = Array.isArray(freshDec.products_list) && freshDec.products_list.length > 0
+      ? JSON.parse(JSON.stringify(freshDec.products_list))
+      : (getDeclarationProducts(freshDec) || []);
+
+    const creditedRows = [];
+    let totalCreditedUnits = 0;
+    products.forEach(p => {
+      const added = parseInt(p.qty_inventory_added, 10) || 0;
+      if (added > 0) {
+        totalCreditedUnits += added;
+        creditedRows.push({
+          sku: p.sku || 'S/SKU',
+          name: p.name || 'Sin nombre',
+          added
+        });
+      }
+    });
+
+    // Determinar la etapa previa más probable antes de activar Conteo en Paralelo
+    const allowedRestoreStages = [
+      'Bodega Asignada',
+      'En Recepción - Pendiente Conteo',
+      'En proceso de conteo/clasificación'
+    ];
+    let defaultTargetStatus = 'En Recepción - Pendiente Conteo';
+    const savedPrev = freshDec.parallel_count_data?.previous_status;
+    if (savedPrev && allowedRestoreStages.includes(savedPrev)) {
+      defaultTargetStatus = savedPrev;
+    } else if (Array.isArray(freshDec.history) && freshDec.history.length > 0) {
+      for (let i = freshDec.history.length - 1; i >= 0; i--) {
+        const h = freshDec.history[i];
+        const commentStr = String(h?.comment || '');
+        if (commentStr.includes('[CONTEO EN PARALELO]') && i > 0) {
+          const prevEntryStatus = freshDec.history[i - 1]?.status;
+          if (prevEntryStatus && allowedRestoreStages.includes(prevEntryStatus)) {
+            defaultTargetStatus = prevEntryStatus;
+          }
+          break;
+        }
+      }
+    }
+
+    const previewRowsHtml = creditedRows.length > 0
+      ? creditedRows.map(r => `
+          <tr style="border-bottom: 1px solid var(--color-border); font-size: 0.8rem;">
+            <td style="padding: 6px 10px; font-family: monospace; font-weight: 700; color: var(--color-primary);">${window.escapeHtml(r.sku)}</td>
+            <td style="padding: 6px 10px; color: var(--color-text-main); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${window.escapeHtml(r.name)}">${window.escapeHtml(r.name)}</td>
+            <td style="padding: 6px 10px; text-align: right; font-weight: 700; color: #dc2626;">-${r.added.toLocaleString('es-CL')} uds</td>
+          </tr>
+        `).join('')
+      : `<tr><td colspan="3" style="padding: 10px; text-align: center; color: var(--color-text-muted); font-size: 0.8rem;">Sin unidades acreditadas registradas (solo se desactivará el estado de Conteo en Paralelo).</td></tr>`;
+
+    const modalHtml = `
+      <div style="text-align: left; font-size: 0.86rem; line-height: 1.5; color: var(--color-text-main);">
+        <div style="background: rgba(239, 68, 68, 0.08); border-left: 3px solid #dc2626; padding: 0.65rem 0.85rem; border-radius: 0 6px 6px 0; margin-bottom: 0.85rem; font-size: 0.82rem;">
+          <strong style="color: #b91c1c; display: block; margin-bottom: 2px;"><i class="ri-error-warning-line"></i> Se revertirá el stock provisional acreditado</strong>
+          Se descontarán <strong>${totalCreditedUnits.toLocaleString('es-CL')} unidades</strong> de <strong>${creditedRows.length} SKU(s)</strong> en <strong>${window.escapeHtml(whName)}</strong>, reversando los movimientos en Kardex y desactivando el Conteo en Paralelo.
+        </div>
+
+        <div style="max-height: 180px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: 6px; margin-bottom: 0.9rem;">
+          <table style="width: 100%; border-collapse: collapse;">
+            <thead>
+              <tr style="background: var(--color-bg); position: sticky; top: 0; border-bottom: 1px solid var(--color-border); font-size: 0.74rem; color: var(--color-text-muted);">
+                <th style="padding: 6px 10px; text-align: left;">SKU</th>
+                <th style="padding: 6px 10px; text-align: left;">Producto</th>
+                <th style="padding: 6px 10px; text-align: right;">Reversa</th>
+              </tr>
+            </thead>
+            <tbody>${previewRowsHtml}</tbody>
+          </table>
+        </div>
+
+        <div style="margin-bottom: 0.75rem;">
+          <label for="swal-cancel-parallel-target-stage" style="display: block; font-weight: 700; font-size: 0.8rem; margin-bottom: 4px; color: var(--color-text-main);">
+            Etapa destino del ingreso tras anular:
+          </label>
+          <select id="swal-cancel-parallel-target-stage" class="swal2-input" style="width: 100%; margin: 0; height: 38px; font-size: 0.84rem; padding: 0 10px;">
+            <option value="Bodega Asignada" ${defaultTargetStatus === 'Bodega Asignada' ? 'selected' : ''}>Bodega Asignada (Carga aún no llega a bodega)</option>
+            <option value="En Recepción - Pendiente Conteo" ${defaultTargetStatus === 'En Recepción - Pendiente Conteo' ? 'selected' : ''}>En Recepción - Pendiente Conteo (Carga en andén)</option>
+            <option value="En proceso de conteo/clasificación" ${defaultTargetStatus === 'En proceso de conteo/clasificación' ? 'selected' : ''}>En proceso de conteo/clasificación (Contar sin acreditar stock)</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="swal-cancel-parallel-reason" style="display: block; font-weight: 700; font-size: 0.8rem; margin-bottom: 4px; color: var(--color-text-main);">
+            Motivo de auditoría (Kardex e historial):
+          </label>
+          <input id="swal-cancel-parallel-reason" type="text" class="swal2-input" style="width: 100%; margin: 0; height: 38px; font-size: 0.84rem;" value="Anulación de Conteo en Paralelo activado por error" placeholder="Ej: Carga aún no arriba a bodega">
+        </div>
+      </div>
+    `;
+
+    const confirmRes = await Swal.fire({
+      title: '¿Anular Conteo en Paralelo?',
+      html: modalHtml,
+      width: '620px',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonText: '<i class="ri-arrow-go-back-line"></i> Sí, Anular y Revertir Stock',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#dc2626',
+      cancelButtonColor: '#64748b',
+      preConfirm: () => {
+        const targetStage = document.getElementById('swal-cancel-parallel-target-stage')?.value || defaultTargetStatus;
+        const reasonText = (document.getElementById('swal-cancel-parallel-reason')?.value || '').trim();
+        if (reasonText.length < 5) {
+          Swal.showValidationMessage('Ingresa un motivo de auditoría válido (mínimo 5 caracteres).');
+          return false;
+        }
+        return { targetStage, reasonText };
+      }
+    });
+
+    if (!confirmRes.isConfirmed || !confirmRes.value) return;
+
+    const { targetStage, reasonText } = confirmRes.value;
+
+    Swal.fire({
+      title: 'Anulando Conteo en Paralelo...',
+      text: 'Revirtiendo stock en bodega y registrando contramovimientos en Kardex...',
+      allowOutsideClick: false,
+      didOpen: () => { Swal.showLoading(); }
+    });
+
+    let currentUserEmail = 'Administración Stocka';
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user && user.email) currentUserEmail = user.email;
+    } catch (uErr) { /* ignore */ }
+
+    // 2. Revertir inventario y Kardex de forma atómica (pre-validando stock antes de mutar)
+    let revertResult = { revertedUnits: 0, revertedSkus: 0, reversedMovementsCount: 0 };
+    if (totalCreditedUnits > 0 && warehouseId) {
+      revertResult = await window.revertDeclarationCreditedStock({
+        dec: freshDec,
+        warehouseId,
+        productsList: products,
+        isPrevClosedStage: false,
+        reason: `${reasonText} [#ING-${decShortCode} - ${freshDec.title}]`,
+        refDocLabel: `Reversa Conteo en Paralelo (${reasonText}) [#ING-${decShortCode}]: ${freshDec.title}`
+      });
+    }
+
+    // 3. Limpiar products_list y estado de la declaración
+    const isPreArrivalTarget = ['Creada', 'Bodega Asignada'].includes(targetStage);
+    const cleanedProducts = products.map(item => {
+      const copy = { ...item, qty_inventory_added: 0 };
+      if (isPreArrivalTarget) {
+        delete copy.qty_confirmed;
+      }
+      return copy;
+    });
+
+    const nowIso = new Date().toISOString();
+    const updatedHistory = [
+      ...(Array.isArray(freshDec.history) ? freshDec.history : []),
+      {
+        status: targetStage,
+        timestamp: nowIso,
+        author: currentUserEmail,
+        comment: `[REVERSA CONTEO EN PARALELO] ${reasonText}. Se revirtieron -${revertResult.revertedUnits.toLocaleString('es-CL')} uds en ${whName} (Kardex actualizado) y se restauró la etapa a "${targetStage}". Operador: ${currentUserEmail}.`
+      }
+    ];
+
+    const updatePayload = {
+      status: targetStage,
+      parallel_count: false,
+      parallel_count_data: {},
+      products_list: cleanedProducts,
+      history: updatedHistory,
+      updated_at: nowIso
+    };
+
+    if (isPreArrivalTarget) {
+      updatePayload.quantity_received = 0;
+      updatePayload.quantity_incidents = 0;
+      updatePayload.incidents_list = [];
+      updatePayload.volume_confirmed = 0;
+      updatePayload.real_cost = 0;
+      updatePayload.labeling_qty_confirmed = 0;
+      updatePayload.additional_costs = [];
+    }
+
+    let { error: updateErr } = await supabase
+      .from('stock_declarations')
+      .update(updatePayload)
+      .eq('id', freshDec.id);
+
+    if (updateErr && updateErr.message && updateErr.message.includes('parallel_count')) {
+      delete updatePayload.parallel_count;
+      delete updatePayload.parallel_count_data;
+      const resFb = await supabase
+        .from('stock_declarations')
+        .update(updatePayload)
+        .eq('id', freshDec.id);
+      if (resFb.error) throw resFb.error;
+    } else if (updateErr) {
+      throw updateErr;
+    }
+
+    // 4. Sincronizar estado en memoria y refrescar interfaz del modal + tabla
+    const updatedDecInMem = {
+      ...freshDec,
+      ...updatePayload
+    };
+    window.currentDeclarationEditing = updatedDecInMem;
+    window.currentDeclarationProductsEditing = cleanedProducts;
+    window.currentDeclarationProductsEditing_id = freshDec.id;
+
+    const parallelBanner = document.getElementById('manage-dec-parallel-count-banner');
+    if (parallelBanner) parallelBanner.style.display = 'none';
+
+    if (isPreArrivalTarget) {
+      const qtyRecInp = document.getElementById('manage-dec-qty-received');
+      if (qtyRecInp) qtyRecInp.value = 0;
+      const volConfInp = document.getElementById('manage-dec-volume-confirmed');
+      if (volConfInp) volConfInp.value = 0;
+      const realCostInp = document.getElementById('manage-dec-real-cost');
+      if (realCostInp) realCostInp.value = 0;
+    }
+
+    window.setTargetManageStatus(targetStage, 'stay');
+    if (window.renderDeclarationHistoryTimeline) {
+      window.renderDeclarationHistoryTimeline(updatedDecInMem);
+    }
+    if (window.renderManageDeclarationProducts) {
+      window.renderManageDeclarationProducts(updatedDecInMem, targetStage);
+    }
+    if (window.recalculateManageDeclarationTotals) {
+      window.recalculateManageDeclarationTotals();
+    }
+    if (window.recalculateManageDeclarationCosts) {
+      window.recalculateManageDeclarationCosts();
+    }
+
+    window._adminDeclarationsCache = null;
+    if (typeof window.refreshActiveDeclarationsView === 'function') {
+      window.refreshActiveDeclarationsView();
+    } else {
+      renderDeclarationsAdmin();
+    }
+
+    Swal.fire({
+      icon: 'success',
+      title: '¡Conteo en Paralelo Anulado!',
+      html: `
+        Se revirtieron <strong>${revertResult.revertedUnits.toLocaleString('es-CL')} unidades</strong> (${revertResult.revertedSkus} SKU) en <strong>${window.escapeHtml(whName)}</strong>.<br>
+        La declaración volvió a etapa <strong>"${window.escapeHtml(targetStage)}"</strong> sin stock acreditado.
+      `,
+      confirmButtonColor: '#10b981'
+    });
+  } catch (err) {
+    console.error('Error anulando conteo en paralelo:', err);
+    Swal.fire({
+      icon: 'error',
+      title: 'No se pudo anular el Conteo en Paralelo',
+      html: `<div style="text-align: left; white-space: pre-line; font-size: 0.86rem;">${window.escapeHtml(err.message || 'Ocurrió un error inesperado al revertir el inventario.')}</div>`
     });
   }
 };
