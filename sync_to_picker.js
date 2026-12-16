@@ -368,19 +368,33 @@ function resolveOrderTracking(order) {
 
 async function syncLocationsBidirectional() {
   try {
-    // 1. Obtener todas las ubicaciones de WMS
-    const { data: wmsLocs, error: wmsErr } = await wmsClient.from('product_locations').select('*');
-    if (wmsErr) {
-      console.warn("⚠️ [SYNC LOCS] Error al consultar product_locations de WMS:", wmsErr.message);
-      return;
+    // 1. Obtener todas las ubicaciones de WMS (paginado para soportar >1000 registros)
+    const wmsLocs = [];
+    const pageSize = 1000;
+    for (let from = 0; ; from += pageSize) {
+      const { data: page, error: wmsErr } = await wmsClient
+        .from('product_locations')
+        .select('*')
+        .range(from, from + pageSize - 1);
+      if (wmsErr) {
+        console.warn("⚠️ [SYNC LOCS] Error al consultar product_locations de WMS:", wmsErr.message);
+        return;
+      }
+      if (!page || page.length === 0) break;
+      wmsLocs.push(...page);
+      if (page.length < pageSize) break;
     }
 
-    // 2. Asegurar que todas las ubicaciones de WMS existan y estén sincronizadas en Picker
-    // (El stock real se consulta en tiempo real desde WMS en Picker; is_zero_stock ya no bloquea ubicaciones)
-    if (wmsLocs && wmsLocs.length > 0) {
+    // 2. Sincronizar ubicaciones y estado de cajas (abierta / cerrada / inactiva) WMS -> Picker
+    if (wmsLocs.length > 0) {
       const toUpsert = wmsLocs.map(l => {
+        const rawStatus = String(l.box_status || '').trim().toLowerCase();
+        const boxStatus = (rawStatus === 'abierta' || rawStatus === 'cerrada' || rawStatus === 'inactiva')
+          ? rawStatus
+          : (l.is_zero_stock === true ? 'inactiva' : 'abierta');
         return {
           id: l.id,
+          product_id: l.product_id || null,
           sku: l.sku,
           comercio: l.comercio,
           bodega_nombre: l.bodega_nombre,
@@ -388,7 +402,10 @@ async function syncLocationsBidirectional() {
           espacio: l.espacio,
           posicion: l.posicion || null,
           stock: Math.max(1, Number(l.stock) || 1),
-          is_zero_stock: false,
+          is_zero_stock: boxStatus === 'inactiva',
+          box_status: boxStatus,
+          status_updated_by: l.status_updated_by || null,
+          status_updated_at: l.status_updated_at || null,
           created_at: l.created_at,
           updated_at: l.updated_at
         };
@@ -398,6 +415,31 @@ async function syncLocationsBidirectional() {
         const batch = toUpsert.slice(i, i + 100);
         await pickerClient.from('product_locations').upsert(batch, { onConflict: 'id' });
       }
+
+      // 3. Limpiar en Picker registros eliminados en WMS
+      try {
+        const wmsIdSet = new Set(wmsLocs.map(l => String(l.id)));
+        const pickerIds = [];
+        for (let from = 0; ; from += pageSize) {
+          const { data: pPage, error: pErr } = await pickerClient
+            .from('product_locations')
+            .select('id')
+            .range(from, from + pageSize - 1);
+          if (pErr || !pPage || pPage.length === 0) break;
+          pPage.forEach(r => pickerIds.push(String(r.id)));
+          if (pPage.length < pageSize) break;
+        }
+        const staleIds = pickerIds.filter(id => !wmsIdSet.has(id));
+        if (staleIds.length > 0) {
+          for (let i = 0; i < staleIds.length; i += 100) {
+            await pickerClient.from('product_locations').delete().in('id', staleIds.slice(i, i + 100));
+          }
+          console.log(`🧹 [SYNC LOCS] Eliminadas ${staleIds.length} ubicaciones obsoletas en Picker.`);
+        }
+      } catch (cleanErr) {
+        console.warn("⚠️ [SYNC LOCS] Aviso al limpiar ubicaciones eliminadas:", cleanErr.message);
+      }
+
       console.log(`📍 [SYNC LOCS] Sincronizadas ${toUpsert.length} ubicaciones físicas WMS -> Picker.`);
     }
   } catch (err) {
@@ -783,23 +825,38 @@ async function run() {
         return sucursalClean === lbClean || sucursalClean.includes(lbClean) || lbClean.includes(sucursalClean);
       };
 
-      const inBranch = allLocs.filter(l => matchBodega(l.bodega_nombre));
+      const normStatus = (loc) => {
+        const raw = String(loc?.box_status || '').trim().toLowerCase();
+        if (raw === 'abierta' || raw === 'cerrada' || raw === 'inactiva') return raw;
+        return loc?.is_zero_stock === true ? 'inactiva' : 'abierta';
+      };
+      const sortActive = (arr) => {
+        const rank = { abierta: 0, cerrada: 1, inactiva: 2 };
+        return [...arr]
+          .filter(l => normStatus(l) !== 'inactiva')
+          .sort((a, b) => (rank[normStatus(a)] ?? 0) - (rank[normStatus(b)] ?? 0));
+      };
+
+      const inBranchAll = allLocs.filter(l => matchBodega(l.bodega_nombre));
+      const inBranch = sortActive(inBranchAll);
+      const anyActive = sortActive(allLocs);
 
       let locationInfo = '';
       if (inBranch.length > 0) {
         const loc = inBranch[0];
         const pos = loc.posicion ? ` > ${loc.posicion}` : '';
-        locationInfo = `${loc.zona} > ${loc.espacio}${pos}`;
+        const closedTag = normStatus(loc) === 'cerrada' ? ' [Cerrada]' : '';
+        locationInfo = `${loc.zona} > ${loc.espacio}${pos}${closedTag}`;
         if (inBranch.length > 1) {
           locationInfo += ` (+${inBranch.length - 1} más)`;
         }
-      } else if (allLocs.length > 0) {
-        const first = allLocs[0];
+      } else if (inBranchAll.length === 0 && anyActive.length > 0) {
+        const first = anyActive[0];
         const pos = first.posicion ? ` > ${first.posicion}` : '';
-        const bShort = first.bodega_nombre.replace(/^(Matriz|CDD|Bodega)\s*/i, '');
+        const bShort = String(first.bodega_nombre || '').replace(/^(Matriz|CDD|Bodega)\s*/i, '');
         locationInfo = `${first.zona} > ${first.espacio}${pos} (${bShort})`;
-        if (allLocs.length > 1) {
-          locationInfo += ` (+${allLocs.length - 1})`;
+        if (anyActive.length > 1) {
+          locationInfo += ` (+${anyActive.length - 1})`;
         }
       }
 

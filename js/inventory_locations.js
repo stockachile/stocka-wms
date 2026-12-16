@@ -104,7 +104,62 @@ function toPickerLocationPayload(payload) {
   if (!payload || typeof payload !== 'object') return payload;
   const copy = { ...payload };
   delete copy.warehouse_id;
+  const boxStatus = normalizeLocationBoxStatus(copy);
+  copy.box_status = boxStatus;
+  copy.is_zero_stock = boxStatus === 'inactiva';
   return copy;
+}
+
+/**
+ * Normaliza el estado operativo de una caja ('abierta' | 'cerrada' | 'inactiva')
+ */
+function normalizeLocationBoxStatus(loc) {
+  if (!loc) return 'abierta';
+  const raw = String(loc.box_status || '').trim().toLowerCase();
+  if (raw === 'abierta' || raw === 'cerrada' || raw === 'inactiva') return raw;
+  if (loc.is_zero_stock === true) return 'inactiva';
+  return 'abierta';
+}
+
+function getLocationBoxStatusMeta(status) {
+  const st = normalizeLocationBoxStatus({ box_status: status });
+  if (st === 'cerrada') {
+    return {
+      status: 'cerrada',
+      label: 'Cerrada',
+      shortLabel: '🔒 Cerrada',
+      bg: 'rgba(14, 165, 233, 0.12)',
+      color: '#0369a1',
+      border: 'rgba(14, 165, 233, 0.35)'
+    };
+  }
+  if (st === 'inactiva') {
+    return {
+      status: 'inactiva',
+      label: 'Desactivada / Vacía',
+      shortLabel: '🚫 Desactivada',
+      bg: 'rgba(239, 68, 68, 0.12)',
+      color: '#dc2626',
+      border: 'rgba(239, 68, 68, 0.35)'
+    };
+  }
+  return {
+    status: 'abierta',
+    label: 'Abierta',
+    shortLabel: '📦 Abierta',
+    bg: 'rgba(16, 185, 129, 0.12)',
+    color: '#047857',
+    border: 'rgba(16, 185, 129, 0.35)'
+  };
+}
+
+function getWmsCurrentOperatorLabel() {
+  try {
+    if (window.currentUserProfile?.full_name) return window.currentUserProfile.full_name;
+    if (window.currentUser?.user_metadata?.full_name) return window.currentUser.user_metadata.full_name;
+    if (window.currentUser?.email) return window.currentUser.email;
+  } catch (_) {}
+  return 'Admin WMS';
 }
 
 /**
@@ -1558,9 +1613,12 @@ async function saveProductLocation(payload) {
   const pickerClient = getPickerClient();
   const results = { wms: false, picker: false };
 
+  const boxStatus = normalizeLocationBoxStatus(payload);
   const normalizedPayload = {
     ...payload,
-    id: payload.id || generateLocationUUID()
+    id: payload.id || generateLocationUUID(),
+    box_status: boxStatus,
+    is_zero_stock: boxStatus === 'inactiva'
   };
   const pickerPayload = toPickerLocationPayload(normalizedPayload);
 
@@ -1829,6 +1887,10 @@ function getQuickEditChanges() {
 
     // Caso 4: Se asigna o actualiza la ubicación física (siempre con un UUID válido en id)
     const prod = productsCatalog.find(p => p.sku?.trim().toUpperCase() === sku.trim().toUpperCase());
+    const existingLocObj = locId
+      ? (window.locationsState.locations || []).find(l => String(l.id) === String(locId))
+      : null;
+    const preservedStatus = normalizeLocationBoxStatus(existingLocObj);
     const effectiveId = locId || generatedId || generateLocationUUID();
     changes.push({
       type: locId ? 'UPDATE' : 'INSERT',
@@ -1837,16 +1899,19 @@ function getQuickEditChanges() {
       sku,
       payload: {
         id: effectiveId,
-        product_id: prod?.id || null,
+        product_id: prod?.id || existingLocObj?.product_id || null,
         sku: sku,
-        comercio: prod?.comercio || activeCommerce || null,
-        warehouse_id: wh?.id || null,
+        comercio: prod?.comercio || existingLocObj?.comercio || activeCommerce || null,
+        warehouse_id: wh?.id || existingLocObj?.warehouse_id || null,
         bodega_nombre: activeBodega,
         zona: newZona,
         espacio: newEspacio,
         posicion: newPosicion,
         stock: 1,
-        is_zero_stock: false,
+        box_status: preservedStatus,
+        is_zero_stock: preservedStatus === 'inactiva',
+        ...(existingLocObj?.status_updated_by ? { status_updated_by: existingLocObj.status_updated_by } : {}),
+        ...(existingLocObj?.status_updated_at ? { status_updated_at: existingLocObj.status_updated_at } : {}),
         updated_at: new Date().toISOString()
       }
     });
@@ -2528,26 +2593,46 @@ function renderLocationsTableRowsHtml(filteredItems) {
         <!-- Ubicación Física en esta Bodega -->
         <td style="padding: 0.46rem 0.75rem; vertical-align: middle;">
           ${hasLoc ? `
-            <div style="display: flex; flex-direction: column; gap: 0.28rem;">
-              ${bLocs.map(loc => {
+            <div style="display: flex; flex-direction: column; gap: 0.32rem;">
+              ${[...bLocs].sort((a, b) => {
+                const r = { abierta: 0, cerrada: 1, inactiva: 2 };
+                return (r[normalizeLocationBoxStatus(a)] ?? 0) - (r[normalizeLocationBoxStatus(b)] ?? 0);
+              }).map(loc => {
+                const boxSt = normalizeLocationBoxStatus(loc);
+                const stMeta = getLocationBoxStatusMeta(boxSt);
+                const isInactiveBox = boxSt === 'inactiva';
+                const traceParts = [];
+                if (loc.status_updated_by) traceParts.push(`Por ${loc.status_updated_by}`);
+                if (loc.status_updated_at) {
+                  try {
+                    traceParts.push(new Date(loc.status_updated_at).toLocaleString('es-CL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
+                  } catch (_) {}
+                }
+                const stTitle = `Estado de caja en Picker/WMS: ${stMeta.label}${traceParts.length ? ` (${traceParts.join(' · ')})` : ''}. Cambia aquí y se sincroniza con Picker.`;
                 return `
-                  <div style="display: inline-flex; align-items: center; gap: 0.28rem; flex-wrap: wrap;">
+                  <div style="display: inline-flex; align-items: center; gap: 0.28rem; flex-wrap: wrap; ${isInactiveBox ? 'opacity: 0.68;' : ''}">
                     <!-- Zona -->
-                    <span class="badge" style="background: rgba(147, 51, 234, 0.09); color: #7e22ce; border: 1px solid rgba(147, 51, 234, 0.22); font-weight: 600; font-size: 0.75rem; padding: 0.14rem 0.45rem; border-radius: 4px;" title="Zona">
+                    <span class="badge" style="background: rgba(147, 51, 234, 0.09); color: #7e22ce; border: 1px solid rgba(147, 51, 234, 0.22); font-weight: 600; font-size: 0.75rem; padding: 0.14rem 0.45rem; border-radius: 4px; ${isInactiveBox ? 'text-decoration: line-through;' : ''}" title="Zona">
                       <i class="ri-treasure-map-line" style="font-size: 0.72rem;"></i> ${escapeHtml(loc.zona)}
                     </span>
                     <i class="ri-arrow-right-s-line" style="color: var(--color-text-muted); font-size: 0.75rem;"></i>
                     <!-- Espacio -->
-                    <span class="badge" style="background: rgba(14, 165, 233, 0.09); color: #0284c7; border: 1px solid rgba(14, 165, 233, 0.25); font-weight: 600; font-size: 0.75rem; padding: 0.14rem 0.45rem; border-radius: 4px;" title="Espacio / Estante">
+                    <span class="badge" style="background: rgba(14, 165, 233, 0.09); color: #0284c7; border: 1px solid rgba(14, 165, 233, 0.25); font-weight: 600; font-size: 0.75rem; padding: 0.14rem 0.45rem; border-radius: 4px; ${isInactiveBox ? 'text-decoration: line-through;' : ''}" title="Espacio / Estante">
                       <i class="ri-inbox-line" style="font-size: 0.72rem;"></i> ${escapeHtml(loc.espacio)}
                     </span>
                     ${loc.posicion ? `
                       <i class="ri-arrow-right-s-line" style="color: var(--color-text-muted); font-size: 0.75rem;"></i>
                       <!-- Posición -->
-                      <span class="badge" style="background: rgba(245, 158, 11, 0.09); color: #b45309; border: 1px solid rgba(245, 158, 11, 0.25); font-weight: 600; font-size: 0.75rem; padding: 0.14rem 0.45rem; border-radius: 4px;" title="Posición específica">
+                      <span class="badge" style="background: rgba(245, 158, 11, 0.09); color: #b45309; border: 1px solid rgba(245, 158, 11, 0.25); font-weight: 600; font-size: 0.75rem; padding: 0.14rem 0.45rem; border-radius: 4px; ${isInactiveBox ? 'text-decoration: line-through;' : ''}" title="Posición específica">
                         <i class="ri-align-item-bottom-line" style="font-size: 0.72rem;"></i> ${escapeHtml(loc.posicion)}
                       </span>
                     ` : ''}
+                    <!-- Estado de Caja sincronizado con Picker -->
+                    <select class="wms-loc-box-status-select" data-loc-id="${loc.id}" onclick="event.stopPropagation();" onchange="window.quickSetWmsLocationBoxStatus('${loc.id}', this.value, this); event.stopPropagation();" title="${escapeHtml(stTitle)}" style="margin-left: 0.18rem; height: 22px; padding: 0 0.42rem; border-radius: 999px; font-size: 0.7rem; font-weight: 700; cursor: pointer; background: ${stMeta.bg}; color: ${stMeta.color}; border: 1px solid ${stMeta.border}; outline: none;">
+                      <option value="abierta" ${boxSt === 'abierta' ? 'selected' : ''}>📦 Abierta</option>
+                      <option value="cerrada" ${boxSt === 'cerrada' ? 'selected' : ''}>🔒 Cerrada</option>
+                      <option value="inactiva" ${boxSt === 'inactiva' ? 'selected' : ''}>🚫 Desactivada</option>
+                    </select>
                   </div>
                 `;
               }).join('')}
@@ -4050,6 +4135,75 @@ window.openLocationByIdForEdit = function(locId) {
   }
 };
 
+window.quickSetWmsLocationBoxStatus = async function(locId, nextStatus, selectEl = null) {
+  const normalizedNext = normalizeLocationBoxStatus({ box_status: nextStatus });
+  const loc = (window.locationsState.locations || []).find(l => String(l.id) === String(locId));
+  if (!loc) return;
+
+  const prevStatus = normalizeLocationBoxStatus(loc);
+  if (prevStatus === normalizedNext) return;
+
+  if (selectEl) selectEl.disabled = true;
+
+  const nowIso = new Date().toISOString();
+  const operator = getWmsCurrentOperatorLabel();
+  const patch = {
+    box_status: normalizedNext,
+    is_zero_stock: normalizedNext === 'inactiva',
+    status_updated_by: operator,
+    status_updated_at: nowIso,
+    updated_at: nowIso
+  };
+
+  try {
+    const supa = getLocationsClient();
+    const pickerClient = getPickerClient();
+    let wmsOk = false;
+    let pickerOk = false;
+
+    if (supa && typeof supa.from === 'function') {
+      const { error } = await supa.from('product_locations').update(patch).eq('id', locId);
+      if (!error) wmsOk = true;
+      else console.warn('Error actualizando box_status en WMS:', error);
+    }
+
+    if (pickerClient) {
+      const { error } = await pickerClient.from('product_locations').update(patch).eq('id', locId);
+      if (!error) pickerOk = true;
+      else console.warn('Error actualizando box_status en Picker:', error);
+    }
+
+    if (!wmsOk && !pickerOk) {
+      throw new Error('No se pudo actualizar el estado de la caja en WMS ni en Picker.');
+    }
+
+    Object.assign(loc, patch);
+    const container = document.getElementById('admin-inv-tab-content');
+    if (container && typeof refreshLocationsTableOnly === 'function') {
+      refreshLocationsTableOnly(container);
+    }
+
+    if (typeof Swal !== 'undefined') {
+      const meta = getLocationBoxStatusMeta(normalizedNext);
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: `Caja marcada como ${meta.label} (sincronizado con Picker)`,
+        showConfirmButton: false,
+        timer: 2000
+      });
+    }
+  } catch (err) {
+    console.error('Error en quickSetWmsLocationBoxStatus:', err);
+    if (selectEl) {
+      selectEl.value = prevStatus;
+      selectEl.disabled = false;
+    }
+    alert(err?.message || 'Error al actualizar el estado de la caja.');
+  }
+};
+
 window.openSingleLocationModal = async function(existingLoc = null, defaultSku = '', defaultBodega = '', defaultCommerce = '', onSavedCallback = null) {
   try {
     const existingModal = document.getElementById('modal-single-location');
@@ -4092,6 +4246,7 @@ window.openSingleLocationModal = async function(existingLoc = null, defaultSku =
     const initialZona = existingLoc?.zona || '';
     const initialEspacio = existingLoc?.espacio || '';
     const initialPosicion = existingLoc?.posicion || '';
+    const initialBoxStatus = normalizeLocationBoxStatus(existingLoc);
 
     // Buscar datos del producto inicial en el catálogo (por SKU o código de barras)
     const exactInitial = initialSku ? findExactLocationProduct(productsCatalog, initialSku) : null;
@@ -4241,6 +4396,24 @@ window.openSingleLocationModal = async function(existingLoc = null, defaultSku =
             </datalist>
             <div id="single-loc-posicion-alert"></div>
             <div id="single-loc-posicion-pills" class="loc-quick-pills-box"></div>
+          </div>
+
+          <!-- 5. Estado de la Caja (Sincronizado con Picker) -->
+          <div>
+            <label class="form-label" style="font-weight: 600; font-size: 0.85rem; margin-bottom: 0.35rem; display: block; color: var(--color-text-main);">
+              5. Estado de la Caja en Bodega
+              <small style="color: var(--color-text-muted); font-weight: normal;">(Se refleja inmediatamente en Sistema Picker)</small>
+            </label>
+            <select id="single-loc-box-status" style="width: 100%; height: 38px; padding: 0 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text-main); font-size: 0.86rem; font-weight: 600; cursor: pointer;">
+              <option value="abierta" ${initialBoxStatus === 'abierta' ? 'selected' : ''}>📦 Abierta — En uso (opción prioritaria para Picker)</option>
+              <option value="cerrada" ${initialBoxStatus === 'cerrada' ? 'selected' : ''}>🔒 Cerrada — En reserva (disponible en Picker con candado)</option>
+              <option value="inactiva" ${initialBoxStatus === 'inactiva' ? 'selected' : ''}>🚫 Desactivada / Vacía — Oculta como opción para este SKU en Picker</option>
+            </select>
+            ${existingLoc?.status_updated_by ? `
+              <div style="margin-top: 0.3rem; font-size: 0.72rem; color: var(--color-text-muted);">
+                Último cambio de estado: <strong>${escapeHtml(existingLoc.status_updated_by)}</strong>${existingLoc.status_updated_at ? ` · ${escapeHtml(new Date(existingLoc.status_updated_at).toLocaleString('es-CL'))}` : ''}
+              </div>
+            ` : ''}
           </div>
 
         </div>
@@ -5094,6 +5267,11 @@ window.openSingleLocationModal = async function(existingLoc = null, defaultSku =
       saveBtn.innerHTML = '<i class="ri-loader-4-line ri-spin"></i> Guardando...';
 
       const wh = warehouses.find(w => normalizeBodegaName(w.name) === normalizeBodegaName(bodegaNombre));
+      const selectedBoxStatus = normalizeLocationBoxStatus({
+        box_status: document.getElementById('single-loc-box-status')?.value || initialBoxStatus
+      });
+      const nowIso = new Date().toISOString();
+      const statusChanged = !existingLoc || normalizeLocationBoxStatus(existingLoc) !== selectedBoxStatus;
 
       const payload = {
         ...(existingLoc?.id ? { id: existingLoc.id } : {}),
@@ -5106,8 +5284,11 @@ window.openSingleLocationModal = async function(existingLoc = null, defaultSku =
         espacio: espacio,
         posicion: posicion,
         stock: 1,
-        is_zero_stock: false,
-        updated_at: new Date().toISOString()
+        box_status: selectedBoxStatus,
+        is_zero_stock: selectedBoxStatus === 'inactiva',
+        status_updated_by: statusChanged ? getWmsCurrentOperatorLabel() : (existingLoc?.status_updated_by || null),
+        status_updated_at: statusChanged ? nowIso : (existingLoc?.status_updated_at || null),
+        updated_at: nowIso
       };
 
       try {
