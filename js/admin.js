@@ -9629,10 +9629,35 @@ window.generarEtiquetaLightData = async function(orderId, btn) {
 // options.labelOnly === true: solo emite la etiqueta/tracking en LightData sin validar stock ni modificar estado WMS, bodegas, sucursal ni Picker
 window.bulkCreateLightDataLabels = async function(btn, options = {}) {
   const isLabelOnly = Boolean(options && options.labelOnly);
-  let ids = Array.from(window.wmsSelectedOrderIds || []);
+  const hasExplicitIds = Array.isArray(options?.customOrderIds) && options.customOrderIds.length > 0;
+  let ids = hasExplicitIds
+    ? options.customOrderIds.map(String).filter(Boolean)
+    : Array.from(window.wmsSelectedOrderIds || []);
   if (ids.length === 0) {
     alert('No has seleccionado ningún pedido.');
     return;
+  }
+
+  // Bloquear pedidos con categoría RETIRO (no pueden recibir guía courier / Alpha)
+  {
+    const initialForRetiro = (window.loadedOrders || []).filter(o => ids.includes(o.id));
+    const retiroOrders = initialForRetiro.filter(o => {
+      const cat = typeof window.getOrderEffectiveCategoriaEntrega === 'function'
+        ? window.getOrderEffectiveCategoriaEntrega(o)
+        : String(o.categoria_entrega || '').toUpperCase().trim();
+      return cat === 'RETIRO';
+    });
+    if (retiroOrders.length > 0 && retiroOrders.length === initialForRetiro.length) {
+      if (typeof Swal !== 'undefined') {
+        Swal.fire({
+          icon: 'warning',
+          title: 'Acción bloqueada por Categoría RETIRO',
+          html: `Los pedidos con categoría <strong>RETIRO</strong> no pueden enviarse a Alpha / LightData ni generar etiqueta de courier.<br><br>Cambia primero su categoría a <strong>DISTRIBUCIÓN</strong> o <strong>LOGÍSTICA INVERSA</strong>.`,
+          confirmButtonColor: '#eab308'
+        });
+      }
+      return;
+    }
   }
 
   if (!isLabelOnly) {
@@ -9788,12 +9813,17 @@ window.bulkCreateLightDataLabels = async function(btn, options = {}) {
         confirmButtonColor: '#5e17eb'
       });
 
+      if (typeof window.applyWmsFiltersAndRender === 'function') {
+        window.applyWmsFiltersAndRender();
+      }
       if (btn && originalHtml) {
         btn.disabled = false;
         btn.style.opacity = '1';
         btn.innerHTML = originalHtml;
       }
-      window.clearWmsSelection();
+      if (!hasExplicitIds && typeof window.clearWmsSelection === 'function') {
+        window.clearWmsSelection();
+      }
     } catch (err) {
       console.error('[bulkCreateLightDataLabels labelOnly]', err);
       Swal.fire({
@@ -10143,7 +10173,9 @@ window.bulkCreateLightDataLabels = async function(btn, options = {}) {
     });
     
     if (btn) btn.innerHTML = `<i class="ri-checkbox-circle-line"></i> Solicitado`;
-    window.clearWmsSelection();
+    if (!hasExplicitIds && typeof window.clearWmsSelection === 'function') {
+      window.clearWmsSelection();
+    }
   } catch (err) {
     console.error(err);
     Swal.fire({
@@ -10174,8 +10206,11 @@ function generateAlphaTrackingCode(sigla, externalOrderNumber, orderId) {
 window.generateAlphaTrackingCode = generateAlphaTrackingCode;
 
 // Función para generar y descargar la planilla Excel de LightData / Alpha (FORMATO ALPHA)
-window.bulkExportAlphaExcel = async function(btn = null) {
-  const ids = Array.from(window.wmsSelectedOrderIds || []);
+window.bulkExportAlphaExcel = async function(btn = null, customOrderIds = null) {
+  const hasExplicitIds = Array.isArray(customOrderIds) && customOrderIds.length > 0;
+  const ids = hasExplicitIds
+    ? customOrderIds.map(String).filter(Boolean)
+    : Array.from(window.wmsSelectedOrderIds || []);
   if (ids.length === 0) {
     if (typeof Swal !== 'undefined') {
       Swal.fire({
@@ -10481,7 +10516,7 @@ window.bulkExportAlphaExcel = async function(btn = null) {
 
     XLSX.writeFile(wb, filename);
 
-    if (confirmResult.updateWms) {
+    if (confirmResult.updateWms && !hasExplicitIds && typeof window.clearWmsSelection === 'function') {
       window.clearWmsSelection();
     }
 
@@ -14542,7 +14577,14 @@ window.initWmsOrdersRealtimeSync = function() {
       window._wmsSaveCacheDebounceTimer = setTimeout(runPersistNow, 30000);
     };
 
-    const scheduleRealtimeControlTowerRender = () => {
+    const scheduleRealtimeControlTowerRender = (relevantOrderIds = null) => {
+      // Si el usuario está en la Página de Pedido individual, solo refrescar si el evento
+      // Realtime corresponde explícitamente al pedido abierto (evita parpadeos por otros pedidos)
+      if (window._activeSingleOrderPageId) {
+        if (!Array.isArray(relevantOrderIds) || !relevantOrderIds.some(id => String(id) === String(window._activeSingleOrderPageId))) {
+          return;
+        }
+      }
       if (document.hidden) {
         pendingRealtimeRenderDirty = true;
         return;
@@ -14585,7 +14627,7 @@ window.initWmsOrdersRealtimeSync = function() {
         if (!document.hidden) {
           if (pendingRealtimeRenderDirty) {
             pendingRealtimeRenderDirty = false;
-            scheduleRealtimeControlTowerRender();
+            scheduleRealtimeControlTowerRender(window._activeSingleOrderPageId ? [window._activeSingleOrderPageId] : null);
           }
           if (pendingCachePersistDirty) {
             scheduleWmsCachePersist();
@@ -14684,7 +14726,7 @@ window.initWmsOrdersRealtimeSync = function() {
         }
       });
       scheduleWmsCachePersist();
-      scheduleRealtimeControlTowerRender();
+      scheduleRealtimeControlTowerRender(Array.from(touchedOrders).map(o => o?.id).filter(Boolean));
     };
 
     const channel = client.channel('wms-orders-realtime-sync')
@@ -14714,7 +14756,7 @@ window.initWmsOrdersRealtimeSync = function() {
                 window.clearSingleOrderWmsCache(inserted);
               }
               scheduleWmsCachePersist();
-              scheduleRealtimeControlTowerRender();
+              scheduleRealtimeControlTowerRender([inserted.id]);
             }
           }
           if (typeof window.notifyMerchantsRadarRealtimeEvent === 'function') {
@@ -14795,7 +14837,7 @@ window.initWmsOrdersRealtimeSync = function() {
             statusSelect.value = targetVal;
           }
           if (shouldRefreshRowUi) {
-            scheduleRealtimeControlTowerRender();
+            scheduleRealtimeControlTowerRender([updated.id]);
           }
 
           // 4. Sincronizar Radar de Comercios en tiempo real
@@ -23494,6 +23536,11 @@ window.applyWmsFiltersAndRender = function() {
                       <i class="ri-refresh-line"></i> Sync Envíame
                     </button>
                   ` : ''}
+                  ${(!order.enviame_delivery_id && String(order.categoria_entrega || '').toUpperCase().trim() !== 'RETIRO' && !['Entregado', 'Listo para retiro'].includes(String(order.estado_wms || '').trim())) ? `
+                    <button type="button" onclick="window.openCreateEnviameOrdersModal(['${order.id}'])" class="btn btn-outline btn-sm" style="padding: 0.32rem 0.45rem; font-size: 0.73rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem; border-radius: var(--radius-sm); border-color: #ea580c; color: #ea580c; background: rgba(234, 88, 12, 0.08); white-space: nowrap;" title="Crear envío en Envíame (calcula automáticamente el courier más económico según peso volumétrico)">
+                      <i class="ri-send-plane-2-line"></i> Crear en Envíame
+                    </button>
+                  ` : ''}
                 </div>
 
                 <!-- Contenedor colapsable de datos crudos JSON -->
@@ -24416,12 +24463,14 @@ window.toggleWmsSelectAll = function(cbAll) {
 
 window.clearWmsSelection = function() {
   window.wmsLastCheckedOrderCb = null;
-  window.wmsSelectedOrderIds.clear();
+  if (window.wmsSelectedOrderIds && typeof window.wmsSelectedOrderIds.clear === 'function') {
+    window.wmsSelectedOrderIds.clear();
+  }
   const checkboxes = document.querySelectorAll('.wms-order-cb');
   checkboxes.forEach(cb => cb.checked = false);
   const cbAll = document.getElementById('wms-select-all');
   if (cbAll) cbAll.checked = false;
-  renderWmsBulkActionsBar();
+  if (typeof renderWmsBulkActionsBar === 'function') renderWmsBulkActionsBar();
 };
 
 function updateSelectAllCheckboxState() {
@@ -25197,6 +25246,11 @@ function renderWmsBulkActionsBar() {
             </button>
           </div>
         </div>
+
+        <!-- Botón Crear en Envíame (Solo Admin · Peso volumétrico -> courier más económico) -->
+        <button id="btn-wms-create-enviame" type="button" onclick="window.openCreateEnviameOrdersModal()" class="wms-bulk-btn" title="Crear pedidos seleccionados en Envíame (ofrece el courier más económico según peso volumétrico)">
+          <i class="ri-send-plane-2-line" style="color: #ea580c;"></i><span>Envíame</span>
+        </button>
       </div>
 
       <!-- Menú "Más" para acciones de menor frecuencia y en desuso -->
@@ -103009,6 +103063,7 @@ window.previewAndCopyExportData = async function(customIds = null) {
   try {
     const dataset = await buildShopifyExportDataset(selectedOrders);
     window._currentExportDataset = dataset;
+    window._currentExportOrderIds = selectedOrderIds;
     
     const headers = dataset.headers;
     const rows = dataset.rows;
@@ -103055,7 +103110,7 @@ window.previewAndCopyExportData = async function(customIds = null) {
               <button type="button" onclick="window.downloadExportDataCsv()" class="btn btn-outline" style="border: 1px solid #96bf48; color: #55791a; background: rgba(150,191,72,0.08); font-weight: 700; font-size: 0.8rem; padding: 0.35rem 0.75rem; border-radius: 4px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem;">
                 <i class="ri-download-2-line"></i> Descargar CSV
               </button>
-              <button type="button" onclick="window.markAdminOrdersAsExported()" class="btn btn-outline" style="border: 1px solid var(--color-border); color: var(--color-text-main); font-weight: 600; font-size: 0.8rem; padding: 0.35rem 0.65rem; border-radius: 4px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem;">
+              <button type="button" onclick="window.markAdminOrdersAsExported(window._currentExportOrderIds || null)" class="btn btn-outline" style="border: 1px solid var(--color-border); color: var(--color-text-main); font-weight: 600; font-size: 0.8rem; padding: 0.35rem 0.65rem; border-radius: 4px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem;">
                 <i class="ri-check-double-line"></i> Marcar Exportado
               </button>
             </div>
@@ -103214,8 +103269,10 @@ window.filterExportPreviewTable = function(searchTerm) {
   }
 };
 
-window.exportAdminShopifyOrdersCsv = async function() {
-  const selectedOrderIds = Array.from(window.wmsSelectedOrderIds || []);
+window.exportAdminShopifyOrdersCsv = async function(customOrderIds = null) {
+  const selectedOrderIds = (Array.isArray(customOrderIds) && customOrderIds.length > 0)
+    ? customOrderIds
+    : Array.from(window.wmsSelectedOrderIds || []);
   if (selectedOrderIds.length === 0) {
     alert("No hay pedidos seleccionados.");
     return;
@@ -103279,7 +103336,9 @@ window.markAdminOrdersAsExported = async function(customIds = null) {
       }
     });
 
-    window.clearWmsSelection();
+    if (!customIds && typeof window.clearWmsSelection === 'function') {
+      window.clearWmsSelection();
+    }
     window.applyWmsFiltersAndRender();
 
     Swal.fire({
@@ -145112,6 +145171,13 @@ window.processRatesExcelAdmin = function(file) {
           }
         });
 
+        const EXACT_KG_STEPS = [0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 25, 30];
+        const exactKgIndices = {};
+        EXACT_KG_STEPS.forEach(kg => {
+          const idx = headers.findIndex(h => h.toLowerCase() === `hasta ${kg} kilos`);
+          if (idx !== -1) exactKgIndices[String(kg)] = idx;
+        });
+
         for (let i = headerRowIdx + 1; i < rows.length; i++) {
           const row = rows[i];
           if (!row || row.length <= comunaIdx) continue;
@@ -145130,7 +145196,8 @@ window.processRatesExcelAdmin = function(file) {
               region: region ? region.toString().trim() : '',
               comuna: comunaRaw.toString().trim(),
               transit_days: { starken: null, chilexpress: null, bluexpress: null, stocka: null },
-              rates: {}
+              rates: {},
+              kg_rates: { starken: {}, chilexpress: {}, bluexpress: {} }
             };
             BRACKETS.forEach(b => {
               ratesDb[key].rates[b] = { starken: null, chilexpress: null, bluexpress: null, stocka: null };
@@ -145149,6 +145216,17 @@ window.processRatesExcelAdmin = function(file) {
               }
             }
           });
+
+          if (ratesDb[key].kg_rates && ratesDb[key].kg_rates[courierId]) {
+            Object.entries(exactKgIndices).forEach(([kgKey, idx]) => {
+              if (idx < row.length) {
+                const price = parseIntSafe(row[idx]);
+                if (price !== null && price > 0) {
+                  ratesDb[key].kg_rates[courierId][kgKey] = price;
+                }
+              }
+            });
+          }
         }
       }
 

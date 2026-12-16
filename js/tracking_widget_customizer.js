@@ -399,73 +399,92 @@ function renderCustomizerUI(container, comerciosList, initialConfig) {
                 </button>
               </div>
 
-              <!-- Stepper Preview Result -->
-              <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.25rem; box-shadow: 0 4px 12px rgba(0,0,0,0.03);">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; border-bottom: 1px solid #f1f5f9; padding-bottom: 0.65rem;">
-                  <span style="font-size: 0.8rem; font-weight: 800; color: #0f172a;">Orden #BIT11048374</span>
-                  <span id="tw-prev-status-badge" style="background: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; padding: 3px 8px; border-radius: 99px; font-size: 0.72rem; font-weight: 700;">
-                    Preparado / Esperando Retiro de Courier
-                  </span>
-                </div>
-
-                <!-- 4 Steps Stepper Mini -->
-                <div style="display: flex; justify-content: space-between; position: relative; margin-bottom: 1.25rem;">
-                  <!-- Step 1 -->
-                  <div style="text-align: center; flex: 1;">
-                    <div style="width: 24px; height: 24px; border-radius: 50%; background: #10b981; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 800;">
-                      <i class="ri-check-line"></i>
+              <!-- Stepper Preview Result (Nuevo Diseño Ejecutivo v2 con Ilustración 3D) -->
+              <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px; overflow: hidden; box-shadow: 0 6px 18px rgba(15,23,42,0.05);">
+                <div id="tw-prev-top-bar" style="height: 3.5px; background: ${state.primary_color || '#5c24ff'};"></div>
+                <div style="padding: 1rem 1.1rem;">
+                  <div style="display: grid; grid-template-columns: 1fr 122px; gap: 0.85rem; align-items: center; margin-bottom: 0.85rem;">
+                    <div style="min-width: 0;">
+                      <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.3rem;">
+                        <span id="tw-prev-order-num" style="font-family: monospace; font-size: 0.92rem; font-weight: 900; color: ${state.primary_color || '#5c24ff'};">#BIT11048374</span>
+                        <span id="tw-prev-status-badge" style="background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; padding: 2px 7px; border-radius: 99px; font-size: 0.65rem; font-weight: 800;">
+                          En Camino
+                        </span>
+                      </div>
+                      <div style="font-size: 0.86rem; font-weight: 800; color: #0f172a; line-height: 1.25; margin-bottom: 0.25rem;">
+                        ¡Tu pedido va en camino a Providencia!
+                      </div>
+                      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.4rem 0.55rem;">
+                        <div style="display: flex; justify-content: space-between; font-size: 0.64rem; font-weight: 700; margin-bottom: 0.25rem;">
+                          <span id="tw-prev-stage-label" style="color: ${state.primary_color || '#5c24ff'};">Etapa 3 de 4 · En ruta</span>
+                          <span style="color: #64748b;">76%</span>
+                        </div>
+                        <div style="height: 5px; border-radius: 99px; background: #e2e8f0; overflow: hidden;">
+                          <div id="tw-prev-progress-fill" style="width: 76%; height: 100%; background: ${state.primary_color || '#5c24ff'}; border-radius: 99px;"></div>
+                        </div>
+                      </div>
                     </div>
-                    <div style="font-size: 0.68rem; font-weight: 700; color: #0f172a; margin-top: 2px;">1. Confirmado</div>
-                  </div>
-                  <!-- Step 2 -->
-                  <div style="text-align: center; flex: 1;">
-                    <div style="width: 24px; height: 24px; border-radius: 50%; background: #10b981; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 800;">
-                      <i class="ri-check-line"></i>
+                    <div style="aspect-ratio: 4 / 3; border-radius: 10px; overflow: hidden; border: 1px solid #e2e8f0; background: #f5f3ff;">
+                      <img src="./img/order-status/en_transito.jpg?v=1" alt="En tránsito" style="width: 100%; height: 100%; object-fit: cover; display: block;">
                     </div>
-                    <div style="font-size: 0.68rem; font-weight: 700; color: #0f172a; margin-top: 2px;">2. Preparación</div>
                   </div>
-                  <!-- Step 3 -->
-                  <div style="text-align: center; flex: 1;">
-                    <div id="tw-prev-step3-circle" style="width: 24px; height: 24px; border-radius: 50%; background: #fff; border: 2px solid ${state.primary_color || '#5c24ff'}; color: ${state.primary_color || '#5c24ff'}; display: inline-flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 800;">
-                      <i class="ri-truck-line"></i>
+
+                  <!-- 4 Tarjetas del Stepper Mini -->
+                  <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.35rem; margin-bottom: 0.85rem;">
+                    <div style="padding: 0.45rem 0.4rem; border-radius: 8px; border: 1px solid rgba(16,185,129,0.35); background: rgba(16,185,129,0.04); text-align: center;">
+                      <div style="width: 20px; height: 20px; border-radius: 50%; background: #10b981; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 0.7rem;">
+                        <i class="ri-check-line"></i>
+                      </div>
+                      <div style="font-size: 0.63rem; font-weight: 700; color: #0f172a; margin-top: 2px;">1. Confirmado</div>
                     </div>
-                    <div style="font-size: 0.68rem; font-weight: 700; color: #0f172a; margin-top: 2px;">3. Despacho</div>
+                    <div style="padding: 0.45rem 0.4rem; border-radius: 8px; border: 1px solid rgba(16,185,129,0.35); background: rgba(16,185,129,0.04); text-align: center;">
+                      <div style="width: 20px; height: 20px; border-radius: 50%; background: #10b981; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 0.7rem;">
+                        <i class="ri-check-line"></i>
+                      </div>
+                      <div style="font-size: 0.63rem; font-weight: 700; color: #0f172a; margin-top: 2px;">2. Bodega</div>
+                    </div>
+                    <div id="tw-prev-step3-card" style="padding: 0.45rem 0.4rem; border-radius: 8px; border: 1.5px solid ${state.primary_color || '#5c24ff'}; background: rgba(92,36,255,0.06); text-align: center;">
+                      <div id="tw-prev-step3-circle" style="width: 20px; height: 20px; border-radius: 50%; background: ${state.primary_color || '#5c24ff'}; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 0.7rem;">
+                        <i class="ri-truck-line"></i>
+                      </div>
+                      <div style="font-size: 0.63rem; font-weight: 800; color: #0f172a; margin-top: 2px;">3. En Ruta</div>
+                    </div>
+                    <div style="padding: 0.45rem 0.4rem; border-radius: 8px; border: 1px solid #e2e8f0; background: #f8fafc; text-align: center;">
+                      <div style="width: 20px; height: 20px; border-radius: 50%; background: #ffffff; border: 1.5px solid #cbd5e1; color: #94a3b8; display: inline-flex; align-items: center; justify-content: center; font-size: 0.7rem;">
+                        <i class="ri-map-pin-user-line"></i>
+                      </div>
+                      <div style="font-size: 0.63rem; font-weight: 600; color: #94a3b8; margin-top: 2px;">4. Entrega</div>
+                    </div>
                   </div>
-                  <!-- Step 4 -->
-                  <div style="text-align: center; flex: 1;">
-                    <div style="width: 24px; height: 24px; border-radius: 50%; background: #f1f5f9; border: 2px solid #cbd5e1; color: #94a3b8; display: inline-flex; align-items: center; justify-content: center; font-size: 0.75rem;">
-                      <i class="ri-flag-2-line"></i>
+
+                  <!-- Courier + Mapa Zona Mini -->
+                  <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 9px; padding: 0.55rem 0.75rem; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; font-size: 0.75rem; flex-wrap: wrap;">
+                    <div style="display: flex; align-items: center; gap: 0.5rem;">
+                      <span><i class="ri-truck-line" style="color: #64748b;"></i> <strong>STARKEN</strong></span>
+                      <span style="color: #94a3b8;">·</span>
+                      <span style="color: #475569;"><i class="ri-map-pin-2-line"></i> Zona Providencia</span>
                     </div>
-                    <div style="font-size: 0.68rem; font-weight: 600; color: #94a3b8; margin-top: 2px;">4. Entrega</div>
+                    <div id="tw-prev-courier-btn-wrap" style="${state.show_courier_link !== false ? '' : 'display: none;'}">
+                      <span id="tw-prev-courier-btn" style="background: ${state.primary_color || '#5c24ff'}; color: #fff; padding: 3px 9px; border-radius: 6px; font-size: 0.69rem; font-weight: 700;">
+                        Rastreo Oficial
+                      </span>
+                    </div>
+                  </div>
+
+                  <!-- Direct Support Channels Preview (WhatsApp & Email) -->
+                  <div id="tw-prev-support-wrap" style="margin-top: 0.75rem; display: flex; flex-direction: column; gap: 0.4rem; align-items: center; justify-content: center;">
+                    <div id="tw-prev-wa-wrap" style="${state.support_wa ? '' : 'display: none;'}">
+                      <span style="display: inline-flex; align-items: center; gap: 0.35rem; background: #25d366; color: #ffffff; padding: 0.42rem 0.95rem; border-radius: 99px; font-weight: 700; font-size: 0.73rem; box-shadow: 0 2px 6px rgba(37,211,102,0.2);">
+                        <i class="ri-whatsapp-line" style="font-size: 0.92rem;"></i> ¿Dudas? Chatea con nosotros por WhatsApp
+                      </span>
+                    </div>
+                    <div id="tw-prev-email-wrap" style="${state.support_email ? '' : 'display: none;'}">
+                      <span style="display: inline-flex; align-items: center; gap: 0.35rem; background: #ffffff; color: #334155; border: 1px solid #cbd5e1; padding: 0.38rem 0.9rem; border-radius: 99px; font-weight: 600; font-size: 0.72rem; box-shadow: 0 1px 3px rgba(0,0,0,0.04);">
+                        <i id="tw-prev-email-icon" class="ri-mail-line" style="font-size: 0.85rem; color: ${state.primary_color || '#5c24ff'};"></i> <span id="tw-prev-email-text">${escapeHtml(state.support_email || '')}</span>
+                      </span>
+                    </div>
                   </div>
                 </div>
-
-                <!-- Courier row preview -->
-                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.65rem 0.85rem; display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem;">
-                  <div>
-                    <span style="color: #64748b;">Transporte:</span> <strong>STARKEN</strong>
-                  </div>
-                  <div id="tw-prev-courier-btn-wrap" style="${state.show_courier_link !== false ? '' : 'display: none;'}">
-                    <span id="tw-prev-courier-btn" style="background: ${state.primary_color || '#5c24ff'}; color: #fff; padding: 3px 8px; border-radius: 6px; font-size: 0.7rem; font-weight: 700;">
-                      Ver Rastreo
-                    </span>
-                  </div>
-                </div>
-
-                <!-- Direct Support Channels Preview (WhatsApp & Email) -->
-                <div id="tw-prev-support-wrap" style="margin-top: 0.85rem; display: flex; flex-direction: column; gap: 0.45rem; align-items: center; justify-content: center;">
-                  <div id="tw-prev-wa-wrap" style="${state.support_wa ? '' : 'display: none;'}">
-                    <span style="display: inline-flex; align-items: center; gap: 0.35rem; background: #25d366; color: #ffffff; padding: 0.45rem 1rem; border-radius: 99px; font-weight: 700; font-size: 0.75rem; box-shadow: 0 2px 6px rgba(37,211,102,0.2);">
-                      <i class="ri-whatsapp-line" style="font-size: 0.95rem;"></i> ¿Dudas? Chatea con nosotros por WhatsApp
-                    </span>
-                  </div>
-                  <div id="tw-prev-email-wrap" style="${state.support_email ? '' : 'display: none;'}">
-                    <span style="display: inline-flex; align-items: center; gap: 0.35rem; background: #ffffff; color: #334155; border: 1px solid #cbd5e1; padding: 0.4rem 0.95rem; border-radius: 99px; font-weight: 600; font-size: 0.74rem; box-shadow: 0 1px 3px rgba(0,0,0,0.04);">
-                      <i id="tw-prev-email-icon" class="ri-mail-line" style="font-size: 0.85rem; color: ${state.primary_color || '#5c24ff'};"></i> <span id="tw-prev-email-text">${escapeHtml(state.support_email || '')}</span>
-                    </span>
-                  </div>
-                </div>
-
               </div>
 
             </div>
@@ -724,10 +743,28 @@ function attachCustomizerEvents(container, state) {
     const prevBtn = container.querySelector('#tw-prev-btn-search');
     if (prevBtn) prevBtn.style.background = state.primary_color;
 
+    const prevTopBar = container.querySelector('#tw-prev-top-bar');
+    if (prevTopBar) prevTopBar.style.background = state.primary_color;
+
+    const prevOrderNum = container.querySelector('#tw-prev-order-num');
+    if (prevOrderNum) prevOrderNum.style.color = state.primary_color;
+
+    const prevStageLabel = container.querySelector('#tw-prev-stage-label');
+    if (prevStageLabel) prevStageLabel.style.color = state.primary_color;
+
+    const prevProgressFill = container.querySelector('#tw-prev-progress-fill');
+    if (prevProgressFill) prevProgressFill.style.background = state.primary_color;
+
+    const prevStep3Card = container.querySelector('#tw-prev-step3-card');
+    if (prevStep3Card) {
+      prevStep3Card.style.borderColor = state.primary_color;
+      prevStep3Card.style.background = state.primary_color + '10';
+    }
+
     const prevStep3 = container.querySelector('#tw-prev-step3-circle');
     if (prevStep3) {
-      prevStep3.style.borderColor = state.primary_color;
-      prevStep3.style.color = state.primary_color;
+      prevStep3.style.background = state.primary_color;
+      prevStep3.style.color = '#ffffff';
     }
 
     const prevCourierBtn = container.querySelector('#tw-prev-courier-btn');
@@ -807,8 +844,8 @@ function attachCustomizerEvents(container, state) {
 
     const iframeUrl = `https://wms.stocka.cl/seguimiento.html?${params.toString()}`;
 
-    const snippet = `<div style="width: 100%; max-width: 900px; margin: 0 auto; min-height: 520px;">
-  <iframe id="stocka-tracking-frame" src="${iframeUrl}" width="100%" height="650" frameborder="0" scrolling="no" style="border: none; width: 100%; display: block; overflow: hidden; background: transparent;" allow="clipboard-write; clipboard-read"></iframe>
+    const snippet = `<div style="width: 100%; max-width: 1080px; margin: 0 auto; min-height: 520px;">
+  <iframe id="stocka-tracking-frame" src="${iframeUrl}" width="100%" height="680" frameborder="0" scrolling="no" style="border: none; width: 100%; display: block; overflow: hidden; background: transparent;" allow="clipboard-write; clipboard-read"></iframe>
 </div>
 <script>
   window.addEventListener('message', function(e) {

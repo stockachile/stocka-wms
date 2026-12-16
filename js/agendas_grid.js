@@ -469,8 +469,10 @@
       }
 
       // 3. Actualizar memoria y persistir en localStorage
+      const prevActiveMap = window.optirouteActiveAssignedMap;
       window.optirouteActiveAssignedRefs = newActiveRefs;
       window.optirouteActiveAssignedMap = newActiveMap;
+      window._optirouteActiveAssignedLoadedAt = Date.now();
 
       try {
         localStorage.setItem('wms_optiroute_active_assigned_refs', JSON.stringify(Array.from(newActiveRefs)));
@@ -488,6 +490,35 @@
       if (typeof window.updateOrderTagFilterOptions === 'function') {
         window.updateOrderTagFilterOptions();
       }
+
+      // Si el llamador pidió skipRender (ej. hidratación interna de Página de Pedido),
+      // NO disparar un re-render recursivo.
+      if (options.skipRender === true) {
+        return window.optirouteActiveAssignedRefs;
+      }
+
+      // Si el usuario está en la Página de Pedido individual y esta es una consulta silenciosa en segundo plano,
+      // solo re-renderizar si cambió la asignación Optiroute del pedido actualmente abierto.
+      if (silent && window._activeSingleOrderPageId) {
+        const activeOrd = window._activeSingleOrderPageData
+          || (Array.isArray(window.loadedOrders)
+            ? window.loadedOrders.find(o => o && String(o.id) === String(window._activeSingleOrderPageId))
+            : null);
+        const lookupFromMap = (mapObj, ord) => {
+          if (!mapObj || typeof mapObj.get !== 'function' || !ord) return null;
+          const rawExt = String(ord.external_order_number || '').trim().toLowerCase();
+          const noHash = rawExt.replace(/^#/, '');
+          const idLow = String(ord.id || '').trim().toLowerCase();
+          return mapObj.get(rawExt) || mapObj.get(noHash) || (noHash ? mapObj.get('#' + noHash) : null) || mapObj.get(idLow) || null;
+        };
+        const prevEntry = lookupFromMap(prevActiveMap, activeOrd);
+        const nextEntry = lookupFromMap(newActiveMap, activeOrd);
+        const entrySig = (e) => e ? `${e.planId || ''}|${e.routeId || ''}|${e.driver || ''}|${e.status || ''}` : '';
+        if (entrySig(prevEntry) === entrySig(nextEntry)) {
+          return window.optirouteActiveAssignedRefs;
+        }
+      }
+
       if (silent && typeof window.requestSafeWmsTableRender === 'function') {
         window.requestSafeWmsTableRender();
       } else if (typeof window.applyWmsFiltersAndRender === 'function') {

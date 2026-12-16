@@ -13,6 +13,7 @@
  */
 
 import { supabase } from './supabase.js';
+import { renderOrderMapShellHtml, mountOrderAddressMap, destroyOrderAddressMap } from './order_map.js?v=1.0.1';
 
 const PICKER_SUPABASE_URL = 'https://hpomymtecmxujbjxqawu.supabase.co';
 const PICKER_SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhwb215bXRlY214dWpianhxYXd1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk5OTE1NzAsImV4cCI6MjA5NTU2NzU3MH0.HD7Fbt7k95N9lB6NBGM87k3eFeZFDGLJK_Tp3EHT6JQ';
@@ -454,6 +455,9 @@ function injectOrderSearchStyles() {
       margin: 0 auto;
       animation: fadeInOrderPage 0.22s ease-out;
     }
+    .single-order-page-wrap.sop-no-anim {
+      animation: none !important;
+    }
     @keyframes fadeInOrderPage {
       from { opacity: 0; transform: translateY(5px); }
       to { opacity: 1; transform: translateY(0); }
@@ -489,51 +493,50 @@ function injectOrderSearchStyles() {
       white-space: nowrap;
     }
     .sop-btn:hover {
-      border-color: var(--color-primary, #6366f1);
-      color: var(--color-primary, #6366f1);
-      background: rgba(99, 102, 241, 0.05);
+      border-color: #94a3b8;
+      color: var(--color-text-main, #0f172a);
+      background: var(--color-bg, #f1f5f9);
       transform: translateY(-1px);
     }
+    .sop-btn i {
+      font-size: 0.92rem;
+      opacity: 0.85;
+    }
     .sop-btn-primary {
-      background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+      background: #4f46e5;
       color: #ffffff !important;
       border-color: #4f46e5;
-      box-shadow: 0 2px 6px rgba(79, 70, 229, 0.25);
+      box-shadow: 0 1px 3px rgba(79, 70, 229, 0.22);
+    }
+    .sop-btn-primary i {
+      opacity: 1;
     }
     .sop-btn-primary:hover {
-      background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%);
+      background: #4338ca;
       color: #ffffff !important;
-      box-shadow: 0 4px 10px rgba(79, 70, 229, 0.35);
+      border-color: #4338ca;
+      box-shadow: 0 3px 8px rgba(79, 70, 229, 0.28);
     }
-    .sop-btn-indigo {
-      background: rgba(99, 102, 241, 0.08);
-      color: #4f46e5;
-      border-color: rgba(99, 102, 241, 0.3);
-    }
-    .sop-btn-emerald {
-      background: rgba(16, 185, 129, 0.08);
-      color: #059669;
-      border-color: rgba(16, 185, 129, 0.32);
-    }
-    .sop-btn-emerald:hover {
-      background: rgba(16, 185, 129, 0.15);
-      border-color: #059669;
-      color: #047857;
-    }
-    .sop-btn-purple {
-      background: rgba(124, 58, 237, 0.08);
-      color: #7c3aed;
-      border-color: rgba(124, 58, 237, 0.32);
-    }
-    .sop-btn-purple:hover {
-      background: rgba(124, 58, 237, 0.15);
-      border-color: #7c3aed;
-      color: #6d28d9;
-    }
+    /* Variantes operativas sobrias: superficie neutra unificada + acento sutil solo en el icono */
+    .sop-btn-indigo,
+    .sop-btn-emerald,
+    .sop-btn-purple,
     .sop-btn-amber {
-      background: rgba(234, 88, 12, 0.08);
-      color: #ea580c;
-      border-color: rgba(234, 88, 12, 0.32);
+      background: var(--color-surface, #ffffff);
+      color: var(--color-text-main, #1e293b);
+      border-color: var(--color-border, #cbd5e1);
+    }
+    .sop-btn-indigo i { color: #4f46e5; }
+    .sop-btn-emerald i { color: #059669; }
+    .sop-btn-purple i { color: #6d28d9; }
+    .sop-btn-amber i { color: #b45309; }
+    .sop-btn-indigo:hover,
+    .sop-btn-emerald:hover,
+    .sop-btn-purple:hover,
+    .sop-btn-amber:hover {
+      background: var(--color-bg, #f1f5f9);
+      border-color: #94a3b8;
+      color: var(--color-text-main, #0f172a);
     }
 
     /* Hero Card */
@@ -545,9 +548,9 @@ function injectOrderSearchStyles() {
       box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
       display: flex;
       flex-direction: column;
-      gap: 1.15rem;
+      gap: 1.05rem;
       position: relative;
-      overflow: hidden;
+      overflow: visible;
     }
     .sop-hero-card::before {
       content: '';
@@ -555,8 +558,22 @@ function injectOrderSearchStyles() {
       top: 0;
       left: 0;
       right: 0;
-      height: 4px;
-      background: linear-gradient(90deg, #6366f1 0%, #8b5cf6 50%, #10b981 100%);
+      height: 3px;
+      border-radius: 14px 14px 0 0;
+      background: linear-gradient(90deg, #4f46e5 0%, rgba(99, 102, 241, 0.22) 100%);
+    }
+    .sop-hero-meta-pills {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      flex-wrap: wrap;
+    }
+    .sop-hero-meta-pills > .badge,
+    .sop-hero-meta-pills > span {
+      background: var(--color-bg, #f8fafc) !important;
+      color: var(--color-text-main, #334155) !important;
+      border: 1px solid var(--color-border, #e2e8f0) !important;
+      font-weight: 600 !important;
     }
     .sop-kpi-strip {
       display: grid;
@@ -572,14 +589,24 @@ function injectOrderSearchStyles() {
       align-items: center;
       gap: 0.75rem;
     }
+    .sop-kpi-box .badge,
+    .sop-kpi-box .comuna-coverage-badge {
+      background: var(--color-surface, #ffffff) !important;
+      color: var(--color-text-muted, #475569) !important;
+      border: 1px solid var(--color-border, #cbd5e1) !important;
+      font-weight: 600 !important;
+    }
     .sop-kpi-icon {
-      width: 38px;
-      height: 38px;
-      border-radius: 10px;
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      background: var(--color-surface, #ffffff);
+      border: 1px solid var(--color-border, #e2e8f0);
+      color: var(--color-text-muted, #64748b);
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 1.15rem;
+      font-size: 1.08rem;
       flex-shrink: 0;
     }
     .sop-kpi-info {
@@ -845,8 +872,760 @@ function injectOrderSearchStyles() {
       font-weight: 700;
       color: var(--color-text-main, #0f172a);
     }
+
+    /* Barra Inline de Gestión Operativa (Paridad Torre de Control) */
+    .sop-inline-ops-bar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 0.65rem;
+      background: var(--color-bg, #f8fafc);
+      border: 1px solid var(--color-border, #e2e8f0);
+      border-radius: 11px;
+      padding: 0.72rem 0.9rem;
+      align-items: end;
+    }
+    .sop-inline-ops-field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      min-width: 0;
+    }
+    .sop-inline-ops-label {
+      font-size: 0.66rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--color-text-muted, #64748b);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.26rem;
+    }
+    .sop-inline-ops-ctrl {
+      width: 100%;
+      height: 32px;
+      padding: 0.2rem 0.5rem;
+      font-size: 0.78rem;
+      font-weight: 700;
+      border-radius: 7px;
+      border: 1px solid var(--color-border, #cbd5e1);
+      background: var(--color-surface, #ffffff);
+      color: var(--color-text-main, #0f172a);
+      cursor: pointer;
+      outline: none;
+      box-sizing: border-box;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .sop-inline-ops-ctrl:hover:not(:disabled),
+    .sop-inline-ops-ctrl:focus:not(:disabled) {
+      border-color: var(--color-primary, #6366f1);
+      box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.14);
+    }
+    .sop-inline-ops-ctrl:disabled {
+      cursor: not-allowed;
+      opacity: 0.7;
+    }
+    .sop-period-btn {
+      width: 100%;
+      height: 32px;
+      padding: 0.2rem 0.55rem;
+      border-radius: 7px;
+      font-size: 0.76rem;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.35rem;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      box-sizing: border-box;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sop-period-btn:hover {
+      filter: brightness(0.96);
+      transform: translateY(-1px);
+    }
+
+    /* Botonera Operativa + Split Buttons + Dropdowns (Paridad Torre de Control) */
+    .sop-actions-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      flex-wrap: wrap;
+    }
+    .sop-btn-alpha {
+      background: var(--color-surface, #ffffff);
+      color: var(--color-text-main, #0f172a);
+      border-color: var(--color-border, #cbd5e1);
+    }
+    .sop-btn-alpha i {
+      color: #4f46e5;
+    }
+    .sop-btn-alpha:hover {
+      background: var(--color-bg, #f1f5f9);
+      color: var(--color-text-main, #0f172a);
+      border-color: #94a3b8;
+    }
+    .sop-btn-enviame {
+      background: var(--color-surface, #ffffff);
+      color: var(--color-text-main, #0f172a);
+      border-color: var(--color-border, #cbd5e1);
+    }
+    .sop-btn-enviame i {
+      color: #64748b;
+    }
+    .sop-btn-enviame:hover {
+      background: var(--color-bg, #f1f5f9);
+      color: var(--color-text-main, #0f172a);
+      border-color: #94a3b8;
+    }
+    .sop-btn-stox {
+      background: var(--color-surface, #ffffff);
+      color: var(--color-text-main, #0f172a);
+      border-color: var(--color-border, #cbd5e1);
+    }
+    .sop-btn-stox i {
+      color: #059669;
+    }
+    .sop-btn-stox:hover {
+      background: var(--color-bg, #f1f5f9);
+      color: var(--color-text-main, #0f172a);
+      border-color: #94a3b8;
+    }
+    .sop-split {
+      position: relative;
+      display: inline-flex;
+      align-items: stretch;
+    }
+    .sop-split > .sop-btn:first-child {
+      border-top-right-radius: 0;
+      border-bottom-right-radius: 0;
+    }
+    .sop-split > .sop-split-toggle {
+      border-top-left-radius: 0;
+      border-bottom-left-radius: 0;
+      border-left: 1px solid var(--color-border, #e2e8f0);
+      padding: 0.42rem 0.46rem;
+    }
+    .sop-split > .sop-btn-alpha.sop-split-toggle {
+      border-left: 1px solid var(--color-border, #e2e8f0);
+    }
+    .sop-dropdown-menu {
+      display: none;
+      position: absolute;
+      top: calc(100% + 6px);
+      left: 0;
+      min-width: 295px;
+      background: var(--color-surface, #ffffff);
+      border: 1px solid var(--color-border, #cbd5e1);
+      border-radius: 11px;
+      box-shadow: 0 14px 32px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08);
+      padding: 0.4rem;
+      z-index: 1200;
+      text-align: left;
+    }
+    .sop-dropdown-menu.sop-dropdown-right {
+      left: auto;
+      right: 0;
+    }
+    .sop-dropdown-menu.is-open {
+      display: block;
+      animation: fadeInOrderPage 0.12s ease-out;
+    }
+    [data-theme="dark"] .sop-dropdown-menu {
+      background: #1e293b;
+      border-color: rgba(255, 255, 255, 0.14);
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.45);
+    }
+    .sop-dropdown-section {
+      font-size: 0.65rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--color-text-muted, #64748b);
+      padding: 0.32rem 0.6rem 0.22rem;
+    }
+    .sop-dropdown-divider {
+      height: 1px;
+      background: var(--color-border, #e2e8f0);
+      margin: 0.3rem 0.25rem;
+    }
+    .sop-dropdown-item {
+      width: 100%;
+      display: flex;
+      align-items: flex-start;
+      gap: 0.55rem;
+      padding: 0.48rem 0.6rem;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--color-text-main, #0f172a);
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.12s ease;
+    }
+    .sop-dropdown-item:hover:not(:disabled) {
+      background: rgba(99, 102, 241, 0.08);
+    }
+    .sop-dropdown-item:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .sop-dropdown-item > i {
+      font-size: 1rem;
+      margin-top: 1px;
+      flex-shrink: 0;
+      color: var(--color-primary, #4f46e5);
+    }
+    .sop-dropdown-item-text {
+      display: flex;
+      flex-direction: column;
+      gap: 0.08rem;
+      flex: 1;
+      min-width: 0;
+    }
+    .sop-dropdown-item-title {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--color-text-main, #0f172a);
+      line-height: 1.25;
+    }
+    .sop-dropdown-item-desc {
+      font-size: 0.69rem;
+      color: var(--color-text-muted, #64748b);
+      line-height: 1.3;
+    }
+    .sop-dropdown-badge {
+      font-size: 0.64rem;
+      font-weight: 800;
+      padding: 0.12rem 0.42rem;
+      border-radius: 999px;
+      background: rgba(99, 102, 241, 0.12);
+      color: var(--color-primary, #4f46e5);
+      white-space: nowrap;
+      align-self: center;
+      flex-shrink: 0;
+    }
+    .sop-badges-strip {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      flex-wrap: wrap;
+      padding-top: 0.2rem;
+    }
+    /* Chips operativos en paleta neutra unificada (solo alertas críticas conservan acento rojo/ámbar) */
+    .sop-badges-strip .badge,
+    .sop-badges-strip > span:not([style*="display: contents"]) {
+      margin-top: 0 !important;
+      background: var(--color-bg, #f8fafc) !important;
+      color: var(--color-text-muted, #475569) !important;
+      border: 1px solid var(--color-border, #e2e8f0) !important;
+      font-weight: 600 !important;
+      box-shadow: none !important;
+    }
+    .sop-badges-strip .badge i {
+      color: var(--color-text-muted, #64748b);
+    }
+    .sop-badges-strip .badge.sop-badge-alert,
+    .sop-badges-strip .badge[title*="inválida" i],
+    .sop-badges-strip .badge[title*="desfasado" i] {
+      background: rgba(239, 68, 68, 0.08) !important;
+      color: #b91c1c !important;
+      border-color: rgba(239, 68, 68, 0.28) !important;
+      font-weight: 700 !important;
+    }
+    .sop-badges-strip .badge.sop-badge-alert i,
+    .sop-badges-strip .badge[title*="desfasado" i] i {
+      color: #dc2626 !important;
+    }
+    [data-theme="dark"] .sop-badges-strip .badge.sop-badge-alert,
+    [data-theme="dark"] .sop-badges-strip .badge[title*="desfasado" i] {
+      background: rgba(239, 68, 68, 0.16) !important;
+      color: #fca5a5 !important;
+      border-color: rgba(239, 68, 68, 0.35) !important;
+    }
+    /* Banner de historial de ediciones en tono neutro sobrio */
+    .sop-calm-banner-wrap > div {
+      background: var(--color-bg, #f8fafc) !important;
+      border: 1px solid var(--color-border, #e2e8f0) !important;
+      border-left: 3px solid #6366f1 !important;
+      box-shadow: none !important;
+    }
+    .sop-calm-banner-wrap button,
+    .sop-calm-banner-wrap .badge {
+      background: var(--color-surface, #ffffff) !important;
+      color: var(--color-text-muted, #475569) !important;
+      border-color: var(--color-border, #cbd5e1) !important;
+    }
+
+    /* ======================================================================
+       EXPERIENCIA EJECUTIVA PORTAL SELLER (Hero 3D + Mapa + Galería POD)
+       ====================================================================== */
+    .sop-seller-hero {
+      position: relative;
+      background: var(--color-surface, #ffffff);
+      border: 1px solid var(--color-border, #e2e8f0);
+      border-radius: 18px;
+      padding: 1.5rem 1.65rem;
+      box-shadow: 0 8px 28px -8px rgba(15, 23, 42, 0.07), 0 2px 6px rgba(15, 23, 42, 0.03);
+      overflow: hidden;
+    }
+    .sop-seller-hero::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 4px;
+      background: var(--sop-accent-grad, linear-gradient(90deg, #5c24ff 0%, #8b5cf6 55%, #10b981 100%));
+    }
+    .sop-seller-hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 300px;
+      gap: 1.65rem;
+      align-items: center;
+    }
+    @media (max-width: 900px) {
+      .sop-seller-hero-grid {
+        grid-template-columns: 1fr;
+        gap: 1.15rem;
+      }
+      .sop-seller-art-col {
+        order: -1;
+        max-width: 340px;
+        width: 100%;
+        margin: 0 auto;
+      }
+    }
+    .sop-seller-id-row {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.55rem;
+    }
+    .sop-seller-order-num {
+      margin: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 1.6rem;
+      font-weight: 900;
+      color: var(--color-primary, #5c24ff);
+      letter-spacing: -0.025em;
+      line-height: 1.1;
+    }
+    [data-theme="dark"] .sop-seller-order-num {
+      color: #a78bfa;
+    }
+    .sop-seller-headline {
+      margin: 0 0 0.32rem 0;
+      font-size: 1.32rem;
+      font-weight: 850;
+      color: var(--color-text-main, #0f172a);
+      letter-spacing: -0.02em;
+      line-height: 1.25;
+    }
+    .sop-seller-subtitle {
+      margin: 0 0 0.95rem 0;
+      font-size: 0.88rem;
+      color: var(--color-text-muted, #64748b);
+      line-height: 1.5;
+      max-width: 640px;
+    }
+    .sop-seller-progress-box {
+      background: var(--color-bg, #f8fafc);
+      border: 1px solid var(--color-border, #e2e8f0);
+      border-radius: 12px;
+      padding: 0.72rem 0.9rem;
+      margin-bottom: 1rem;
+    }
+    .sop-seller-progress-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      margin-bottom: 0.45rem;
+      font-size: 0.76rem;
+      font-weight: 700;
+    }
+    .sop-seller-progress-track {
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.22);
+      overflow: hidden;
+      position: relative;
+    }
+    .sop-seller-progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--sop-accent-grad, linear-gradient(90deg, #5c24ff, #8b5cf6));
+      transition: width 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .sop-seller-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+    .sop-seller-cta-primary {
+      background: linear-gradient(135deg, #5c24ff 0%, #7c3aed 100%);
+      color: #ffffff !important;
+      border: none;
+      box-shadow: 0 6px 16px -4px rgba(92, 36, 255, 0.45);
+      padding: 0.52rem 1rem;
+      font-size: 0.8rem;
+    }
+    .sop-seller-cta-primary:hover {
+      filter: brightness(1.06);
+      transform: translateY(-1px);
+    }
+    .sop-seller-cta-wa {
+      background: rgba(22, 163, 74, 0.11);
+      color: #15803d !important;
+      border-color: rgba(22, 163, 74, 0.34);
+      padding: 0.5rem 0.9rem;
+      font-size: 0.79rem;
+    }
+    .sop-seller-cta-wa:hover {
+      background: #16a34a;
+      color: #ffffff !important;
+      border-color: #16a34a;
+    }
+    [data-theme="dark"] .sop-seller-cta-wa {
+      background: rgba(34, 197, 94, 0.16);
+      color: #86efac !important;
+      border-color: rgba(34, 197, 94, 0.35);
+    }
+    .sop-seller-art-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      border-radius: 16px;
+      overflow: hidden;
+      background: linear-gradient(145deg, #f5f3ff 0%, #ffffff 55%, #eef2ff 100%);
+      border: 1.5px solid var(--sop-accent-border, rgba(99, 102, 241, 0.24));
+      box-shadow: 0 14px 32px -12px var(--sop-accent-shadow, rgba(92, 36, 255, 0.22));
+    }
+    [data-theme="dark"] .sop-seller-art-frame {
+      border-color: rgba(148, 163, 184, 0.24);
+      box-shadow: 0 16px 34px -12px rgba(0, 0, 0, 0.55);
+    }
+    .sop-seller-art-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    [data-theme="dark"] .sop-seller-art-img {
+      filter: brightness(0.95) contrast(1.03);
+    }
+    .sop-seller-art-frame:hover .sop-seller-art-img {
+      transform: scale(1.035);
+    }
+    .sop-seller-art-chip {
+      position: absolute;
+      left: 10px;
+      bottom: 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      padding: 0.24rem 0.65rem;
+      border-radius: 999px;
+      font-size: 0.7rem;
+      font-weight: 800;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      background: rgba(255, 255, 255, 0.9);
+      color: var(--sop-accent-color, #4f46e5);
+      border: 1px solid var(--sop-accent-border, rgba(99, 102, 241, 0.28));
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+    }
+    .sop-seller-meta-strip {
+      display: flex;
+      align-items: center;
+      gap: 0.85rem;
+      flex-wrap: wrap;
+      margin-top: 0.75rem;
+      padding-top: 0.7rem;
+      border-top: 1px dashed var(--color-border, #e2e8f0);
+      font-size: 0.77rem;
+      color: var(--color-text-muted, #64748b);
+    }
+    .sop-seller-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.8rem;
+    }
+    @media (max-width: 980px) {
+      .sop-seller-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+    @media (max-width: 560px) {
+      .sop-seller-kpi-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .sop-seller-kpi-tile {
+      background: var(--color-surface, #ffffff);
+      border: 1px solid var(--color-border, #e2e8f0);
+      border-radius: 13px;
+      padding: 0.85rem 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.03);
+    }
+    .sop-seller-main-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.48fr) minmax(320px, 1fr);
+      gap: 1.15rem;
+      align-items: start;
+    }
+    @media (max-width: 1080px) {
+      .sop-seller-main-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .sop-seller-col-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 1.15rem;
+      min-width: 0;
+    }
+    .sop-seller-item-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+    .sop-seller-item-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.85rem;
+      padding: 0.75rem 0.85rem;
+      border-radius: 12px;
+      background: var(--color-bg, #f8fafc);
+      border: 1px solid var(--color-border, #e2e8f0);
+      flex-wrap: wrap;
+    }
+    .sop-seller-item-row.has-issue {
+      background: rgba(239, 68, 68, 0.06);
+      border-color: rgba(239, 68, 68, 0.35);
+    }
+    .sop-seller-item-thumb {
+      width: 54px;
+      height: 54px;
+      border-radius: 10px;
+      object-fit: cover;
+      border: 1px solid var(--color-border, #e2e8f0);
+      background: #ffffff;
+      flex-shrink: 0;
+    }
+    .sop-seller-item-thumb-placeholder {
+      width: 54px;
+      height: 54px;
+      border-radius: 10px;
+      background: var(--color-surface, #ffffff);
+      border: 1px solid var(--color-border, #e2e8f0);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--color-text-muted, #64748b);
+      font-size: 1.35rem;
+      flex-shrink: 0;
+    }
+    .sop-pod-gallery {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+      gap: 0.6rem;
+    }
+    .sop-pod-thumb-link {
+      display: block;
+      position: relative;
+      aspect-ratio: 4 / 3;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      background: var(--color-bg, #f8fafc);
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+      text-decoration: none;
+    }
+    .sop-pod-thumb-link img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform 0.25s ease;
+    }
+    .sop-pod-thumb-link:hover img {
+      transform: scale(1.06);
+    }
+    .sop-pod-thumb-badge {
+      position: absolute;
+      right: 6px;
+      bottom: 6px;
+      background: rgba(15, 23, 42, 0.72);
+      color: #ffffff;
+      font-size: 0.65rem;
+      font-weight: 700;
+      padding: 0.12rem 0.4rem;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.18rem;
+    }
+    .sop-seller-details-box {
+      border: 1px solid var(--color-border, #e2e8f0);
+      border-radius: 10px;
+      background: var(--color-bg, #f8fafc);
+      overflow: hidden;
+    }
+    .sop-seller-details-box > summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 0.65rem 0.85rem;
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--color-text-main, #0f172a);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      user-select: none;
+    }
+    .sop-seller-details-box > summary::-webkit-details-marker {
+      display: none;
+    }
+    .sop-seller-details-body {
+      padding: 0 0.85rem 0.85rem;
+      border-top: 1px dashed var(--color-border, #e2e8f0);
+      padding-top: 0.7rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
   `;
   document.head.appendChild(style);
+}
+
+// Helpers globales para menús desplegables de la Página de Pedido
+window.closeAllSopDropdowns = function(exceptId = null) {
+  document.querySelectorAll('.sop-dropdown-menu.is-open').forEach(menu => {
+    if (exceptId && menu.id === exceptId) return;
+    menu.classList.remove('is-open');
+    const wrap = menu.closest('.sop-split, .sop-dropdown-wrap');
+    const arrow = wrap?.querySelector('.sop-dropdown-arrow');
+    if (arrow) arrow.style.transform = 'rotate(0deg)';
+  });
+};
+
+window.toggleSopDropdown = function(menuId, event) {
+  if (event) {
+    event.stopPropagation();
+    event.preventDefault();
+  }
+  const menu = document.getElementById(menuId);
+  if (!menu) return;
+  const wasOpen = menu.classList.contains('is-open');
+  window.closeAllSopDropdowns(menuId);
+  menu.classList.toggle('is-open', !wasOpen);
+  const wrap = menu.closest('.sop-split, .sop-dropdown-wrap');
+  const arrow = wrap?.querySelector('.sop-dropdown-arrow');
+  if (arrow) arrow.style.transform = !wasOpen ? 'rotate(180deg)' : 'rotate(0deg)';
+};
+
+if (!window._sopDropdownListenersAttached) {
+  window._sopDropdownListenersAttached = true;
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.sop-split, .sop-dropdown-wrap')) {
+      window.closeAllSopDropdowns();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      window.closeAllSopDropdowns();
+    }
+  });
+}
+
+window.reloadSingleOrderPage = function(orderId = null, options = {}) {
+  const targetId = orderId || window._activeSingleOrderPageId;
+  if (!targetId || typeof window.renderSingleOrderPage !== 'function') return;
+  const isAdmin = options.isAdmin !== undefined
+    ? options.isAdmin
+    : Boolean(document.getElementById('admin-cmd-container') || window.location.pathname.includes('admin'));
+  return window.renderSingleOrderPage(targetId, { isAdmin, silentRefresh: true, ...options });
+};
+
+if (typeof window.getOrderForcedTrackingInfo !== 'function') {
+  window.getOrderForcedTrackingInfo = function(order) {
+    if (!order) return null;
+    const rawSources = [
+      order.raw_shopify_data,
+      order.raw_woocommerce_data,
+      order.raw_jumpseller_data,
+      order.raw_tiendanube_data,
+      order.raw_meli_data,
+      order.raw_falabella_data,
+      order.raw_paris_data,
+      order.raw_ripley_data,
+      order.raw_walmart_data
+    ];
+    for (const src of rawSources) {
+      if (src && typeof src === 'object' && !Array.isArray(src) && src.wms_forced_tracking && src.wms_forced_tracking.active) {
+        const ft = src.wms_forced_tracking;
+        const trk = String(ft.tracking_number || ft.tracking || '').trim();
+        if (trk && !['NO INFORMADO', 'N/A', '-', 'NULL', 'UNDEFINED'].includes(trk.toUpperCase())) {
+          const sp = ft.sync_platform || null;
+          return {
+            active: true,
+            tracking_number: trk,
+            courier: String(ft.courier || order.courier || '').trim() || null,
+            tracking_url: String(ft.tracking_url || order.tracking_url || '').trim() || null,
+            source_table: ft.source_table || (sp === 'bluex' ? 'bluex_envios' : (sp === 'starkenpro' ? 'starken_envios' : null)),
+            sync_platform: sp,
+            auto_check_enabled: Boolean(ft.auto_check_enabled || sp),
+            status: ft.status || null,
+            global_status: ft.global_status || null,
+            last_checked_at: ft.last_checked_at || null,
+            last_check_found: ft.last_check_found !== undefined ? ft.last_check_found : null,
+            updated_at: ft.updated_at || null
+          };
+        }
+      }
+    }
+    return null;
+  };
+}
+
+let _sopPendingRefreshTimer = null;
+let _sopRefreshDebounceTimer = null;
+let _sopRenderSeq = 0;
+let _sopIsHydrating = false;
+
+function isSopUiBusy() {
+  if (typeof window.hasAnyOpenModal === 'function' && window.hasAnyOpenModal()) return true;
+  if (document.querySelector('.sop-dropdown-menu.is-open')) return true;
+  return false;
+}
+
+function scheduleSingleOrderPendingRefresh() {
+  if (_sopPendingRefreshTimer) return;
+  _sopPendingRefreshTimer = setInterval(() => {
+    if (!window._pendingWmsRenderAfterModal || !window._activeSingleOrderPageId) {
+      clearInterval(_sopPendingRefreshTimer);
+      _sopPendingRefreshTimer = null;
+      return;
+    }
+    if (!isSopUiBusy() && !_sopIsHydrating) {
+      window._pendingWmsRenderAfterModal = false;
+      clearInterval(_sopPendingRefreshTimer);
+      _sopPendingRefreshTimer = null;
+      window.renderSingleOrderPage(window._activeSingleOrderPageId, { isAdmin: true, silentRefresh: true });
+    }
+  }, 500);
 }
 
 // ============================================================================
@@ -2410,6 +3189,974 @@ function buildOrderLifecycleSteps(orderData, pickerData, trackingInfo) {
 }
 
 // ============================================================================
+// 2.5 EXPERIENCIA VISUAL PARA PORTAL SELLER (Ilustraciones 3D + Stepper Humano)
+// ============================================================================
+window.copySellerTrackingLink = async function(url, btnEl = null) {
+  if (!url) return;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(url);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    if (btnEl) {
+      const prev = btnEl.innerHTML;
+      btnEl.innerHTML = '<i class="ri-check-line"></i> Link copiado';
+      setTimeout(() => { try { btnEl.innerHTML = prev; } catch (_) {} }, 1800);
+    }
+    if (typeof window.showStockaNotification === 'function') {
+      window.showStockaNotification({
+        type: 'success',
+        title: 'Link de seguimiento copiado',
+        message: 'Ya puedes compartirlo con tu cliente.',
+        duration: 2600
+      });
+    } else if (typeof Swal !== 'undefined') {
+      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Link de seguimiento copiado', showConfirmButton: false, timer: 2000 });
+    }
+  } catch (e) {
+    console.warn('[OrderPage] No se pudo copiar el link:', e);
+  }
+};
+
+function resolveSellerOrderVisualState(orderData, pickerData, trackingInfo, isSellerOnHold, isRetiroCategory) {
+  const wmsRaw = String(orderData.estado_wms || orderData.status || 'En procesamiento').trim();
+  const wmsLow = wmsRaw.toLowerCase();
+  const hasFieldAlert = Boolean(typeof window.hasOrderFieldAlert === 'function' && window.hasOrderFieldAlert(orderData));
+  const wdRaw = (trackingInfo?.shipment?.source_table === 'woodelivery_envios' ? trackingInfo.shipment.raw_data : null) || orderData.raw_woodelivery_data || {};
+  const snapShip = orderData.closed_snapshot?.shipment || {};
+  const snapPickup = orderData.closed_snapshot?.pickup || {};
+  const recName = snapShip.reception_name || wdRaw.completed_recipient_name || '';
+  const cityLabel = orderData.shipping_city ? String(orderData.shipping_city).trim() : '';
+  const courierLabel = (trackingInfo?.effectiveCourier && trackingInfo.effectiveCourier !== 'No asignado')
+    ? trackingInfo.effectiveCourier
+    : (orderData.courier || '');
+
+  // 1. Cancelado / Devolución / Archivado
+  if (wmsLow.includes('cancelad') || wmsLow.includes('archiv') || trackingInfo?.isReturned) {
+    const isReturn = Boolean(trackingInfo?.isReturned);
+    return {
+      key: 'cancelado',
+      imageUrl: './img/order-status/cancelado.jpg?v=1',
+      badgeLabel: isReturn ? 'Devolución' : (wmsLow.includes('archiv') ? 'Archivado' : 'Cancelado'),
+      headline: isReturn ? 'Pedido en devolución' : 'Este pedido fue cancelado',
+      subtitle: isReturn
+        ? 'El envío fue devuelto a bodega. Revisa los detalles de logística inversa o coordina un nuevo despacho.'
+        : 'Esta orden fue anulada y no avanzará en preparación ni despacho.',
+      accent: '#64748b',
+      accentBorder: 'rgba(100, 116, 139, 0.3)',
+      accentShadow: 'rgba(100, 116, 139, 0.16)',
+      gradient: 'linear-gradient(90deg, #64748b 0%, #94a3b8 100%)',
+      progress: 0,
+      stepText: isReturn ? 'Retorno a bodega' : 'Orden anulada',
+      icon: 'ri-arrow-go-back-line'
+    };
+  }
+
+  // 2. Incidencia / Alerta de entrega o alerta en terreno
+  if (wmsLow.includes('incidencia') || trackingInfo?.isAlert || hasFieldAlert) {
+    const failReason = wdRaw.failed_reason_text || (trackingInfo?.isAlert ? trackingInfo.rawStatusText : '');
+    return {
+      key: 'incidencia',
+      imageUrl: './img/order-status/incidencia.jpg?v=1',
+      badgeLabel: hasFieldAlert ? 'Revisión en bodega' : 'Incidencia en entrega',
+      headline: hasFieldAlert ? 'Tu pedido requiere revisión en bodega' : 'Atención: incidencia en el despacho',
+      subtitle: failReason
+        ? `Detalle reportado: "${failReason}". Puedes revisar la dirección o contactar a soporte para destrabar la entrega.`
+        : (hasFieldAlert
+            ? 'Nuestro equipo detectó una observación durante el armado. Revisa el aviso superior para responder rápidamente.'
+            : 'Se registró una novedad durante la gestión o entrega. Revisa los detalles para coordinar una solución.'),
+      accent: '#d97706',
+      accentBorder: 'rgba(245, 158, 11, 0.38)',
+      accentShadow: 'rgba(245, 158, 11, 0.2)',
+      gradient: 'linear-gradient(90deg, #f59e0b 0%, #ef4444 100%)',
+      progress: 75,
+      stepText: 'Requiere atención',
+      icon: 'ri-error-warning-fill'
+    };
+  }
+
+  // 3. Entregado / Retirado
+  if (trackingInfo?.isDelivered || wmsLow.includes('entregado') || wmsLow.includes('retirado')) {
+    const deliveredDate = trackingInfo?.updatedAt
+      ? new Date(trackingInfo.updatedAt).toLocaleString('es-CL', { dateStyle: 'medium', timeStyle: 'short' })
+      : '';
+    const extraInfo = [
+      recName ? `Recibido por ${recName}` : '',
+      deliveredDate ? `el ${deliveredDate}` : '',
+      (!isRetiroCategory && cityLabel) ? `en ${cityLabel}` : ''
+    ].filter(Boolean).join(' ');
+    return {
+      key: 'entregado',
+      imageUrl: './img/order-status/entregado.jpg?v=1',
+      badgeLabel: isRetiroCategory ? 'Retirado' : 'Entregado',
+      headline: isRetiroCategory ? '¡Pedido retirado por tu cliente!' : '¡Pedido entregado con éxito!',
+      subtitle: extraInfo
+        ? `${extraInfo}. Todos los hitos del despacho fueron completados.`
+        : 'La entrega fue confirmada exitosamente al destinatario.',
+      accent: '#059669',
+      accentBorder: 'rgba(16, 185, 129, 0.36)',
+      accentShadow: 'rgba(16, 185, 129, 0.22)',
+      gradient: 'linear-gradient(90deg, #10b981 0%, #059669 100%)',
+      progress: 100,
+      stepText: 'Etapa 5 de 5 · Completado',
+      icon: 'ri-checkbox-circle-fill'
+    };
+  }
+
+  // 4. Listo para retiro en sucursal
+  if (wmsLow.includes('listo para retiro')) {
+    const suc = orderData.sucursal_pickeo || snapPickup.sucursal || 'Sucursal Ñuñoa';
+    return {
+      key: 'listo_para_retiro',
+      imageUrl: './img/order-status/listo_para_retiro.jpg?v=1',
+      badgeLabel: 'Listo para retiro',
+      headline: 'Tu pedido está listo para retiro',
+      subtitle: `Ya se encuentra preparado en ${suc} esperando que tu cliente pase a retirarlo.`,
+      accent: '#0d9488',
+      accentBorder: 'rgba(20, 184, 166, 0.36)',
+      accentShadow: 'rgba(20, 184, 166, 0.2)',
+      gradient: 'linear-gradient(90deg, #5c24ff 0%, #14b8a6 100%)',
+      progress: 82,
+      stepText: 'Etapa 4 de 5 · En mesón de retiro',
+      icon: 'ri-store-2-fill'
+    };
+  }
+
+  // 5. Despachado / En tránsito
+  if (wmsLow.includes('despachado') || trackingInfo?.isInTransit) {
+    const rawDetail = trackingInfo?.rawStatusText && !['sin movimiento reportado', 'en tránsito', 'despachado en tránsito'].includes(String(trackingInfo.rawStatusText).toLowerCase())
+      ? ` · Estado courier: ${trackingInfo.rawStatusText}`
+      : '';
+    return {
+      key: 'en_transito',
+      imageUrl: './img/order-status/en_transito.jpg?v=1',
+      badgeLabel: 'En tránsito',
+      headline: cityLabel ? `Tu pedido va en camino a ${cityLabel}` : 'Tu pedido va en camino al cliente',
+      subtitle: `${courierLabel ? `Despachado con ${courierLabel}` : 'Entregado al courier para reparto'}${rawDetail}. Puedes compartir el seguimiento directo a tu cliente.`,
+      accent: '#2563eb',
+      accentBorder: 'rgba(59, 130, 246, 0.34)',
+      accentShadow: 'rgba(59, 130, 246, 0.22)',
+      gradient: 'linear-gradient(90deg, #5c24ff 0%, #2563eb 100%)',
+      progress: 82,
+      stepText: 'Etapa 5 de 5 · En ruta de entrega',
+      icon: 'ri-truck-fill'
+    };
+  }
+
+  // 6. Pickeado / Empaquetado listo para despacho
+  if (wmsLow.includes('pickeado') || wmsLow.includes('preparado') || pickerData?.isCompleted) {
+    return {
+      key: 'pickeado',
+      imageUrl: './img/order-status/pickeado.jpg?v=1',
+      badgeLabel: 'Empaquetado',
+      headline: isRetiroCategory ? 'Pedido empaquetado para sucursal' : 'Empaquetado y listo para despacho',
+      subtitle: isRetiroCategory
+        ? 'Todos los productos fueron verificados y embalados; pronto quedará disponible en el mesón de retiro.'
+        : 'Todos los productos fueron verificados y embalados en bodega. Queda a la espera del retiro del courier.',
+      accent: '#7c3aed',
+      accentBorder: 'rgba(124, 58, 237, 0.32)',
+      accentShadow: 'rgba(124, 58, 237, 0.2)',
+      gradient: 'linear-gradient(90deg, #5c24ff 0%, #8b5cf6 100%)',
+      progress: 64,
+      stepText: 'Etapa 3 de 5 · Empaque verificado',
+      icon: 'ri-box-3-fill'
+    };
+  }
+
+  // 7. En preparación (picking activo)
+  if (wmsLow.includes('preparaci') || pickerData?.hasActive) {
+    return {
+      key: 'en_preparacion',
+      imageUrl: './img/order-status/en_preparacion.jpg?v=1',
+      badgeLabel: 'En preparación',
+      headline: 'Preparando tu pedido en bodega',
+      subtitle: 'Nuestro equipo ya está recolectando, escaneando y embalando los productos de esta orden.',
+      accent: '#5c24ff',
+      accentBorder: 'rgba(92, 36, 255, 0.3)',
+      accentShadow: 'rgba(92, 36, 255, 0.2)',
+      gradient: 'linear-gradient(90deg, #5c24ff 0%, #7c3aed 100%)',
+      progress: 44,
+      stepText: 'Etapa 2 de 5 · Armado en curso',
+      icon: 'ri-barcode-box-line'
+    };
+  }
+
+  // 8. En espera (retenido)
+  if (isSellerOnHold) {
+    return {
+      key: 'en_espera',
+      imageUrl: './img/order-status/en_espera.jpg?v=1',
+      badgeLabel: 'En espera',
+      headline: 'Pedido pausado temporalmente',
+      subtitle: orderData.wms_on_hold_reason
+        ? `Motivo registrado: ${orderData.wms_on_hold_reason}. Se retomará la preparación cuando se libere.`
+        : 'Este pedido se encuentra temporalmente en espera antes de pasar a preparación en bodega.',
+      accent: '#d97706',
+      accentBorder: 'rgba(245, 158, 11, 0.36)',
+      accentShadow: 'rgba(245, 158, 11, 0.18)',
+      gradient: 'linear-gradient(90deg, #f59e0b 0%, #d97706 100%)',
+      progress: 22,
+      stepText: 'En espera · Pausado',
+      icon: 'ri-pause-circle-fill'
+    };
+  }
+
+  // 9. En procesamiento (por defecto)
+  return {
+    key: 'en_procesamiento',
+    imageUrl: './img/order-status/en_procesamiento.jpg?v=1',
+    badgeLabel: 'En procesamiento',
+    headline: 'Pedido recibido en Stocka',
+    subtitle: 'Tu orden ya ingresó al sistema desde tu canal de venta y está en cola para iniciar su preparación en bodega.',
+    accent: '#5c24ff',
+    accentBorder: 'rgba(92, 36, 255, 0.28)',
+    accentShadow: 'rgba(92, 36, 255, 0.18)',
+    gradient: 'linear-gradient(90deg, #6366f1 0%, #8b5cf6 100%)',
+    progress: 20,
+    stepText: 'Etapa 1 de 5 · Orden recibida',
+    icon: 'ri-time-line'
+  };
+}
+
+function buildSellerLifecycleSteps(orderData, pickerData, trackingInfo, isRetiroCategory, isSellerOnHold) {
+  const wmsLow = String(orderData.estado_wms || orderData.status || 'En procesamiento').toLowerCase();
+  const isReadyForPickup = wmsLow.includes('listo para retiro');
+  const isDeliveredFinal = Boolean(trackingInfo?.isDelivered) || wmsLow.includes('entregado') || wmsLow.includes('retirado');
+  const isDispatched = isDeliveredFinal || isReadyForPickup || wmsLow.includes('despachado') || Boolean(trackingInfo?.isInTransit);
+  const isPicked = isDispatched || wmsLow.includes('pickeado') || wmsLow.includes('preparado') || wmsLow.includes('listo') || pickerData.isCompleted;
+  const isPreparing = isPicked || wmsLow.includes('preparaci') || pickerData.hasActive;
+  const hasAdvancedToStep5 = isDeliveredFinal || (!isRetiroCategory && isDispatched && (trackingInfo?.isInTransit || trackingInfo?.isAlert));
+
+  let currentStep = 1;
+  if (hasAdvancedToStep5) currentStep = 5;
+  else if (isDispatched) currentStep = 4;
+  else if (isPicked) currentStep = 3;
+  else if (isPreparing) currentStep = 2;
+  else currentStep = 1;
+
+  const createdDateStr = orderData.created_at
+    ? new Date(orderData.created_at).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })
+    : 'Registrado';
+  const pickerCompletedLog = (pickerData.historyLogs || []).find(l => ['Completado', 'COMPLETADO', 'Completado-Asistido', 'Listo para retiro', 'LISTO PARA RETIRO'].includes(l.estado)) || pickerData.historyLogs?.[0] || null;
+  const pickerTimeStr = pickerCompletedLog
+    ? (pickerCompletedLog.fecha ? `${pickerCompletedLog.fecha} ${pickerCompletedLog.hora || ''}`.trim() : new Date(pickerCompletedLog.created_at).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' }))
+    : '';
+  const updatedTimeStr = trackingInfo?.updatedAt
+    ? new Date(trackingInfo.updatedAt).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })
+    : '';
+
+  return [
+    {
+      num: 1,
+      title: '1. Orden Recibida',
+      icon: 'ri-shopping-bag-3-line',
+      desc: `Ingresada desde ${orderData.origen || orderData.external_platform || 'tu tienda'}`,
+      meta: createdDateStr,
+      state: currentStep > 1 ? 'completed' : 'current'
+    },
+    {
+      num: 2,
+      title: '2. Cola de Bodega',
+      icon: isSellerOnHold ? 'ri-pause-circle-line' : 'ri-building-4-line',
+      desc: isSellerOnHold
+        ? 'Pedido en espera temporal antes de preparación'
+        : `Bodega: ${orderData.sucursal_pickeo || 'Central Stocka'}`,
+      meta: isSellerOnHold ? 'En pausa' : (isPreparing ? 'Asignado a preparación' : 'En cola de armado'),
+      state: currentStep > 2 ? 'completed' : (currentStep === 2 ? 'current' : 'pending')
+    },
+    {
+      num: 3,
+      title: '3. Picking y Empaque',
+      icon: 'ri-box-3-line',
+      desc: isPicked
+        ? 'Productos recolectados, verificados y embalados'
+        : (pickerData.hasActive ? 'Recolectando y escaneando productos' : 'Pendiente de preparación'),
+      meta: isPicked ? (pickerTimeStr ? `Empacado (${pickerTimeStr})` : 'Verificado en bodega') : (pickerData.hasActive ? 'En curso ahora' : 'Pendiente'),
+      state: currentStep > 3 ? 'completed' : (currentStep === 3 ? 'current' : 'pending')
+    },
+    {
+      num: 4,
+      title: isRetiroCategory ? '4. Listo en Sucursal' : '4. Despacho a Courier',
+      icon: isRetiroCategory ? 'ri-store-2-fill' : 'ri-truck-line',
+      desc: isRetiroCategory
+        ? `Punto de retiro: ${orderData.sucursal_pickeo || 'Sucursal Ñuñoa'}`
+        : `${trackingInfo?.effectiveCourier && trackingInfo.effectiveCourier !== 'No asignado' ? trackingInfo.effectiveCourier : 'Courier por asignar'}${trackingInfo?.effectiveTracking ? ` · #${trackingInfo.effectiveTracking}` : ''}`,
+      meta: (orderData.ready_for_pickup_at || orderData.stock_descontado_at)
+        ? `${isRetiroCategory ? 'Disponible' : 'Despachado'} (${new Date(orderData.ready_for_pickup_at || orderData.stock_descontado_at).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })})`
+        : (isDispatched ? (isRetiroCategory ? 'Listo para retiro' : 'Entregado a transporte') : 'Pendiente de despacho'),
+      state: currentStep > 4 ? 'completed' : (currentStep === 4 ? 'current' : 'pending')
+    },
+    {
+      num: 5,
+      title: isRetiroCategory ? '5. Retiro Confirmado' : '5. Tránsito y Entrega',
+      icon: isDeliveredFinal ? 'ri-checkbox-circle-fill' : 'ri-map-pin-user-line',
+      desc: isDeliveredFinal
+        ? (isRetiroCategory ? 'Entregado presencialmente al cliente' : `Entregado en ${orderData.shipping_city || 'destino'}`)
+        : (trackingInfo?.hasTracking
+            ? `${trackingInfo.globalStatus}${trackingInfo.rawStatusText && trackingInfo.rawStatusText.toUpperCase() !== trackingInfo.globalStatus ? ` · ${trackingInfo.rawStatusText}` : ''}`
+            : `Destino: ${orderData.shipping_city || 'Por despachar'}`),
+      meta: isDeliveredFinal
+        ? `✓ Completado${updatedTimeStr ? ` (${updatedTimeStr})` : ''}`
+        : (updatedTimeStr ? `Act: ${updatedTimeStr}` : 'Seguimiento en vivo'),
+      state: isDeliveredFinal ? 'delivered_final' : (trackingInfo?.isAlert ? 'alert' : (currentStep === 5 ? 'current' : 'pending'))
+    }
+  ];
+}
+
+function renderSellerOrderPageHtml(ctx) {
+  const {
+    orderData,
+    displayNum,
+    platMeta,
+    stStyle,
+    categoriaBadgeHtml,
+    paymentBadgeHtml,
+    comunaBadgeHtml,
+    createdAtStr,
+    relativeAgeStr,
+    displayName,
+    displayEmail,
+    displayPhone,
+    whatsappHref,
+    cleanDigitsPhone,
+    fullAddress,
+    orderNote,
+    isRetiroCategory,
+    isOrderDeliveredClosed,
+    trackingInfo,
+    latestShipment,
+    effectiveCourier,
+    effectiveTracking,
+    effectiveTrackingUrl,
+    autoTrackBadgeStyle,
+    items,
+    totalUnits,
+    stockByProductMap,
+    scannedBySkuMap,
+    pickerData,
+    pickerTimelineInlineHtml,
+    origPlatStatusObj,
+    isExported,
+    storeTagsSet,
+    copyBtn,
+    escJsAttr,
+    mapContainerId,
+    suppressEnterAnim
+  } = ctx;
+
+  const isSellerOnHold = Boolean(orderData.wms_on_hold || (typeof window.isOrderWmsOnHold === 'function' && window.isOrderWmsOnHold(orderData)));
+  const visual = resolveSellerOrderVisualState(orderData, pickerData, trackingInfo, isSellerOnHold, isRetiroCategory);
+  const sellerSteps = buildSellerLifecycleSteps(orderData, pickerData, trackingInfo, isRetiroCategory, isSellerOnHold);
+
+  // Enlace público de seguimiento para compartir con el cliente final
+  const publicTrackingUrl = typeof window.getPublicWmsTrackingUrlForTarget === 'function'
+    ? window.getPublicWmsTrackingUrlForTarget(latestShipment, orderData, effectiveTracking)
+    : (effectiveTrackingUrl || '');
+  const shareTrackingTargetUrl = publicTrackingUrl || effectiveTrackingUrl || '';
+  const waShareHref = (cleanDigitsPhone.length >= 8 && shareTrackingTargetUrl)
+    ? `https://wa.me/${cleanDigitsPhone.startsWith('56') ? cleanDigitsPhone : '56' + cleanDigitsPhone}?text=${encodeURIComponent(
+        `Hola${displayName && displayName !== 'No registrado' ? ' ' + displayName.split(' ')[0] : ''}, te compartimos el seguimiento en línea de tu pedido ${displayNum}${orderData.comercio ? ` de ${orderData.comercio}` : ''}: ${shareTrackingTargetUrl}`
+      )}`
+    : null;
+
+  const canClientEditItems = !isOrderDeliveredClosed && (
+    ((orderData.estado_wms || orderData.status || '').trim().toLowerCase() === 'en procesamiento') ||
+    (typeof window.isOrderEditableByClientForFieldAlert === 'function' && window.isOrderEditableByClientForFieldAlert(orderData))
+  );
+
+  // Stepper HTML del Seller
+  const sellerStepperHtml = sellerSteps.map(step => {
+    const stateClass = step.state === 'delivered_final'
+      ? 'is-delivered-final'
+      : (step.state === 'completed'
+          ? 'is-completed'
+          : (step.state === 'current' ? 'is-current' : (step.state === 'alert' ? 'is-alert' : '')));
+    const circleContent = (step.state === 'completed' || step.state === 'delivered_final')
+      ? '<i class="ri-check-line"></i>'
+      : `<i class="${step.icon}"></i>`;
+    const statePill = step.state === 'delivered_final'
+      ? '<span style="font-size: 0.65rem; font-weight: 800; padding: 0.1rem 0.5rem; border-radius: 999px; background: #059669; color: #ffffff;">✓ LISTO</span>'
+      : (step.state === 'completed'
+          ? '<span style="font-size: 0.65rem; font-weight: 700; padding: 0.08rem 0.42rem; border-radius: 999px; background: rgba(16, 185, 129, 0.15); color: #059669;">Completado</span>'
+          : (step.state === 'current'
+              ? '<span style="font-size: 0.65rem; font-weight: 800; padding: 0.08rem 0.48rem; border-radius: 999px; background: var(--color-primary, #5c24ff); color: #ffffff;">ACTUAL</span>'
+              : (step.state === 'alert'
+                  ? '<span style="font-size: 0.65rem; font-weight: 800; padding: 0.08rem 0.48rem; border-radius: 999px; background: #ef4444; color: #ffffff;">ATENCIÓN</span>'
+                  : '<span style="font-size: 0.65rem; font-weight: 600; color: var(--color-text-muted);">Pendiente</span>')));
+    return `
+      <div class="sop-step-item ${stateClass}">
+        <div class="sop-step-top">
+          <div class="sop-step-circle">${circleContent}</div>
+          ${statePill}
+        </div>
+        <div class="sop-step-title">${escapeHtmlSafe(step.title)}</div>
+        <div class="sop-step-desc">${escapeHtmlSafe(step.desc)}</div>
+        <div class="sop-step-meta">
+          <i class="ri-time-line"></i>
+          <span>${escapeHtmlSafe(step.meta)}</span>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  // Lista visual de productos para el Seller
+  let sellerItemsHtml = '';
+  if (items.length > 0) {
+    sellerItemsHtml = items.map(oi => {
+      const prod = oi.products || {};
+      const sku = prod.sku || orderData.sku || '-';
+      const skuUpper = String(sku).trim().toUpperCase();
+      const name = prod.name || orderData.item || 'Producto';
+      const qty = Number(oi.quantity) || 1;
+      const unitPrice = Number(prod.price) || 0;
+      const lineTotal = unitPrice * qty;
+      const whName = oi.warehouses?.name || orderData.sucursal_pickeo || 'Bodega Stocka';
+      const stockInfo = oi.product_id ? stockByProductMap[oi.product_id] : null;
+      const totalStock = stockInfo ? stockInfo.total : null;
+      const scanInfo = scannedBySkuMap[skuUpper] || null;
+      const skuFieldIssue = typeof window.getOrderFieldAlertSkuIssue === 'function'
+        ? window.getOrderFieldAlertSkuIssue(orderData, sku)
+        : null;
+
+      let verifyPill = '';
+      if (scanInfo && scanInfo.scanned >= scanInfo.total) {
+        verifyPill = `<span style="display: inline-flex; align-items: center; gap: 0.22rem; font-size: 0.7rem; font-weight: 700; padding: 0.14rem 0.48rem; border-radius: 999px; background: rgba(16, 185, 129, 0.13); color: #059669;"><i class="ri-checkbox-circle-fill"></i> Empacado (${scanInfo.scanned}/${scanInfo.total})</span>`;
+      } else if (pickerData.isCompleted || isOrderDeliveredClosed || ['pickeado', 'listo para retiro', 'despachado', 'entregado'].includes(String(orderData.estado_wms || '').toLowerCase())) {
+        verifyPill = `<span style="display: inline-flex; align-items: center; gap: 0.22rem; font-size: 0.7rem; font-weight: 700; padding: 0.14rem 0.48rem; border-radius: 999px; background: rgba(16, 185, 129, 0.12); color: #059669;"><i class="ri-check-double-line"></i> Verificado</span>`;
+      } else if (totalStock !== null && !prod.is_virtual) {
+        const isLow = totalStock < qty;
+        verifyPill = `<span style="display: inline-flex; align-items: center; gap: 0.22rem; font-size: 0.7rem; font-weight: 700; padding: 0.14rem 0.48rem; border-radius: 999px; background: ${isLow ? 'rgba(239, 68, 68, 0.12)' : 'rgba(99, 102, 241, 0.1)'}; color: ${isLow ? '#dc2626' : '#4f46e5'};"><i class="${isLow ? 'ri-error-warning-line' : 'ri-archive-line'}"></i> ${isLow ? `Stock bajo (${totalStock})` : `${totalStock} disp.`}</span>`;
+      }
+
+      return `
+        <div class="sop-seller-item-row${skuFieldIssue ? ' has-issue' : ''}">
+          <div style="display: flex; align-items: center; gap: 0.8rem; flex: 1; min-width: 220px;">
+            ${prod.image_url
+              ? `<img src="${escapeHtmlSafe(prod.image_url)}" alt="" class="sop-seller-item-thumb">`
+              : `<div class="sop-seller-item-thumb-placeholder"><i class="ri-box-3-line"></i></div>`}
+            <div style="min-width: 0; flex: 1;">
+              <div style="font-weight: 750; font-size: 0.9rem; color: var(--color-text-main); line-height: 1.32;">${escapeHtmlSafe(name)}</div>
+              <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; margin-top: 0.25rem; font-size: 0.73rem; color: var(--color-text-muted);">
+                <span style="font-family: monospace; font-weight: 800; color: var(--color-primary); background: rgba(99, 102, 241, 0.09); padding: 0.1rem 0.42rem; border-radius: 6px;">${escapeHtmlSafe(sku)}</span>
+                ${copyBtn(sku, 'SKU')}
+                <span><i class="ri-building-line"></i> ${escapeHtmlSafe(whName)}</span>
+                ${oi.is_gift ? '<span style="color: #db2777; font-weight: 700;">🎁 Regalo</span>' : ''}
+                ${verifyPill}
+              </div>
+              ${skuFieldIssue ? `
+                <div style="margin-top: 0.3rem;">
+                  <span onclick="event.stopPropagation(); if(window.openOrderFieldAlertModal) window.openOrderFieldAlertModal('${orderData.id}');" style="cursor: pointer; display: inline-flex; align-items: center; gap: 0.24rem; font-size: 0.72rem; font-weight: 800; padding: 0.14rem 0.5rem; border-radius: 6px; background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5;">
+                    <i class="ri-alarm-warning-fill"></i> ${escapeHtmlSafe(skuFieldIssue.issue_label || 'Observación de stock en bodega')} (${Number(skuFieldIssue.found_qty ?? 0)}/${Number(skuFieldIssue.ordered_qty ?? qty)} disp.)
+                  </span>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 0.9rem; margin-left: auto;">
+            <div style="text-align: center;">
+              <div style="font-size: 0.65rem; font-weight: 700; text-transform: uppercase; color: var(--color-text-muted);">Cant.</div>
+              <span style="display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 28px; padding: 0 0.45rem; border-radius: 8px; background: var(--color-surface); border: 1px solid var(--color-border); font-weight: 800; font-size: 0.88rem; color: var(--color-text-main);">×${qty}</span>
+            </div>
+            <div style="text-align: right; min-width: 82px;">
+              <div style="font-size: 0.68rem; color: var(--color-text-muted);">${unitPrice ? `${formatClpSafe(unitPrice)} c/u` : 'Subtotal'}</div>
+              <div style="font-weight: 850; font-size: 0.94rem; color: var(--color-text-main);">${unitPrice ? formatClpSafe(lineTotal) : '-'}</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  } else if (orderData.item || orderData.sku) {
+    sellerItemsHtml = `
+      <div class="sop-seller-item-row">
+        <div style="display: flex; align-items: center; gap: 0.8rem; flex: 1;">
+          <div class="sop-seller-item-thumb-placeholder"><i class="ri-box-3-line"></i></div>
+          <div>
+            <div style="font-weight: 750; font-size: 0.9rem; color: var(--color-text-main);">${escapeHtmlSafe(orderData.item || 'Ítem del pedido')}</div>
+            <div style="font-family: monospace; font-size: 0.74rem; font-weight: 700; color: var(--color-primary); margin-top: 0.2rem;">${escapeHtmlSafe(orderData.sku || '-')}</div>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 0.9rem;">
+          <span style="font-weight: 800;">×${Number(orderData.cantidad) || 1}</span>
+          <span style="font-weight: 850; font-size: 0.94rem;">${formatClpSafe(orderData.total_value)}</span>
+        </div>
+      </div>
+    `;
+  } else {
+    sellerItemsHtml = `<div style="padding: 1.25rem; text-align: center; color: var(--color-text-muted); font-size: 0.82rem; font-style: italic;">Sin productos desglosados en este pedido.</div>`;
+  }
+
+  // Datos de Evidencia de Entrega (POD)
+  const snap = orderData.closed_snapshot || {};
+  const snapShip = snap.shipment || {};
+  const snapPickup = snap.pickup || {};
+  const wdRaw = (latestShipment?.source_table === 'woodelivery_envios' ? latestShipment.raw_data : null) || orderData.raw_woodelivery_data || {};
+  const recName = snapShip.reception_name || wdRaw.completed_recipient_name || '';
+  const wdDriver = snapShip.driver_name || wdRaw.driver_name || '';
+  const wdFail = wdRaw.failed_reason_text || '';
+  const wdNotes = snapShip.completed_notes || wdRaw.completed_notes || '';
+  const podImgs = Array.isArray(snapShip.pod_images) && snapShip.pod_images.length > 0
+    ? snapShip.pod_images
+    : (Array.isArray(wdRaw.pod_images) ? wdRaw.pod_images : []);
+  const hasPodCard = podImgs.length > 0 || Boolean(recName || wdNotes || snapPickup.pin_retiro);
+
+  const histArr = Array.isArray(orderData.closed_snapshot?.tracking_history) && orderData.closed_snapshot.tracking_history.length > 0
+    ? orderData.closed_snapshot.tracking_history
+    : (Array.isArray(orderData.tracking_history) ? orderData.tracking_history : []);
+
+  const sopCommitInfo = window.getEnviameCommitmentInfo
+    ? window.getEnviameCommitmentInfo(trackingInfo.allShipments || trackingInfo.shipment, orderData, trackingInfo.isDelivered)
+    : null;
+
+  const packBannerHtml = (() => {
+    const foundPacksMap = typeof window.getOrderPacksMap === 'function' ? window.getOrderPacksMap(orderData) : new Map();
+    const manualBreakdown = Array.isArray(orderData.raw_shopify_data?.manual_packs_breakdown)
+      ? orderData.raw_shopify_data.manual_packs_breakdown
+      : [];
+    if ((!foundPacksMap || foundPacksMap.size === 0) && manualBreakdown.length === 0) return '';
+    const foundPacks = [];
+    if (foundPacksMap && foundPacksMap.size > 0) {
+      foundPacksMap.forEach((qty, sku) => foundPacks.push(`<strong>${escapeHtmlSafe(String(sku).toUpperCase())}</strong> (x${qty})`));
+    } else {
+      manualBreakdown.forEach(pb => foundPacks.push(`<strong>${escapeHtmlSafe(String(pb.pack_sku || '').toUpperCase())}</strong> (x${pb.quantity || 1})`));
+    }
+    return `
+      <div style="padding: 0.6rem 0.85rem; background: rgba(139, 92, 246, 0.08); border: 1px solid rgba(139, 92, 246, 0.24); border-radius: 10px; font-size: 0.79rem; color: #7c3aed; display: flex; align-items: center; gap: 0.5rem;">
+        <i class="ri-stack-line" style="font-size: 1.1rem;"></i>
+        <span><strong>Pack desglosado para preparación:</strong> ${foundPacks.join(', ')}</span>
+      </div>
+    `;
+  })();
+
+  return `
+    <div class="single-order-page-wrap${suppressEnterAnim ? ' sop-no-anim' : ''}" data-order-id="${escapeHtmlSafe(orderData.id)}">
+
+      <!-- 1. BARRA SUPERIOR DEL SELLER -->
+      <div class="sop-top-bar">
+        <div style="display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap;">
+          <button type="button" class="sop-btn" onclick="document.querySelector('.nav-item[data-view=\\'orders\\']')?.click()">
+            <i class="ri-arrow-left-line"></i> Ir a Mis Pedidos
+          </button>
+          <button type="button" class="sop-btn sop-btn-indigo" onclick="document.getElementById('client-cmd-btn')?.click()">
+            <i class="ri-search-eye-line"></i> Buscar otro pedido
+            <kbd style="font-size: 0.66rem; padding: 0.08rem 0.35rem; background: var(--color-surface); border-radius: 4px; border: 1px solid var(--color-border);">Ctrl K</kbd>
+          </button>
+        </div>
+        <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+          <button type="button" class="sop-btn" onclick="window.copyOrderDirectLink('${orderData.id}', false)">
+            <i class="ri-link"></i> Copiar Link
+          </button>
+          <button type="button" class="sop-btn" onclick="window.renderSingleOrderPage('${orderData.id}', { isAdmin: false })">
+            <i class="ri-refresh-line"></i> Actualizar
+          </button>
+        </div>
+      </div>
+
+      <!-- 2. HERO EJECUTIVO CON ILUSTRACIÓN 3D DEL ESTADO -->
+      <div class="sop-seller-hero" style="--sop-accent-grad: ${visual.gradient}; --sop-accent-color: ${visual.accent}; --sop-accent-border: ${visual.accentBorder}; --sop-accent-shadow: ${visual.accentShadow};">
+        <div class="sop-seller-hero-grid">
+          <div style="min-width: 0;">
+            <div class="sop-seller-id-row">
+              <div style="width: 38px; height: 38px; border-radius: 10px; background: ${platMeta.bg}; color: ${platMeta.color}; border: 1px solid ${platMeta.border}; display: flex; align-items: center; justify-content: center; font-size: 1.25rem; flex-shrink: 0;">
+                <i class="${platMeta.icon}"></i>
+              </div>
+              <h2 class="sop-seller-order-num">${escapeHtmlSafe(displayNum)}</h2>
+              ${copyBtn(orderData.external_order_number || orderData.id, 'N° Pedido')}
+              <span style="font-size: 0.76rem; font-weight: 800; padding: 0.22rem 0.68rem; border-radius: 999px; background: ${stStyle.bg}; color: ${stStyle.color}; border: 1px solid ${stStyle.border}; display: inline-flex; align-items: center; gap: 0.3rem;">
+                <i class="${visual.icon}"></i> ${escapeHtmlSafe(visual.badgeLabel)}
+              </span>
+              ${categoriaBadgeHtml}
+              ${paymentBadgeHtml}
+            </div>
+
+            <h1 class="sop-seller-headline">${escapeHtmlSafe(visual.headline)}</h1>
+            <p class="sop-seller-subtitle">${escapeHtmlSafe(visual.subtitle)}</p>
+
+            <div class="sop-seller-progress-box">
+              <div class="sop-seller-progress-top">
+                <span style="color: ${visual.accent}; display: inline-flex; align-items: center; gap: 0.35rem;">
+                  <i class="${visual.icon}"></i> ${escapeHtmlSafe(visual.stepText)}
+                </span>
+                <span style="color: var(--color-text-muted);">${visual.progress}%</span>
+              </div>
+              <div class="sop-seller-progress-track">
+                <div class="sop-seller-progress-fill" style="width: ${visual.progress}%;"></div>
+              </div>
+            </div>
+
+            <div class="sop-seller-actions">
+              ${shareTrackingTargetUrl ? `
+                <a href="${escapeHtmlSafe(shareTrackingTargetUrl)}" target="_blank" rel="noopener" class="sop-btn sop-seller-cta-primary">
+                  <i class="ri-radar-line"></i> Ver Seguimiento en Vivo
+                </a>
+                <button type="button" class="sop-btn" onclick="window.copySellerTrackingLink('${escJsAttr(shareTrackingTargetUrl)}', this)">
+                  <i class="ri-share-forward-line"></i> Copiar link al cliente
+                </button>
+              ` : ''}
+              ${waShareHref ? `
+                <a href="${escapeHtmlSafe(waShareHref)}" target="_blank" rel="noopener" class="sop-btn sop-seller-cta-wa" title="Enviar enlace de seguimiento al comprador por WhatsApp">
+                  <i class="ri-whatsapp-line"></i> Enviar tracking por WhatsApp
+                </a>
+              ` : ''}
+              ${canClientEditItems ? `
+                <button type="button" class="sop-btn sop-btn-indigo" onclick="window.openEditOrderItemsModal('${orderData.id}')">
+                  <i class="ri-edit-line"></i> Editar Ítems
+                </button>
+              ` : ''}
+              ${!isOrderDeliveredClosed && typeof window.openOrderInClientCotizador === 'function' ? `
+                <button type="button" class="sop-btn" onclick="window.openOrderInClientCotizador('${orderData.id}')">
+                  <i class="ri-calculator-line"></i> Cotizar Envío
+                </button>
+              ` : ''}
+            </div>
+
+            <div class="sop-seller-meta-strip">
+              <span><i class="${platMeta.icon}" style="color: ${platMeta.color};"></i> Canal: <strong style="color: var(--color-text-main);">${escapeHtmlSafe(platMeta.name)}</strong></span>
+              <span><i class="ri-calendar-event-line"></i> Creado: <strong style="color: var(--color-text-main);">${escapeHtmlSafe(createdAtStr)}</strong> ${relativeAgeStr ? `<span style="color: var(--color-primary); font-weight: 600;">(${escapeHtmlSafe(relativeAgeStr)})</span>` : ''}</span>
+              ${effectiveTracking ? `<span><i class="ri-barcode-line"></i> Guía: <strong style="font-family: monospace; color: var(--color-text-main);">${escapeHtmlSafe(effectiveTracking)}</strong></span>` : ''}
+            </div>
+          </div>
+
+          <!-- Ilustración 3D Referencial del Estado Actual -->
+          <div class="sop-seller-art-col">
+            <div class="sop-seller-art-frame">
+              <img src="${escapeHtmlSafe(visual.imageUrl)}" alt="${escapeHtmlSafe(visual.badgeLabel)}" class="sop-seller-art-img" loading="eager">
+              <span class="sop-seller-art-chip">
+                <i class="${visual.icon}"></i> ${escapeHtmlSafe(visual.badgeLabel)}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      ${(window.renderOrderFieldAlertBannerHtml ? window.renderOrderFieldAlertBannerHtml(orderData, { isAdmin: false }) : '')}
+      ${(window.renderOrderDetailConsolidationCardHtml ? window.renderOrderDetailConsolidationCardHtml(orderData) : '')}
+
+      <!-- 3. FRANJA DE 4 KPIS EJECUTIVOS -->
+      <div class="sop-seller-kpi-grid">
+        <div class="sop-seller-kpi-tile">
+          <div class="sop-kpi-icon" style="background: rgba(92, 36, 255, 0.11); color: #5c24ff;"><i class="ri-user-3-line"></i></div>
+          <div class="sop-kpi-info">
+            <span class="sop-kpi-label">Destinatario</span>
+            <span class="sop-kpi-val" title="${escapeHtmlSafe(displayName)}">${escapeHtmlSafe(displayName)}</span>
+          </div>
+        </div>
+        <div class="sop-seller-kpi-tile">
+          <div class="sop-kpi-icon" style="background: rgba(16, 185, 129, 0.12); color: #059669;"><i class="ri-map-pin-2-line"></i></div>
+          <div class="sop-kpi-info">
+            <span class="sop-kpi-label">${isRetiroCategory ? 'Modalidad' : 'Comuna Destino'}</span>
+            <span class="sop-kpi-val" style="display: flex; align-items: center; gap: 0.3rem;">
+              ${escapeHtmlSafe(isRetiroCategory ? (orderData.sucursal_pickeo || 'Sucursal Ñuñoa') : (orderData.shipping_city || 'No registrada'))}
+              ${!isRetiroCategory ? comunaBadgeHtml : ''}
+            </span>
+          </div>
+        </div>
+        <div class="sop-seller-kpi-tile">
+          <div class="sop-kpi-icon" style="background: rgba(37, 99, 235, 0.12); color: #2563eb;"><i class="ri-truck-line"></i></div>
+          <div class="sop-kpi-info">
+            <span class="sop-kpi-label">Transporte / Guía</span>
+            <span class="sop-kpi-val" style="display: flex; align-items: center; gap: 0.3rem;">
+              <span>${escapeHtmlSafe(effectiveCourier)}</span>
+              ${effectiveTracking ? copyBtn(effectiveTracking, 'Tracking') : ''}
+            </span>
+          </div>
+        </div>
+        <div class="sop-seller-kpi-tile">
+          <div class="sop-kpi-icon" style="background: rgba(16, 185, 129, 0.14); color: #059669;"><i class="ri-money-dollar-circle-line"></i></div>
+          <div class="sop-kpi-info">
+            <span class="sop-kpi-label">Total (${totalUnits} ${totalUnits === 1 ? 'unid.' : 'unids.'})</span>
+            <span class="sop-kpi-val" style="color: var(--color-primary); font-size: 1.04rem;">${formatClpSafe(orderData.total_value)}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. LÍNEA DE TIEMPO DEL PEDIDO -->
+      <div class="sop-stepper-card">
+        <div class="sop-stepper-header">
+          <div style="display: flex; align-items: center; gap: 0.5rem;">
+            <span class="sop-section-icon"><i class="ri-route-line"></i></span>
+            <div>
+              <h3 style="margin: 0; font-size: 0.95rem; font-weight: 800; color: var(--color-text-main);">Avance del Pedido</h3>
+              <p style="margin: 0; font-size: 0.75rem; color: var(--color-text-muted);">Seguimiento paso a paso desde la compra hasta la entrega final</p>
+            </div>
+          </div>
+          <span style="font-size: 0.76rem; font-weight: 800; color: ${visual.accent}; background: ${stStyle.bg}; border: 1px solid ${visual.accentBorder}; padding: 0.24rem 0.7rem; border-radius: 999px; display: inline-flex; align-items: center; gap: 0.3rem;">
+            <i class="${visual.icon}"></i> ${escapeHtmlSafe(visual.badgeLabel)}
+          </span>
+        </div>
+        <div class="sop-stepper-track">
+          ${sellerStepperHtml}
+        </div>
+      </div>
+
+      <!-- 5. CONTENIDO PRINCIPAL ASIMÉTRICO: PRODUCTOS + TRANSPORTE (IZQ) vs DESTINATARIO + MAPA HÍBRIDO (DER) -->
+      <div class="sop-seller-main-grid">
+
+        <!-- COLUMNA IZQUIERDA -->
+        <div class="sop-seller-col-stack">
+
+          <!-- Tarjeta de Productos -->
+          <div class="sop-section-card">
+            <div class="sop-section-header">
+              <h4 class="sop-section-title">
+                <span class="sop-section-icon"><i class="ri-shopping-basket-2-line"></i></span>
+                <span>Productos del Pedido (${items.length} SKU · ${totalUnits} unid.)</span>
+              </h4>
+              ${canClientEditItems ? `
+                <button type="button" onclick="window.openEditOrderItemsModal('${orderData.id}')" class="sop-btn" style="padding: 0.28rem 0.65rem; font-size: 0.75rem;">
+                  <i class="ri-edit-line"></i> Editar Ítems
+                </button>
+              ` : ''}
+            </div>
+
+            ${packBannerHtml}
+
+            <div class="sop-seller-item-list">
+              ${sellerItemsHtml}
+            </div>
+
+            <div style="display: flex; align-items: center; justify-content: space-between; padding: 0.75rem 0.9rem; border-radius: 10px; background: var(--color-bg); border: 1px solid var(--color-border); flex-wrap: wrap; gap: 0.5rem;">
+              <span style="font-size: 0.8rem; color: var(--color-text-muted); font-weight: 600;">
+                ${items.length} línea(s) · ${totalUnits} unidad(es) en total
+              </span>
+              <div style="display: flex; align-items: baseline; gap: 0.55rem;">
+                <span style="font-size: 0.82rem; font-weight: 700; color: var(--color-text-muted);">Valor Total:</span>
+                <span style="font-size: 1.12rem; font-weight: 900; color: var(--color-primary);">${formatClpSafe(orderData.total_value)}</span>
+              </div>
+            </div>
+          </div>
+
+          ${hasPodCard ? `
+            <!-- Evidencia de Entrega Destacada (POD) -->
+            <div class="sop-section-card" style="border-color: rgba(16, 185, 129, 0.32);">
+              <div class="sop-section-header">
+                <h4 class="sop-section-title">
+                  <span class="sop-section-icon" style="background: rgba(16, 185, 129, 0.14); color: #059669;"><i class="ri-verified-badge-fill"></i></span>
+                  <span>Comprobante y Evidencia de Entrega</span>
+                </h4>
+                <span style="font-size: 0.72rem; font-weight: 800; padding: 0.18rem 0.58rem; border-radius: 999px; background: rgba(16, 185, 129, 0.14); color: #047857;">
+                  <i class="ri-camera-line"></i> Respaldo oficial
+                </span>
+              </div>
+              <div class="sop-mini-grid">
+                ${recName ? `<div class="sop-mini-stat"><span class="sop-mini-stat-label">Recibido por</span><span class="sop-mini-stat-val">${escapeHtmlSafe(recName)}${snapShip.reception_rut ? ` (${escapeHtmlSafe(snapShip.reception_rut)})` : ''}</span></div>` : ''}
+                ${wdDriver ? `<div class="sop-mini-stat"><span class="sop-mini-stat-label">Repartidor</span><span class="sop-mini-stat-val">${escapeHtmlSafe(wdDriver)}</span></div>` : ''}
+                ${snapPickup.pin_retiro ? `<div class="sop-mini-stat"><span class="sop-mini-stat-label">Retiro en Sucursal</span><span class="sop-mini-stat-val" style="font-family: monospace;">PIN ${escapeHtmlSafe(snapPickup.pin_retiro)} · ${escapeHtmlSafe(snapPickup.sucursal || 'Sucursal')}</span></div>` : ''}
+                ${wdNotes ? `<div class="sop-mini-stat"><span class="sop-mini-stat-label">Observación de Entrega</span><span class="sop-mini-stat-val" style="font-size: 0.78rem;">${escapeHtmlSafe(wdNotes)}</span></div>` : ''}
+              </div>
+              ${podImgs.length > 0 ? `
+                <div class="sop-pod-gallery">
+                  ${podImgs.slice(0, 6).map((imgUrl, idx) => `
+                    <a href="${escapeHtmlSafe(imgUrl)}" target="_blank" rel="noopener noreferrer" class="sop-pod-thumb-link" title="Abrir foto de entrega ${idx + 1} en tamaño completo">
+                      <img src="${escapeHtmlSafe(imgUrl)}" alt="Evidencia entrega ${idx + 1}" loading="lazy">
+                      <span class="sop-pod-thumb-badge"><i class="ri-zoom-in-line"></i> Foto ${idx + 1}</span>
+                    </a>
+                  `).join('')}
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
+
+          <!-- Tarjeta de Envío, Seguimiento y Bodega -->
+          <div class="sop-section-card">
+            <div class="sop-section-header">
+              <h4 class="sop-section-title">
+                <span class="sop-section-icon"><i class="ri-radar-line"></i></span>
+                <span>Seguimiento de Envío y Bodega</span>
+              </h4>
+              <span style="font-size: 0.72rem; font-weight: 800; padding: 0.16rem 0.6rem; border-radius: 999px; background: ${autoTrackBadgeStyle.bg}; color: ${autoTrackBadgeStyle.color}; border: 1px solid ${autoTrackBadgeStyle.border}; text-transform: uppercase; display: inline-flex; align-items: center; gap: 0.25rem;">
+                <i class="${autoTrackBadgeStyle.icon}"></i>
+                ${escapeHtmlSafe(trackingInfo.globalStatus)}
+              </span>
+            </div>
+
+            <div class="sop-mini-grid">
+              <div class="sop-mini-stat">
+                <span class="sop-mini-stat-label">Courier / Transporte</span>
+                <span class="sop-mini-stat-val">${escapeHtmlSafe(effectiveCourier)}</span>
+              </div>
+              <div class="sop-mini-stat">
+                <span class="sop-mini-stat-label">N° de Seguimiento</span>
+                <span class="sop-mini-stat-val" style="font-family: monospace; display: flex; align-items: center; gap: 0.25rem;">
+                  ${effectiveTracking
+                    ? (effectiveTrackingUrl
+                        ? `<a href="${escapeHtmlSafe(effectiveTrackingUrl)}" target="_blank" rel="noopener" style="color: var(--color-primary); text-decoration: underline;">${escapeHtmlSafe(effectiveTracking)} <i class="ri-external-link-line"></i></a>`
+                        : escapeHtmlSafe(effectiveTracking))
+                    : '<span style="color: var(--color-text-muted); font-weight: 500;">Aún sin guía</span>'}
+                  ${effectiveTracking ? copyBtn(effectiveTracking, 'Tracking') : ''}
+                </span>
+              </div>
+              <div class="sop-mini-stat">
+                <span class="sop-mini-stat-label">Estado Reportado</span>
+                <span class="sop-mini-stat-val" style="color: ${autoTrackBadgeStyle.color};">${escapeHtmlSafe(trackingInfo.rawStatusText || visual.badgeLabel)}</span>
+              </div>
+              <div class="sop-mini-stat">
+                <span class="sop-mini-stat-label">Canal / Tienda</span>
+                <span class="sop-mini-stat-val" style="display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;">
+                  <span style="background: ${platMeta.bg}; color: ${platMeta.color}; border: 1px solid ${platMeta.border}; padding: 0.08rem 0.42rem; border-radius: 6px; font-size: 0.72rem;">
+                    <i class="${platMeta.icon}"></i> ${escapeHtmlSafe(platMeta.name)}
+                  </span>
+                  <span style="font-size: 0.7rem; color: ${isExported ? '#059669' : 'var(--color-text-muted)'}; font-weight: 700;">
+                    ${isExported ? '· Sincronizado' : ''}
+                  </span>
+                </span>
+              </div>
+              ${sopCommitInfo && sopCommitInfo.hasDeadline ? `
+                <div class="sop-mini-stat">
+                  <span class="sop-mini-stat-label">Compromiso de Entrega</span>
+                  <span class="sop-mini-stat-val">
+                    <span style="display: inline-flex; align-items: center; gap: 0.25rem; background: ${sopCommitInfo.badgeBg}; color: ${sopCommitInfo.badgeColor}; border: 1px solid ${sopCommitInfo.badgeBorder}; padding: 0.14rem 0.5rem; border-radius: 99px; font-size: 0.72rem; font-weight: 800;">
+                      <i class="${sopCommitInfo.icon}"></i> ${escapeHtmlSafe(sopCommitInfo.formattedDate)} · ${escapeHtmlSafe(sopCommitInfo.stateLabel)}
+                    </span>
+                  </span>
+                </div>
+              ` : ''}
+              ${wdFail ? `
+                <div class="sop-mini-stat" style="background: #fef2f2; border-color: #fecaca;">
+                  <span class="sop-mini-stat-label" style="color: #991b1b;">Motivo de Novedad</span>
+                  <span class="sop-mini-stat-val" style="color: #b91c1c;">${escapeHtmlSafe(wdFail)}</span>
+                </div>
+              ` : ''}
+            </div>
+
+            ${origPlatStatusObj && Array.isArray(origPlatStatusObj.details) && origPlatStatusObj.details.length > 0 ? `
+              <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; font-size: 0.76rem;">
+                <span style="color: var(--color-text-muted); font-weight: 600;">Estado en tu tienda:</span>
+                ${origPlatStatusObj.details.map(d => `
+                  <span class="badge" style="background-color: ${d.color}15; color: ${d.color}; border: 1px solid ${d.color}33; font-size: 0.68rem; font-weight: 700; padding: 0.08rem 0.42rem; border-radius: 5px; text-transform: uppercase;">
+                    ${escapeHtmlSafe(d.label)}: ${escapeHtmlSafe(d.value)}
+                  </span>
+                `).join('')}
+                ${storeTagsSet.size > 0 ? Array.from(storeTagsSet).map(t => `<span style="background: var(--color-bg); color: var(--color-text-muted); border: 1px solid var(--color-border); font-size: 0.68rem; font-weight: 600; padding: 0.08rem 0.4rem; border-radius: 5px;"><i class="ri-price-tag-3-line"></i> ${escapeHtmlSafe(t)}</span>`).join('') : ''}
+              </div>
+            ` : ''}
+
+            ${histArr.length > 0 ? `
+              <div style="border-top: 1px dashed var(--color-border); padding-top: 0.65rem;">
+                <div style="font-size: 0.74rem; font-weight: 800; text-transform: uppercase; color: var(--color-text-muted); margin-bottom: 0.4rem;">
+                  <i class="ri-history-line" style="color: #059669;"></i> Historial de Eventos del Envío (${histArr.length})
+                </div>
+                <div style="display: flex; flex-direction: column; gap: 0.35rem; max-height: 170px; overflow-y: auto;">
+                  ${histArr.slice().reverse().map(h => `
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; font-size: 0.77rem; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 8px; padding: 0.38rem 0.65rem;">
+                      <span style="font-weight: 700; color: var(--color-text-main);">${escapeHtmlSafe(h.status || h.norm || 'Actualización')}</span>
+                      <span style="color: var(--color-text-muted); font-size: 0.71rem; white-space: nowrap;">${h.at ? escapeHtmlSafe(new Date(h.at).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })) : '-'}</span>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+
+            ${window.renderOrderPublicTrackingSectionHtml ? window.renderOrderPublicTrackingSectionHtml(orderData, effectiveTrackingUrl, effectiveCourier) : ''}
+            ${window.renderOrderPickingRequestCard ? window.renderOrderPickingRequestCard(orderData) : ''}
+
+            <!-- Detalle técnico de preparación en bodega (colapsable para mantener vista limpia) -->
+            <details class="sop-seller-details-box">
+              <summary>
+                <span style="display: inline-flex; align-items: center; gap: 0.45rem;">
+                  <i class="ri-barcode-box-line" style="color: var(--color-primary);"></i>
+                  Detalle de preparación en bodega (${pickerData.historyLogs.length} registro${pickerData.historyLogs.length === 1 ? '' : 's'})
+                </span>
+                <i class="ri-arrow-down-s-line" style="color: var(--color-text-muted); font-size: 1rem;"></i>
+              </summary>
+              <div class="sop-seller-details-body">
+                <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.4rem; font-size: 0.78rem; color: var(--color-text-muted);">
+                  <span>Sucursal de preparación: <strong style="color: var(--color-text-main);">${escapeHtmlSafe(orderData.sucursal_pickeo || pickerData.sucursal || 'Central Stocka')}</strong></span>
+                  <button type="button" onclick="window.openPickerOrderHistoryModal('${orderData.id}')" class="sop-btn" style="padding: 0.22rem 0.55rem; font-size: 0.72rem;">
+                    <i class="ri-history-line"></i> Ver auditoría completa
+                  </button>
+                </div>
+                ${pickerTimelineInlineHtml}
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <!-- COLUMNA DERECHA: DESTINATARIO + MAPA HÍBRIDO INTERACTIVO + NOTAS -->
+        <div class="sop-seller-col-stack">
+          <div class="sop-section-card">
+            <div class="sop-section-header">
+              <h4 class="sop-section-title">
+                <span class="sop-section-icon"><i class="ri-user-location-line"></i></span>
+                <span>Destinatario y Ubicación</span>
+              </h4>
+              ${whatsappHref ? `
+                <a href="${escapeHtmlSafe(whatsappHref)}" target="_blank" rel="noopener" class="sop-btn sop-seller-cta-wa" style="padding: 0.24rem 0.6rem; font-size: 0.73rem;">
+                  <i class="ri-whatsapp-line"></i> WhatsApp
+                </a>
+              ` : ''}
+            </div>
+
+            <!-- Mapa Híbrido Gratuito (Leaflet + CartoDB / Fallback Google Maps) -->
+            ${renderOrderMapShellHtml(mapContainerId, orderData, { isRetiro: isRetiroCategory, compact: false })}
+
+            <div class="sop-info-list">
+              <div class="sop-info-row">
+                <span class="sop-info-key"><i class="ri-user-line" style="color: var(--color-primary);"></i> Destinatario</span>
+                <span class="sop-info-val">${escapeHtmlSafe(displayName)} ${copyBtn(displayName, 'Nombre')}</span>
+              </div>
+              <div class="sop-info-row">
+                <span class="sop-info-key"><i class="ri-map-pin-line" style="color: var(--color-primary);"></i> Dirección</span>
+                <span class="sop-info-val" style="display: flex; align-items: center; gap: 0.3rem; flex-wrap: wrap;">
+                  ${escapeHtmlSafe(fullAddress)} ${copyBtn(fullAddress, 'Dirección')}
+                </span>
+              </div>
+              <div class="sop-info-row">
+                <span class="sop-info-key"><i class="ri-building-2-line" style="color: var(--color-primary);"></i> Comuna</span>
+                <span class="sop-info-val">
+                  ${escapeHtmlSafe(orderData.shipping_city || 'No registrada')}
+                  ${comunaBadgeHtml}
+                  ${copyBtn(orderData.shipping_city, 'Comuna')}
+                </span>
+              </div>
+              <div class="sop-info-row">
+                <span class="sop-info-key"><i class="ri-phone-line" style="color: var(--color-primary);"></i> Teléfono</span>
+                <span class="sop-info-val">${escapeHtmlSafe(displayPhone)} ${copyBtn(displayPhone, 'Teléfono')}</span>
+              </div>
+              <div class="sop-info-row">
+                <span class="sop-info-key"><i class="ri-mail-line" style="color: var(--color-primary);"></i> Email</span>
+                <span class="sop-info-val">${escapeHtmlSafe(displayEmail)} ${copyBtn(displayEmail, 'Email')}</span>
+              </div>
+            </div>
+
+            ${window.renderOrderAddressDetailAlertHtml ? window.renderOrderAddressDetailAlertHtml(orderData, { canEdit: false }) : ''}
+
+            <div style="background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 10px; padding: 0.65rem 0.85rem;">
+              <div style="font-size: 0.69rem; font-weight: 700; text-transform: uppercase; color: var(--color-text-muted); margin-bottom: 0.2rem; display: flex; align-items: center; gap: 0.3rem;">
+                <i class="ri-send-plane-line" style="color: var(--color-primary);"></i> Método de Envío Elegido
+              </div>
+              <div style="font-size: 0.82rem; font-weight: 650; color: var(--color-text-main); line-height: 1.4;">
+                ${escapeHtmlSafe(orderData.shipping_method || 'Envío Estándar')}
+              </div>
+            </div>
+
+            <div style="background: ${orderNote ? 'rgba(245, 158, 11, 0.08)' : 'var(--color-bg)'}; border: 1px solid ${orderNote ? 'rgba(245, 158, 11, 0.3)' : 'var(--color-border)'}; border-left: 3px solid ${orderNote ? '#f59e0b' : 'var(--color-text-muted)'}; padding: 0.65rem 0.85rem; border-radius: 10px;">
+              <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.2rem;">
+                <strong style="color: ${orderNote ? '#d97706' : 'var(--color-text-muted)'}; font-size: 0.77rem; display: flex; align-items: center; gap: 0.3rem;">
+                  <i class="ri-chat-3-line"></i> Notas del Comprador:
+                </strong>
+                ${copyBtn(orderNote, 'Notas')}
+              </div>
+              <div style="font-size: 0.82rem; color: var(--color-text-main); white-space: pre-wrap;">
+                ${orderNote ? escapeHtmlSafe(orderNote) : '<span style="color: var(--color-text-muted); font-style: italic;">Sin comentarios adicionales</span>'}
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================================
 // 3. RENDERIZADO DE LA PÁGINA DEDICADA 360° DEL PEDIDO
 // ============================================================================
 window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
@@ -2425,6 +4172,14 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
 
   const cleanRef = String(orderIdOrRef || '').trim();
   if (!cleanRef) return;
+
+  const renderSeq = ++_sopRenderSeq;
+  const prevScrollY = silentRefresh ? window.scrollY : 0;
+  _sopIsHydrating = true;
+  if (_sopRefreshDebounceTimer) {
+    clearTimeout(_sopRefreshDebounceTimer);
+    _sopRefreshDebounceTimer = null;
+  }
 
   window._suppressDashboardForOrderPage = true;
   window._activeSingleOrderPageId = cleanRef;
@@ -2474,6 +4229,13 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
       label_url,
       label_base64,
       shopify_exported,
+      shopify_order_status,
+      shopify_fulfillment_id,
+      shopify_fulfillment_status,
+      shopify_sync_last_error,
+      shopify_status_updated_at,
+      enviame_delivery_id,
+      enviame_status,
       raw_shopify_data,
       raw_woocommerce_data,
       raw_meli_data,
@@ -2481,21 +4243,26 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
       raw_jumpseller_data,
       raw_optiroute_data,
       raw_lightdata_data,
+      raw_woodelivery_data,
       raw_paris_data,
       raw_ripley_data,
       raw_walmart_data,
       raw_tiendanube_data,
       lightdata_status,
+      woodelivery_status,
       comercio,
       merchant_id,
       categoria_entrega,
       agenda,
       operador,
+      estado_ruta_optiroute,
       fecha_procesamiento,
       sucursal_pickeo,
       periodo_facturacion,
       stock_descontado,
       stock_descontado_at,
+      ready_for_pickup_at,
+      tags,
       picker_status,
       picker_operator,
       picker_scanned_label,
@@ -2546,8 +4313,9 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
         tag,
         is_gift,
         campaign_id,
+        is_picking_request,
         warehouses (id, name),
-        products (id, sku, name, is_virtual, price, image_url, barcode, barcode_wms, alias, options, color, talla, variable_1, variable_2)
+        products (id, sku, name, is_virtual, price, image_url, barcode, barcode_wms, alias, options, color, talla, variable_1, variable_2, length, width, height, volumen, weight)
       )
     `.replace(/\s+/g, ' ').trim();
 
@@ -2559,6 +4327,30 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
     };
 
     const OPTIONAL_ORDER_COL_GROUPS = [
+      {
+        test: (msg) => /shopify_order_status|shopify_fulfillment_id|shopify_fulfillment_status|shopify_sync_last_error|shopify_status_updated_at/.test(msg),
+        cols: ['shopify_order_status', 'shopify_fulfillment_id', 'shopify_fulfillment_status', 'shopify_sync_last_error', 'shopify_status_updated_at']
+      },
+      {
+        test: (msg) => /enviame_delivery_id|enviame_status/.test(msg),
+        cols: ['enviame_delivery_id', 'enviame_status']
+      },
+      {
+        test: (msg) => /raw_woodelivery_data|woodelivery_status/.test(msg),
+        cols: ['raw_woodelivery_data', 'woodelivery_status']
+      },
+      {
+        test: (msg) => /estado_ruta_optiroute|ready_for_pickup_at|\btags\b/.test(msg),
+        cols: ['estado_ruta_optiroute', 'ready_for_pickup_at', 'tags']
+      },
+      {
+        test: (msg) => msg.includes('is_picking_request'),
+        cols: ['is_picking_request']
+      },
+      {
+        test: (msg) => /\b(length|width|height|volumen|weight)\b/.test(msg),
+        cols: ['length', 'width', 'height', 'volumen', 'weight']
+      },
       {
         test: (msg) => msg.includes('wms_on_hold'),
         cols: ['wms_on_hold', 'wms_on_hold_reason', 'wms_on_hold_at', 'wms_on_hold_by']
@@ -2732,8 +4524,9 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
     }
     document.title = `Pedido ${displayNum} (${orderData.comercio || 'Stocka'}) - WMS Stocka`;
 
-    // Sincronizar pedido en memoria local para compatibilidad total con modales de edición
+    // Sincronizar pedido en memoria local para compatibilidad total con modales de edición y acciones de Torre de Control
     if (isAdmin) {
+      window.wmsSelectedOrderIds = window.wmsSelectedOrderIds || new Set();
       if (!Array.isArray(window.loadedOrders)) window.loadedOrders = [];
       const existingIdx = window.loadedOrders.findIndex(o => String(o.id) === String(orderData.id));
       if (existingIdx !== -1) window.loadedOrders[existingIdx] = orderData;
@@ -2745,11 +4538,29 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
 
       window.applyWmsFiltersAndRender = function(...args) {
         if (window._activeSingleOrderPageId) {
-          if (typeof window.hasAnyOpenModal === 'function' && window.hasAnyOpenModal()) {
-            window._pendingWmsRenderAfterModal = true;
+          // Evitar bucles re-entrantes si alguna tarea de hidratación interna dispara applyWmsFiltersAndRender
+          if (_sopIsHydrating) {
             return;
           }
-          window.renderSingleOrderPage(window._activeSingleOrderPageId, { isAdmin: true, silentRefresh: true });
+          if (isSopUiBusy()) {
+            window._pendingWmsRenderAfterModal = true;
+            scheduleSingleOrderPendingRefresh();
+            return;
+          }
+          window._pendingWmsRenderAfterModal = false;
+          if (_sopRefreshDebounceTimer) {
+            clearTimeout(_sopRefreshDebounceTimer);
+          }
+          _sopRefreshDebounceTimer = setTimeout(() => {
+            _sopRefreshDebounceTimer = null;
+            if (!window._activeSingleOrderPageId || _sopIsHydrating) return;
+            if (isSopUiBusy()) {
+              window._pendingWmsRenderAfterModal = true;
+              scheduleSingleOrderPendingRefresh();
+              return;
+            }
+            window.renderSingleOrderPage(window._activeSingleOrderPageId, { isAdmin: true, silentRefresh: true });
+          }, 60);
         } else if (typeof window._originalApplyWmsFiltersAndRender === 'function') {
           return window._originalApplyWmsFiltersAndRender.apply(this, args);
         }
@@ -2803,6 +4614,80 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
       isCompleted: false
     };
 
+    // Tareas ligeras locales de catálogos/auditoría WMS (siempre necesarias en Admin, incluso si el pedido está sellado en ENTREGADO,
+    // porque Agenda, Operador, Periodo de Facturación, Nota Interna y Contacto Stox siguen siendo gestionables)
+    const adminBaseHydrationTasks = isAdmin ? [
+      (async () => {
+        if (typeof window.loadConfigOptions === 'function') {
+          try { await window.loadConfigOptions(); } catch (e) {}
+        }
+      })(),
+      (async () => {
+        if (!window.loadedCommerceConfigsMap || Object.keys(window.loadedCommerceConfigsMap).length === 0 || !window.wmsAllComercios || window.wmsAllComercios.length === 0) {
+          try {
+            let cfgRes = await supabase
+              .from('comercios_adicional_config')
+              .select('comercio, inventario_seguimiento, inventario_inicio_pedidos, default_warehouse_id, enviame_id')
+              .order('comercio');
+            if (cfgRes.data) {
+              const map = window.loadedCommerceConfigsMap || {};
+              cfgRes.data.forEach(c => {
+                if (c.comercio) map[c.comercio] = c;
+              });
+              window.loadedCommerceConfigsMap = map;
+              window.wmsAllComercios = [...new Set(cfgRes.data.map(c => c.comercio).filter(Boolean))];
+            }
+          } catch (e) {}
+        }
+      })(),
+      (async () => {
+        if (!Array.isArray(window.allWarehousesList) || window.allWarehousesList.length === 0) {
+          try {
+            const { data: whList } = await supabase.from('warehouses').select('id, name').order('name');
+            if (Array.isArray(whList)) window.allWarehousesList = whList;
+          } catch (e) {}
+        }
+      })(),
+      (async () => {
+        if (!window.wmsComerciosSiglasMap || Object.keys(window.wmsComerciosSiglasMap).length === 0) {
+          try {
+            const siglaMaps = await getCommercesBySiglaMap();
+            window.wmsComerciosSiglasMap = window.wmsComerciosSiglasMap || {};
+            if (siglaMaps?.commerceToSigla) {
+              siglaMaps.commerceToSigla.forEach((sig, nomUp) => {
+                window.wmsComerciosSiglasMap[nomUp] = sig;
+              });
+            }
+          } catch (e) {}
+        }
+      })(),
+      (async () => {
+        if (typeof window.ensureShopifyIntegrationsMapLoaded === 'function') {
+          try { await window.ensureShopifyIntegrationsMapLoaded(false); } catch (e) {}
+        }
+      })(),
+      (async () => {
+        if (typeof window.syncOrderAdminNotesFromAuditLogs === 'function' && (!window.orderAdminNotesMap || window.orderAdminNotesMap[orderData.id] === undefined)) {
+          try { await window.syncOrderAdminNotesFromAuditLogs([orderData.id]); } catch (e) {}
+        }
+      })(),
+      (async () => {
+        if (typeof window.syncOrderEditsFromAuditLogs === 'function') {
+          try { await window.syncOrderEditsFromAuditLogs([orderData.id]); } catch (e) {}
+        }
+      })(),
+      (async () => {
+        if (typeof window.loadBatchStoxContacts === 'function') {
+          try { await window.loadBatchStoxContacts([orderData.id]); } catch (e) {}
+        }
+      })(),
+      (async () => {
+        if (typeof window.loadBatchPickingRequests === 'function') {
+          try { await window.loadBatchPickingRequests([orderData.id]); } catch (e) {}
+        }
+      })()
+    ] : [];
+
     if (isSealedClosed) {
       const snap = orderData.closed_snapshot || {};
       const snapPick = snap.picking || orderData.picker_history_snapshot || {};
@@ -2815,12 +4700,19 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
       pickerData.sucursal = snapPick.warehouse || snapPick.sucursal || snapLogs[0]?.sucursal || orderData.sucursal_pickeo || null;
       pickerData.observation = snapPick.observation || snapLogs[0]?.comentarios || null;
       pickerData.isCompleted = true;
+      if (adminBaseHydrationTasks.length > 0) {
+        await Promise.all(adminBaseHydrationTasks);
+      }
     } else {
       await Promise.all([
-        // 1. Opciones de configuración en Admin
+        ...adminBaseHydrationTasks,
+        // Rutas activas de Optiroute (para badge "asignado optiroute" + ruta)
+        // IMPORTANTE: consultar solo si no se consultó en los últimos 3 min (sin depender de .size === 0,
+        // ya que 0 rutas activas es un estado válido) y con skipRender: true para no disparar re-renders recursivos.
         (async () => {
-          if (isAdmin && typeof window.loadConfigOptions === 'function') {
-            try { await window.loadConfigOptions(); } catch (e) {}
+          const optirouteStale = !window._optirouteActiveAssignedLoadedAt || (Date.now() - window._optirouteActiveAssignedLoadedAt > 180000);
+          if (isAdmin && typeof window.loadOptirouteActiveAssignedRefs === 'function' && optirouteStale) {
+            try { await window.loadOptirouteActiveAssignedRefs({ silent: true, skipRender: true }); } catch (e) {}
           }
         })(),
         // 2. Envíos unificados de este pedido
@@ -3063,18 +4955,7 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
             console.warn('[SingleOrderPage] Aviso consultando Picker en directo:', e);
           }
         })(),
-        // 5. Comercios para selector en Admin
-        (async () => {
-          if (isAdmin && (!window.wmsAllComercios || window.wmsAllComercios.length === 0)) {
-            try {
-              const { data: cfg } = await supabase.from('comercios_adicional_config').select('comercio').order('comercio');
-              if (cfg) {
-                window.wmsAllComercios = [...new Set(cfg.map(c => c.comercio).filter(Boolean))];
-              }
-            } catch (e) {}
-          }
-        })(),
-        // 6. Pedidos hermanos (<24h o consolidados) del mismo comercio para detección de consolidación en pestaña dedicada
+        // 5. Pedidos hermanos (<24h o consolidados) del mismo comercio para detección de consolidación en pestaña dedicada
         (async () => {
           try {
             if (!orderData.comercio || !orderData.created_at) return;
@@ -3363,8 +5244,10 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
                   ` : ''}
                   <div style="font-size: 0.73rem; color: var(--color-text-muted); margin-top: 0.15rem; display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
                     <span><i class="ri-map-pin-2-line" style="color: var(--color-primary);"></i> Bodega: <strong>${escapeHtmlSafe(whName)}</strong></span>
+                    ${isAdmin && typeof window.renderOrderItemDimensionsInlineBadgeHtml === 'function' ? window.renderOrderItemDimensionsInlineBadgeHtml(prod) : ''}
                     ${oi.is_gift ? '<span style="color: #db2777; font-weight: 700;">🎁 Regalo</span>' : ''}
                     ${oi.tag ? `<span style="background: var(--color-bg); padding: 0.05rem 0.35rem; border-radius: 4px; border: 1px solid var(--color-border);">Tag: ${escapeHtmlSafe(oi.tag)}</span>` : ''}
+                    ${oi.is_picking_request ? '<span style="background: rgba(14, 165, 233, 0.12); color: #0284c7; border: 1px solid rgba(14, 165, 233, 0.28); font-size: 0.68rem; padding: 0.05rem 0.38rem; border-radius: 4px; font-weight: 700;"><i class="ri-list-check-2"></i> Solicitud Picking</span>' : ''}
                   </div>
                 </div>
               </div>
@@ -3493,13 +5376,195 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
       `;
     }
 
-    // Estado en plataforma original y exportación
-    const origPlatStatus = window.getOriginalPlatformStatus ? window.getOriginalPlatformStatus(orderData) : (orderData.status || 'Recibido');
+    // Estado en plataforma original, Shopify bidireccional, etiquetas de tienda, facturación, Optiroute, trackings y controles inline (Paridad Torre de Control)
+    const escJsAttr = (val) => String(val ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+    const origPlatStatusObj = typeof window.getOriginalPlatformStatus === 'function' ? window.getOriginalPlatformStatus(orderData) : null;
     const isExported = Boolean(orderData.shopify_exported);
+    const isRetiroCategory = String(categoriaEffective || '').toUpperCase().trim() === 'RETIRO';
+    const isRealShopifyOrder = Boolean(
+      (orderData.external_platform === 'Shopify' || orderData.origen === 'Shopify') &&
+      orderData.raw_shopify_data &&
+      !orderData.raw_shopify_data.manual_order &&
+      !orderData.raw_shopify_data.is_reverse_logistics &&
+      !orderData.raw_shopify_data.is_pos_sale
+    );
+    const canSendToAlpha = isAdmin && !isOrderDeliveredClosed && !isRetiroCategory;
+    const canCreateInEnviame = isAdmin && !isOrderDeliveredClosed && !isRetiroCategory && !orderData.enviame_delivery_id && String(orderData.estado_wms || '').trim() !== 'Listo para retiro';
 
-    // Renderizar la Página Completa 360° del Pedido
-    appContent.innerHTML = `
-      <div class="single-order-page-wrap">
+    // Etiquetas personalizadas de tienda (Shopify / tags)
+    const storeTagsSet = new Set();
+    if (orderData.raw_shopify_data?.tags) {
+      String(orderData.raw_shopify_data.tags).split(',').map(t => t.trim()).filter(Boolean).forEach(t => storeTagsSet.add(t));
+    }
+    if (orderData.tags) {
+      (Array.isArray(orderData.tags) ? orderData.tags : String(orderData.tags).split(',')).map(t => String(t).trim()).filter(Boolean).forEach(t => storeTagsSet.add(t));
+    }
+
+    // Estado Shopify interactivo
+    let shopifyControlBadgeHtml = '';
+    if (isAdmin && isRealShopifyOrder && typeof window.resolveShopifyOrderStatus === 'function' && typeof window.getShopifyOrderStatusMeta === 'function') {
+      const shState = window.resolveShopifyOrderStatus(orderData);
+      const shMeta = window.getShopifyOrderStatusMeta(shState);
+      const isShDesfasado = orderData.estado_wms === 'Despachado' && shState !== 'fulfilled' && shState !== 'cancelled';
+      shopifyControlBadgeHtml = `
+        <span class="badge" onclick="window.openShopifyStatusControlModal('${orderData.id}')" style="background-color: ${shMeta.bg}; color: ${shMeta.text}; border: 1px solid ${shMeta.border}; font-size: 0.7rem; font-weight: 700; padding: 0.16rem 0.5rem; border-radius: 6px; display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer;" title="Estado en Shopify: ${escapeHtmlSafe(shMeta.label)}. Clic para cambiar o verificar en vivo">
+          <i class="ri-shopping-bag-3-line"></i> SHOPIFY: ${escapeHtmlSafe(shMeta.label)} <i class="ri-edit-2-line" style="font-size: 0.72rem; opacity: 0.85;"></i>
+        </span>
+        ${isShDesfasado ? `
+          <span class="badge sop-badge-alert" onclick="window.openShopifyStatusControlModal('${orderData.id}')" style="background-color: #fef2f2; color: #b91c1c; border: 1px solid #fca5a5; font-size: 0.7rem; font-weight: 800; padding: 0.16rem 0.5rem; border-radius: 6px; display: inline-flex; align-items: center; gap: 0.22rem; cursor: pointer;" title="Despachado en WMS pero pendiente en Shopify. Clic para sincronizar.">
+            <i class="ri-error-warning-fill"></i> SHOPIFY DESFASADO
+          </span>
+        ` : ''}
+      `;
+    }
+
+    // Badge Optiroute (si está asignado en ruta activa)
+    let optirouteHeroBadgesHtml = '';
+    if (isAdmin && typeof window.isOrderOptirouteConfirmado === 'function' && window.isOrderOptirouteConfirmado(orderData)) {
+      const activeOpti = typeof window.getOptirouteActiveAssignedInfo === 'function' ? window.getOptirouteActiveAssignedInfo(orderData) : null;
+      const routePlan = (activeOpti?.planName || orderData.ruta_optiroute || orderData.plan_optiroute || '').trim();
+      const routeSub = (activeOpti?.routeName || '').trim();
+      let displayRoute = routePlan || routeSub;
+      if (routePlan && routeSub && routeSub.toLowerCase() !== routePlan.toLowerCase() && routeSub.toLowerCase() !== 'ruta') {
+        displayRoute = `${routePlan} · ${routeSub}`;
+      }
+      const optiTitle = activeOpti
+        ? `Ruta Activa Optiroute: ${displayRoute || 'Asignada'}${activeOpti.driver ? ' | Conductor: ' + activeOpti.driver : ''}${activeOpti.vehicle ? ' (' + activeOpti.vehicle + ')' : ''}`
+        : 'Confirmado en ruta activa de Optiroute';
+      optirouteHeroBadgesHtml = `
+        <span class="badge" style="background: rgba(16, 185, 129, 0.14); color: #047857; border: 1px solid rgba(16, 185, 129, 0.35); font-size: 0.7rem; font-weight: 700; padding: 0.16rem 0.5rem; border-radius: 6px; display: inline-flex; align-items: center; gap: 0.25rem;" title="${escapeHtmlSafe(optiTitle)}">
+          <i class="ri-route-line"></i> Asignado Optiroute
+        </span>
+        ${displayRoute ? `
+          <span class="badge" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-size: 0.7rem; font-weight: 700; padding: 0.16rem 0.5rem; border-radius: 6px; display: inline-flex; align-items: center; gap: 0.25rem;" title="${escapeHtmlSafe(optiTitle)}">
+            <i class="ri-direction-line"></i> ${escapeHtmlSafe(displayRoute)}
+          </span>
+        ` : ''}
+      `;
+    }
+
+    // Badge Editado (Shopify / WMS)
+    const editInfoPage = isAdmin && typeof window.getOrderEditInfo === 'function' ? window.getOrderEditInfo(orderData) : { isEdited: false };
+    const editedHeroBadgeHtml = editInfoPage?.isEdited ? `
+      <span id="wms-edited-badge-${orderData.id}" class="badge" onclick="window.openOrderEditChangesView && window.openOrderEditChangesView('${orderData.id}', event)" style="background-color: #e0f2fe; color: #0369a1; border: 1px solid #0284c7; font-size: 0.7rem; font-weight: 800; padding: 0.16rem 0.5rem; border-radius: 6px; display: inline-flex; align-items: center; gap: 0.22rem; cursor: pointer;" title="${escapeHtmlSafe(editInfoPage.summaryTooltip || 'Pedido editado tras su ingreso al WMS')}">
+        <i class="ri-edit-box-fill"></i> EDITADO${editInfoPage.hasShopifyEdit && editInfoPage.hasWmsEdit ? ' · SHOPIFY + WMS' : (editInfoPage.hasShopifyEdit ? ' · SHOPIFY' : (editInfoPage.hasWmsEdit ? ' · WMS' : ''))}${editInfoPage.count > 1 ? ` (${editInfoPage.count})` : ''}
+      </span>
+    ` : '';
+
+    // Bodega de stock personalizada vs sucursal de pickeo
+    const firstItemWhId = (orderData.order_items || []).find(it => it.warehouse_id)?.warehouse_id || null;
+    const defaultWhForSucursal = (orderData.sucursal_pickeo && typeof window.getWarehouseIdFromSucursal === 'function')
+      ? window.getWarehouseIdFromSucursal(orderData.sucursal_pickeo)
+      : null;
+    const isStockWhOverridden = Boolean(firstItemWhId && defaultWhForSucursal && firstItemWhId !== defaultWhForSucursal);
+    const assignedStockWhName = firstItemWhId
+      ? (typeof window.getWarehouseNameFromId === 'function'
+          ? window.getWarehouseNameFromId(firstItemWhId)
+          : ((orderData.order_items || []).find(it => it.warehouse_id === firstItemWhId)?.warehouses?.name || 'Bodega Asignada'))
+      : (orderData.sucursal_pickeo || 'Por defecto');
+
+    // SLA de entrega (si existe)
+    const slaInfoPage = typeof window.getOrderSlaInfo === 'function' ? window.getOrderSlaInfo(orderData) : null;
+
+    // Franja consolidada de badges operativos en el Hero (Solo Admin)
+    const heroOpsBadgesParts = isAdmin ? [
+      shopifyControlBadgeHtml,
+      window.renderOrderStoxContactBadgeHtml ? window.renderOrderStoxContactBadgeHtml(orderData) : '',
+      optirouteHeroBadgesHtml,
+      editedHeroBadgeHtml,
+      window.renderOrderAddressBadgeHtml ? window.renderOrderAddressBadgeHtml(orderData) : '',
+      window.renderOrderCartpaperBoxBadgeHtml ? window.renderOrderCartpaperBoxBadgeHtml(orderData) : '',
+      window.getSplitBadgeHtml ? window.getSplitBadgeHtml(orderData) : '',
+      window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(orderData) : '',
+      isStockWhOverridden ? `<span class="badge" onclick="window.openChangeStockWarehouseModal(['${orderData.id}'])" style="background: rgba(5, 150, 105, 0.12); color: #059669; border: 1px solid rgba(5, 150, 105, 0.35); font-size: 0.7rem; font-weight: 700; padding: 0.16rem 0.5rem; border-radius: 6px; display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer;" title="Stock descontado desde bodega personalizada. Clic para cambiar."><i class="ri-archive-line"></i> Stock: ${escapeHtmlSafe(assignedStockWhName)}</span>` : '',
+      isExported ? `<span class="badge" style="background: rgba(150, 191, 72, 0.16); color: #4d7c0f; border: 1px solid rgba(150, 191, 72, 0.4); font-size: 0.7rem; font-weight: 700; padding: 0.16rem 0.5rem; border-radius: 6px; display: inline-flex; align-items: center; gap: 0.22rem;"><i class="ri-check-double-line"></i> EXPORTADO</span>` : '',
+      (slaInfoPage && slaInfoPage.hasSla) ? `<span class="badge" style="background: #fffbeb; color: #b45309; border: 1px solid #fde68a; font-size: 0.7rem; font-weight: 700; padding: 0.16rem 0.5rem; border-radius: 6px; display: inline-flex; align-items: center; gap: 0.22rem;"><i class="ri-calendar-event-line"></i> SLA: ${escapeHtmlSafe(slaInfoPage.date)}${slaInfoPage.time ? ' ' + escapeHtmlSafe(slaInfoPage.time) : ''}</span>` : ''
+    ].filter(Boolean) : [];
+
+    // Opciones inline para Agenda y Operador (incluyendo valor actual aunque no esté en catálogo)
+    const currentAgendaVal = orderData.agenda || '';
+    const currentOperadorVal = orderData.operador || '';
+    const inlineAgendaOptions = [...(window.agendaOptions || [])];
+    if (currentAgendaVal && !inlineAgendaOptions.includes(currentAgendaVal)) inlineAgendaOptions.push(currentAgendaVal);
+    const inlineOperadorOptions = [...(window.operadorOptions || [])];
+    if (currentOperadorVal && !inlineOperadorOptions.includes(currentOperadorVal)) inlineOperadorOptions.push(currentOperadorVal);
+
+    // Estilo de Periodo de Facturación (igual a Torre de Control)
+    const billingPeriodVal = String(orderData.periodo_facturacion || '').trim();
+    const billingPeriodColor = typeof window.getPeriodColor === 'function'
+      ? window.getPeriodColor(billingPeriodVal)
+      : { bg: 'rgba(99, 102, 241, 0.12)', text: '#4f46e5', hue: 220 };
+
+    // Tracking forzado + conteo de trackings asociados (igual a Torre de Control)
+    const forcedTrackInfoPage = typeof window.getOrderForcedTrackingInfo === 'function' ? window.getOrderForcedTrackingInfo(orderData) : null;
+    const isTrackingForcedPage = Boolean(forcedTrackInfoPage && forcedTrackInfoPage.active && forcedTrackInfoPage.tracking_number);
+    const uniqueTrackingsPage = typeof window.getOrderUniqueTrackingsList === 'function'
+      ? window.getOrderUniqueTrackingsList(orderData, trackingInfo.allShipments || orderShipments)
+      : (effectiveTracking ? [{ tracking: effectiveTracking, courier: effectiveCourier, is_forced: isTrackingForcedPage }] : []);
+    const trackingsCountPage = uniqueTrackingsPage.length;
+
+    // Detección de etiqueta courier descargable / generable (alineado con Torre de Control)
+    const hasValidCourierLabelUrl = Boolean(orderData.label_url && /^https?:\/\//i.test(String(orderData.label_url).trim()));
+    const hasDownloadableCourierLabel = !isRetiroCategory && Boolean(hasValidCourierLabelUrl || orderData.label_base64 || effectiveTracking || orderData.tracking_number);
+
+    // Alerta de Descuadre de Unidades (igual a Torre de Control)
+    const qtyMismatchPage = (isAdmin && typeof window.getOrderQtyMismatchInfo === 'function')
+      ? window.getOrderQtyMismatchInfo(orderData)
+      : { hasMismatch: false };
+
+    // Si otro render más reciente reemplazó a este o el usuario salió de la página de pedido, abortar sin sobreescribir el DOM
+    if (renderSeq !== _sopRenderSeq || !window._activeSingleOrderPageId) {
+      return;
+    }
+
+    const existingWrapEl = appContent.querySelector('.single-order-page-wrap');
+    const suppressEnterAnim = silentRefresh || Boolean(existingWrapEl && existingWrapEl.getAttribute('data-order-id') === String(orderData.id));
+    const mapContainerId = `sop-order-map-${String(orderData.id).replace(/[^a-zA-Z0-9_-]/g, '')}`;
+
+    // Renderizar la Página Completa 360° del Pedido (Vista Ejecutiva Seller vs Vista Operativa Admin)
+    if (isClientPortal) {
+      appContent.innerHTML = renderSellerOrderPageHtml({
+        orderData,
+        displayNum,
+        platMeta,
+        stStyle,
+        categoriaBadgeHtml,
+        paymentBadgeHtml,
+        comunaBadgeHtml,
+        createdAtStr,
+        relativeAgeStr,
+        displayName,
+        displayEmail,
+        displayPhone,
+        whatsappHref,
+        cleanDigitsPhone,
+        fullAddress,
+        orderNote,
+        isRetiroCategory,
+        isOrderDeliveredClosed,
+        trackingInfo,
+        latestShipment,
+        effectiveCourier,
+        effectiveTracking,
+        effectiveTrackingUrl,
+        autoTrackBadgeStyle,
+        items,
+        totalUnits,
+        stockByProductMap,
+        scannedBySkuMap,
+        pickerData,
+        pickerTimelineInlineHtml,
+        origPlatStatusObj,
+        isExported,
+        storeTagsSet,
+        copyBtn,
+        escJsAttr,
+        mapContainerId,
+        suppressEnterAnim
+      });
+    } else {
+      appContent.innerHTML = `
+      <div class="single-order-page-wrap${suppressEnterAnim ? ' sop-no-anim' : ''}" data-order-id="${escapeHtmlSafe(orderData.id)}">
         
         <!-- 1. BARRA DE NAVEGACIÓN SUPERIOR -->
         <div class="sop-top-bar">
@@ -3507,9 +5572,9 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
             <button type="button" class="sop-btn" onclick="document.querySelector('.nav-item[data-view=\\'${isAdmin ? 'orders_admin' : 'orders'}\\']')?.click()">
               <i class="ri-arrow-left-line"></i> ${isAdmin ? 'Ir a Torre de Control' : 'Ir a Mis Pedidos'}
             </button>
-            <button type="button" class="sop-btn sop-btn-indigo" onclick="document.getElementById('${isAdmin ? 'admin-cmd-btn' : 'client-cmd-btn'}')?.click()">
-              <i class="ri-search-eye-line"></i> Buscar otro pedido
-              <kbd style="font-size: 0.66rem; padding: 0.08rem 0.35rem; background: var(--color-surface); border-radius: 4px; border: 1px solid var(--color-border);">Ctrl K</kbd>
+            <button type="button" class="sop-btn" onclick="document.getElementById('${isAdmin ? 'admin-cmd-btn' : 'client-cmd-btn'}')?.click()">
+              <i class="ri-search-eye-line" style="color: var(--color-text-muted);"></i> Buscar otro pedido
+              <kbd style="font-size: 0.66rem; padding: 0.08rem 0.35rem; background: var(--color-bg); border-radius: 4px; border: 1px solid var(--color-border); color: var(--color-text-muted);">Ctrl K</kbd>
             </button>
           </div>
 
@@ -3526,7 +5591,7 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
               </button>
             ` : ''}
             ${isAdmin && isOrderDeliveredClosed ? `
-              <button type="button" class="sop-btn" onclick="window.reopenDeliveredOrderFromPage('${orderData.id}')" style="background: rgba(220, 38, 38, 0.1); color: #dc2626; border: 1px solid rgba(220, 38, 38, 0.35); font-weight: 800;">
+              <button type="button" class="sop-btn" onclick="window.reopenDeliveredOrderFromPage('${orderData.id}')" style="background: rgba(220, 38, 38, 0.08); color: #b91c1c; border: 1px solid rgba(220, 38, 38, 0.3); font-weight: 700;">
                 <i class="ri-lock-unlock-line"></i> Reabrir Pedido (Admin)
               </button>
             ` : ''}
@@ -3535,96 +5600,394 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
 
         <!-- 2. HERO CARD EJECUTIVO DEL PEDIDO -->
         <div class="sop-hero-card">
-          <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; border-bottom: 1px solid var(--color-border); padding-bottom: 1rem;">
-            
-            <!-- Identidad del Pedido y Plataforma -->
-            <div style="display: flex; align-items: flex-start; gap: 0.9rem; flex-wrap: wrap;">
-              <div style="width: 52px; height: 52px; border-radius: 12px; background: ${platMeta.bg}; color: ${platMeta.color}; border: 1px solid ${platMeta.border}; display: flex; align-items: center; justify-content: center; font-size: 1.6rem; flex-shrink: 0;">
+          <!-- Cabecera Identidad del Pedido y Plataforma -->
+          <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
+            <div style="display: flex; align-items: flex-start; gap: 0.9rem; flex-wrap: wrap; flex: 1; min-width: 280px;">
+              <div style="width: 48px; height: 48px; border-radius: 11px; background: var(--color-bg); color: ${platMeta.color}; border: 1px solid var(--color-border); display: flex; align-items: center; justify-content: center; font-size: 1.45rem; flex-shrink: 0;">
                 <i class="${platMeta.icon}"></i>
               </div>
-              <div style="display: flex; flex-direction: column; gap: 0.35rem;">
-                <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-                  <h2 style="margin: 0; font-family: monospace; font-size: 1.65rem; font-weight: 800; color: var(--color-primary); letter-spacing: -0.02em;">
+              <div style="display: flex; flex-direction: column; gap: 0.35rem; min-width: 0; flex: 1;">
+                <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
+                  <h2 style="margin: 0; font-family: monospace; font-size: 1.55rem; font-weight: 800; color: var(--color-text-main); letter-spacing: -0.02em;">
                     ${escapeHtmlSafe(displayNum)}
                   </h2>
                   ${copyBtn(orderData.external_order_number || orderData.id, 'N° Pedido')}
-                  <span style="font-size: 0.78rem; font-weight: 800; padding: 0.22rem 0.65rem; border-radius: 999px; background: ${stStyle.bg}; color: ${stStyle.color}; border: 1px solid ${stStyle.border}; display: inline-flex; align-items: center; gap: 0.3rem;">
+                  <span style="font-size: 0.76rem; font-weight: 750; padding: 0.2rem 0.62rem; border-radius: 999px; background: ${stStyle.bg}; color: ${stStyle.color}; border: 1px solid ${stStyle.border}; display: inline-flex; align-items: center; gap: 0.3rem;">
                     <i class="${stStyle.icon}"></i> ${escapeHtmlSafe(stStyle.label)}
                   </span>
-                  ${sealedSnapshotBadgeHtml}
-                  ${heroCourierBadgeHtml}
-                  ${categoriaBadgeHtml}
-                  ${paymentBadgeHtml}
+                  <span class="sop-hero-meta-pills">
+                    ${sealedSnapshotBadgeHtml}
+                    ${heroCourierBadgeHtml}
+                    ${categoriaBadgeHtml}
+                    ${paymentBadgeHtml}
+                  </span>
                 </div>
-                <div style="font-size: 0.81rem; color: var(--color-text-muted); display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
-                  <span><i class="ri-store-2-line" style="color: var(--color-primary);"></i> Comercio: <strong style="color: var(--color-text-main);">${escapeHtmlSafe(orderData.comercio || 'Stocka')}</strong></span>
-                  <span><i class="${platMeta.icon}" style="color: ${platMeta.color};"></i> Plataforma: <strong style="color: var(--color-text-main);">${escapeHtmlSafe(platMeta.name)}</strong></span>
-                  <span><i class="ri-calendar-event-line"></i> Creado: <strong style="color: var(--color-text-main);">${escapeHtmlSafe(createdAtStr)}</strong> ${relativeAgeStr ? `<span style="color: var(--color-primary); font-weight: 600;">(${escapeHtmlSafe(relativeAgeStr)})</span>` : ''}</span>
-                  <span style="font-family: monospace; font-size: 0.72rem; opacity: 0.8;">UUID: ${escapeHtmlSafe(orderData.id)}</span>
+                <div style="font-size: 0.8rem; color: var(--color-text-muted); display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+                  <span><i class="ri-store-2-line"></i> Comercio: <strong style="color: var(--color-text-main);">${escapeHtmlSafe(orderData.comercio || 'Stocka')}</strong></span>
+                  <span><i class="${platMeta.icon}"></i> Plataforma: <strong style="color: var(--color-text-main);">${escapeHtmlSafe(platMeta.name)}</strong></span>
+                  <span><i class="ri-calendar-event-line"></i> Creado: <strong style="color: var(--color-text-main);">${escapeHtmlSafe(createdAtStr)}</strong> ${relativeAgeStr ? `<span style="color: var(--color-text-muted); font-weight: 600;">(${escapeHtmlSafe(relativeAgeStr)})</span>` : ''}</span>
+                  <span style="font-family: monospace; font-size: 0.72rem; opacity: 0.75;">UUID: ${escapeHtmlSafe(orderData.id)}</span>
                 </div>
+                ${heroOpsBadgesParts.length > 0 ? `
+                  <div class="sop-badges-strip">
+                    ${heroOpsBadgesParts.join('')}
+                  </div>
+                ` : ''}
               </div>
-            </div>
-
-            <!-- Botonera Operativa Principal -->
-            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-              ${isAdmin ? `
-                <div style="display: flex; align-items: center; gap: 0.4rem; background: ${isOrderOnHoldPage ? '#fffbeb' : 'var(--color-bg)'}; padding: 0.32rem 0.65rem; border-radius: 8px; border: 1.5px solid ${isOrderOnHoldPage ? '#f59e0b' : 'var(--color-border)'};">
-                  <label style="font-size: 0.73rem; font-weight: 700; color: ${isOrderOnHoldPage ? '#b45309' : 'var(--color-text-muted)'}; margin: 0;">Estado WMS:</label>
-                  <select class="status-select wms-status-select" data-order-id="${orderData.id}" ${isOrderDeliveredClosed ? 'disabled title="Pedido finalizado e inmutable. Usa Reabrir Pedido (Admin) para modificarlo."' : ''} style="padding: 0.24rem 0.5rem; font-size: 0.79rem; font-weight: 700; border-radius: 6px; border: 1px solid ${isOrderOnHoldPage ? '#d97706' : 'var(--color-border)'}; background: var(--color-surface); color: ${isOrderOnHoldPage ? '#b45309' : 'var(--color-text-main)'}; cursor: ${isOrderDeliveredClosed ? 'not-allowed' : 'pointer'}; opacity: ${isOrderDeliveredClosed ? '0.8' : '1'};">
-                    ${(categoriaEffective === 'RETIRO'
-                        ? ['En procesamiento', 'En preparación', 'Listo para retiro', 'Entregado', 'Incidencia', 'Cancelado', 'Archivado']
-                        : ['En procesamiento', 'En preparación', 'Pickeado', 'Despachado', 'Entregado', 'Incidencia', 'Cancelado', 'Archivado']
-                      ).concat(
-                        (orderData.estado_wms && !['En procesamiento', 'En preparación', 'Pickeado', 'Listo para retiro', 'Despachado', 'Entregado', 'Incidencia', 'Cancelado', 'Archivado'].includes(orderData.estado_wms))
-                          ? [orderData.estado_wms]
-                          : ((categoriaEffective === 'RETIRO' && ['Pickeado', 'Despachado'].includes(orderData.estado_wms)) || (categoriaEffective !== 'RETIRO' && orderData.estado_wms === 'Listo para retiro') ? [orderData.estado_wms] : [])
-                      ).map(st => {
-                        const isBlockedOpt = isOrderOnHoldPage && ['En preparación', 'Pickeado', 'Listo para retiro', 'Despachado', 'Entregado'].includes(st);
-                        const optLabel = st === 'Entregado' ? 'Entregado (Finalizado)' : st;
-                        return `<option value="${st}" ${(orderData.estado_wms || orderData.status) === st ? 'selected' : ''}>${isBlockedOpt ? '🔒 ' + optLabel + ' (Bloqueado)' : (isOrderOnHoldPage && st === 'En procesamiento' ? '⏸️ En procesamiento (En espera)' : optLabel)}</option>`;
-                      }).join('')}
-                  </select>
-                </div>
-                ${canTogglePriorityPage ? `
-                  <button type="button" onclick="window.openOrderPrepPriorityModal('${orderData.id}')" class="sop-btn" style="background: ${isOrderPriorityPage ? '#dc2626' : '#fef2f2'}; color: ${isOrderPriorityPage ? '#ffffff' : '#b91c1c'}; border: 1.5px solid #ef4444; font-weight: 800;">
-                    <i class="${isOrderPriorityPage ? 'ri-fire-fill' : 'ri-fire-line'}"></i> ${isOrderPriorityPage ? 'Prioridad Activa' : 'Prioridad Picker'}
-                  </button>
-                ` : ''}
-                ${canToggleHoldPage ? `
-                  <button type="button" onclick="window.openOrderWmsHoldModal('${orderData.id}')" class="sop-btn" style="background: ${isOrderOnHoldPage ? '#059669' : '#fffbeb'}; color: ${isOrderOnHoldPage ? '#ffffff' : '#b45309'}; border: 1.5px solid ${isOrderOnHoldPage ? '#047857' : '#f59e0b'}; font-weight: 800;">
-                    <i class="${isOrderOnHoldPage ? 'ri-play-circle-line' : 'ri-pause-circle-fill'}"></i> ${isOrderOnHoldPage ? 'Quitar Espera' : 'Poner en Espera'}
-                  </button>
-                ` : ''}
-                ${(!isOrderDeliveredClosed && typeof window.resendOrUpdateOrdersInPicker === 'function') ? `
-                  <button type="button" onclick="window.resendOrUpdateOrdersInPicker(['${orderData.id}'], this)" class="sop-btn" style="background: rgba(94, 23, 235, 0.08); color: #5e17eb; border: 1.5px solid rgba(94, 23, 235, 0.35); font-weight: 700;" title="Reenviar o actualizar los datos de este pedido en el Sistema Picker">
-                    <i class="ri-send-plane-fill"></i> Reenviar a Picker
-                  </button>
-                ` : ''}
-              ` : ''}
-              <button type="button" onclick="window.showShippingLabelModal('${orderData.id}')" class="sop-btn sop-btn-indigo">
-                <i class="ri-printer-line"></i> Etiqueta Stocka
-              </button>
-              ${(orderData.label_url || orderData.label_base64 || orderData.tracking_number) ? `
-                <button type="button" onclick="${orderData.label_url ? `window.open('${escapeHtmlSafe(orderData.label_url)}', '_blank')` : `window.downloadOrderLabel('${orderData.id}', '${escapeHtmlSafe(orderData.external_order_number || orderData.id)}', this)`}" class="sop-btn sop-btn-emerald">
-                  <i class="ri-file-download-line"></i> Etiqueta Courier
-                </button>
-              ` : ''}
-              ${(!isOrderDeliveredClosed && window.canSplitOrder && window.canSplitOrder(orderData)) ? `
-                <button type="button" onclick="window.openSplitOrderModal('${orderData.id}')" class="sop-btn sop-btn-purple">
-                  <i class="ri-scissors-2-line"></i> Dividir Pedido
-                </button>
-              ` : ''}
-              ${isAdmin && !isOrderDeliveredClosed && ((window.getConsolidationCandidateGroup && window.getConsolidationCandidateGroup(orderData.id)) || (window.getOrderConsolidationInfo && window.getOrderConsolidationInfo(orderData).isConsolidated)) ? `
-                <button type="button" onclick="window.openConsolidateOrdersModal('${orderData.id}')" class="sop-btn" style="background: #0d9488; color: #ffffff; border: 1px solid #0f766e;">
-                  <i class="ri-links-fill"></i> ${(window.getOrderConsolidationInfo && window.getOrderConsolidationInfo(orderData).isConsolidated) ? 'Gestionar Consolidado' : 'Consolidar Envío (<24h)'}
-                </button>
-              ` : ''}
             </div>
           </div>
 
+          ${isAdmin ? `
+            <!-- Barra Inline de Gestión Operativa (Paridad exacta con columnas de Torre de Control) -->
+            <div class="sop-inline-ops-bar">
+              <!-- 1. Estado WMS -->
+              <div class="sop-inline-ops-field">
+                <label class="sop-inline-ops-label" style="${isOrderOnHoldPage ? 'color: #b45309;' : ''}">
+                  <i class="ri-flow-chart"></i> Estado WMS
+                </label>
+                <select class="sop-inline-ops-ctrl status-select wms-status-select" data-order-id="${orderData.id}" ${isOrderDeliveredClosed ? 'disabled title="Pedido finalizado e inmutable. Usa Reabrir Pedido (Admin) para modificarlo."' : ''} style="${isOrderOnHoldPage ? 'border-color: #f59e0b; background: #fffbeb; color: #b45309;' : ''}">
+                  ${(isRetiroCategory
+                      ? ['En procesamiento', 'En preparación', 'Listo para retiro', 'Entregado', 'Incidencia', 'Cancelado', 'Archivado']
+                      : ['En procesamiento', 'En preparación', 'Pickeado', 'Despachado', 'Entregado', 'Incidencia', 'Cancelado', 'Archivado']
+                    ).concat(
+                      (orderData.estado_wms && !['En procesamiento', 'En preparación', 'Pickeado', 'Listo para retiro', 'Despachado', 'Entregado', 'Incidencia', 'Cancelado', 'Archivado'].includes(orderData.estado_wms))
+                        ? [orderData.estado_wms]
+                        : ((isRetiroCategory && ['Pickeado', 'Despachado'].includes(orderData.estado_wms)) || (!isRetiroCategory && orderData.estado_wms === 'Listo para retiro') ? [orderData.estado_wms] : [])
+                    ).map(st => {
+                      const isBlockedOpt = isOrderOnHoldPage && ['En preparación', 'Pickeado', 'Listo para retiro', 'Despachado', 'Entregado'].includes(st);
+                      const optLabel = st === 'Entregado' ? 'Entregado (Finalizado)' : st;
+                      return `<option value="${st}" ${(orderData.estado_wms || orderData.status) === st ? 'selected' : ''}>${isBlockedOpt ? '🔒 ' + optLabel + ' (Bloqueado)' : (isOrderOnHoldPage && st === 'En procesamiento' ? '⏸️ En procesamiento (En espera)' : optLabel)}</option>`;
+                    }).join('')}
+                </select>
+              </div>
+
+              <!-- 2. Periodo de Facturación (Editable incluso en Entregado) -->
+              <div class="sop-inline-ops-field">
+                <label class="sop-inline-ops-label">
+                  <i class="ri-price-tag-3-line"></i> Periodo Facturación
+                </label>
+                <button type="button" onclick="window.changeOrderBillingPeriod('${orderData.id}', '${escJsAttr(billingPeriodVal)}')" class="sop-period-btn" style="background: var(--color-surface); color: ${billingPeriodVal ? 'var(--color-text-main)' : 'var(--color-text-muted)'}; border: 1px ${billingPeriodVal ? 'solid' : 'dashed'} var(--color-border); font-weight: ${billingPeriodVal ? '700' : '600'};" title="${billingPeriodVal ? `Periodo asignado: ${escapeHtmlSafe(billingPeriodVal)}. Clic para cambiar o quitar.` : 'Asignar periodo de facturación a este pedido'}">
+                  <span style="display: inline-flex; align-items: center; gap: 0.4rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                    ${billingPeriodVal ? `<span style="width: 8px; height: 8px; border-radius: 50%; background: ${billingPeriodColor.text}; flex-shrink: 0;"></span>` : ''}
+                    <span style="overflow: hidden; text-overflow: ellipsis;">${billingPeriodVal ? escapeHtmlSafe(billingPeriodVal) : '+ Asignar periodo'}</span>
+                  </span>
+                  <i class="${billingPeriodVal ? 'ri-pencil-line' : 'ri-add-line'}" style="flex-shrink: 0; font-size: 0.82rem; color: var(--color-text-muted);"></i>
+                </button>
+              </div>
+
+              <!-- 3. Agenda (Editable incluso en Entregado) -->
+              <div class="sop-inline-ops-field">
+                <label class="sop-inline-ops-label">
+                  <i class="ri-calendar-check-line"></i> Agenda
+                </label>
+                <select class="sop-inline-ops-ctrl" onchange="window.updateWmsOrderField('${orderData.id}', 'agenda', this.value)" title="${isOrderDeliveredClosed ? 'Cambiar agenda (editable incluso en Entregado)' : 'Asignar o cambiar agenda'}">
+                  <option value="">Sin agenda</option>
+                  ${inlineAgendaOptions.map(opt => `<option value="${escapeHtmlSafe(opt)}" ${currentAgendaVal === opt ? 'selected' : ''}>${escapeHtmlSafe(opt)}</option>`).join('')}
+                </select>
+              </div>
+
+              <!-- 4. Operador / Flota (Editable incluso en Entregado) -->
+              <div class="sop-inline-ops-field">
+                <label class="sop-inline-ops-label">
+                  <i class="ri-truck-line"></i> Operador / Flota
+                </label>
+                <select class="sop-inline-ops-ctrl" onchange="window.updateWmsOrderField('${orderData.id}', 'operador', this.value)" title="${isOrderDeliveredClosed ? 'Cambiar operador (editable incluso en Entregado)' : 'Asignar o cambiar operador logístico'}">
+                  <option value="">Sin operador</option>
+                  ${inlineOperadorOptions.map(opt => `<option value="${escapeHtmlSafe(opt)}" ${currentOperadorVal === opt ? 'selected' : ''}>${escapeHtmlSafe(opt)}</option>`).join('')}
+                </select>
+              </div>
+
+              <!-- 5. Categoría de Entrega -->
+              <div class="sop-inline-ops-field">
+                <label class="sop-inline-ops-label">
+                  <i class="ri-arrow-left-right-line"></i> Categoría
+                </label>
+                <select class="sop-inline-ops-ctrl" ${isOrderDeliveredClosed ? 'disabled' : ''} onchange="window.updateWmsOrderField('${orderData.id}', 'categoria_entrega', this.value)" title="Cambiar categoría de entrega del pedido">
+                  <option value="DISTRIBUCIÓN" ${categoriaEffective === 'DISTRIBUCIÓN' ? 'selected' : ''}>DISTRIBUCIÓN</option>
+                  <option value="RETIRO" ${categoriaEffective === 'RETIRO' ? 'selected' : ''}>RETIRO</option>
+                  <option value="LOGÍSTICA INVERSA" ${categoriaEffective === 'LOGÍSTICA INVERSA' ? 'selected' : ''}>LOGÍSTICA INVERSA</option>
+                  <option value="SHOP POINT (POS)" ${categoriaEffective === 'SHOP POINT (POS)' ? 'selected' : ''}>SHOP POINT (POS)</option>
+                </select>
+              </div>
+
+              <!-- 6. Fecha de Procesamiento -->
+              <div class="sop-inline-ops-field">
+                <label class="sop-inline-ops-label">
+                  <i class="ri-calendar-2-line"></i> Fecha Proc.
+                </label>
+                <input type="text" class="sop-inline-ops-ctrl" ${isOrderDeliveredClosed ? 'disabled' : ''} placeholder="DD-MM" maxlength="5" value="${escapeHtmlSafe(orderData.fecha_procesamiento || '')}" onchange="window.updateWmsOrderField('${orderData.id}', 'fecha_procesamiento', this.value)" style="text-align: center; font-family: monospace;" title="Fecha de procesamiento en formato DD-MM (ej: 15-12)" />
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- Botonera Operativa Completa (Paridad Total con Torre de Control) -->
+          <div class="sop-actions-toolbar" style="border-bottom: 1px solid var(--color-border); padding-bottom: 0.95rem;">
+            ${canSendToAlpha ? `
+              <!-- Split Button Alpha (LightData Automático + Solo Etiqueta + Excel Manual + Sync Tracking) -->
+              <div class="sop-split">
+                <button id="btn-sop-alpha-main-${orderData.id}" type="button" onclick="window.bulkCreateLightDataLabels(this, { customOrderIds: ['${orderData.id}'] })" class="sop-btn sop-btn-alpha" title="Enviar a Alpha (LightData): valida stock, pasa a En preparación, envía a Picker y genera etiqueta automáticamente">
+                  <i class="ri-barcode-box-line"></i> Enviar a Alpha
+                </button>
+                <button type="button" onclick="window.toggleSopDropdown('sop-alpha-menu-${orderData.id}', event)" class="sop-btn sop-btn-alpha sop-split-toggle" title="Más opciones de Alpha / LightData" aria-label="Opciones de Alpha">
+                  <i class="ri-arrow-down-s-fill sop-dropdown-arrow" style="transition: transform 0.2s;"></i>
+                </button>
+                <div id="sop-alpha-menu-${orderData.id}" class="sop-dropdown-menu" style="min-width: 315px;">
+                  <div class="sop-dropdown-section">Operador Alpha / LightData</div>
+                  <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.bulkCreateLightDataLabels(document.getElementById('btn-sop-alpha-main-${orderData.id}'), { customOrderIds: ['${orderData.id}'] });">
+                    <i class="ri-play-circle-line" style="color: #db2777;"></i>
+                    <span class="sop-dropdown-item-text">
+                      <span class="sop-dropdown-item-title">Crear Etiqueta Automática</span>
+                      <span class="sop-dropdown-item-desc">Valida stock, pasa a En preparación, envía a Picker y genera etiqueta.</span>
+                    </span>
+                  </button>
+                  <div class="sop-dropdown-divider"></div>
+                  <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.bulkCreateLightDataLabels(document.getElementById('btn-sop-alpha-main-${orderData.id}'), { labelOnly: true, customOrderIds: ['${orderData.id}'] });">
+                    <i class="ri-price-tag-3-line" style="color: #5e17eb;"></i>
+                    <span class="sop-dropdown-item-text">
+                      <span class="sop-dropdown-item-title">Solo Emitir Etiqueta</span>
+                      <span class="sop-dropdown-item-desc">Emite etiqueta en LightData sin consultar stock ni tocar bodega o pickeo.</span>
+                    </span>
+                    <span class="sop-dropdown-badge" style="background: rgba(94, 23, 235, 0.12); color: #5e17eb;">Solo etiqueta</span>
+                  </button>
+                  <div class="sop-dropdown-divider"></div>
+                  <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.bulkExportAlphaExcel(document.getElementById('btn-sop-alpha-main-${orderData.id}'), ['${orderData.id}']);">
+                    <i class="ri-file-excel-2-line" style="color: #059669;"></i>
+                    <span class="sop-dropdown-item-text">
+                      <span class="sop-dropdown-item-title">Descargar Excel (Formato Alpha Manual)</span>
+                      <span class="sop-dropdown-item-desc">Planilla oficial FORMATO ALPHA para carga manual de emergencia.</span>
+                    </span>
+                    <span class="sop-dropdown-badge">Manual</span>
+                  </button>
+                  <div class="sop-dropdown-divider"></div>
+                  <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.bulkSyncLightDataTracking(null, ['${orderData.id}']);">
+                    <i class="ri-radar-line" style="color: #7117eb;"></i>
+                    <span class="sop-dropdown-item-text">
+                      <span class="sop-dropdown-item-title">Sincronizar Tracking LightData</span>
+                      <span class="sop-dropdown-item-desc">Busca y vincula la guía / DID oficial de LightData para este pedido.</span>
+                    </span>
+                  </button>
+                </div>
+              </div>
+            ` : ''}
+
+            ${canCreateInEnviame ? `
+              <button type="button" onclick="window.openCreateEnviameOrdersModal(['${orderData.id}'])" class="sop-btn sop-btn-enviame" title="Crear envío en Envíame (calcula automáticamente el courier más económico según peso volumétrico)">
+                <i class="ri-send-plane-2-line"></i> Crear en Envíame
+              </button>
+            ` : ''}
+
+            <!-- Split Button Etiqueta Stocka -->
+            ${isAdmin ? `
+              <div class="sop-split">
+                <button type="button" onclick="window.showShippingLabelModal('${orderData.id}')" class="sop-btn sop-btn-indigo" title="Abrir configurador de Etiqueta Stocka">
+                  <i class="ri-printer-line"></i> Etiqueta Stocka
+                </button>
+                <button type="button" onclick="window.toggleSopDropdown('sop-labels-menu-${orderData.id}', event)" class="sop-btn sop-btn-indigo sop-split-toggle" title="Opciones rápidas: Imprimir directo o Descargar PDF 10x15" aria-label="Opciones de etiqueta Stocka">
+                  <i class="ri-arrow-down-s-fill sop-dropdown-arrow" style="transition: transform 0.2s;"></i>
+                </button>
+                <div id="sop-labels-menu-${orderData.id}" class="sop-dropdown-menu" style="min-width: 295px;">
+                  <div class="sop-dropdown-section">Etiqueta Stocka</div>
+                  <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.quickPrintBulkShippingLabels(['${orderData.id}']);">
+                    <i class="ri-flashlight-fill" style="color: #2563eb;"></i>
+                    <span class="sop-dropdown-item-text">
+                      <span class="sop-dropdown-item-title">Impresión Rápida (10x15 cm)</span>
+                      <span class="sop-dropdown-item-desc">Envía directo a impresión sin abrir el configurador.</span>
+                    </span>
+                    <span class="sop-dropdown-badge">Directo</span>
+                  </button>
+                  <div class="sop-dropdown-divider"></div>
+                  <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.quickDownloadBulkShippingLabels(['${orderData.id}']);">
+                    <i class="ri-file-download-line" style="color: #10b981;"></i>
+                    <span class="sop-dropdown-item-text">
+                      <span class="sop-dropdown-item-title">Descargar PDF Rápido (10x15 cm)</span>
+                      <span class="sop-dropdown-item-desc">Descarga la etiqueta térmica en PDF lista para imprimir.</span>
+                    </span>
+                  </button>
+                  <div class="sop-dropdown-divider"></div>
+                  <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.showShippingLabelModal('${orderData.id}');">
+                    <i class="ri-equalizer-line" style="color: #6366f1;"></i>
+                    <span class="sop-dropdown-item-text">
+                      <span class="sop-dropdown-item-title">Configurar e Imprimir / Descargar...</span>
+                      <span class="sop-dropdown-item-desc">Personaliza formato (10x15 o 5x5 cm), courier y comentarios.</span>
+                    </span>
+                  </button>
+                </div>
+              </div>
+            ` : `
+              <button type="button" onclick="window.showShippingLabelModal('${orderData.id}')" class="sop-btn sop-btn-indigo">
+                <i class="ri-printer-line"></i> Etiqueta Stocka
+              </button>
+            `}
+
+            ${hasDownloadableCourierLabel ? `
+              <button type="button" onclick="${hasValidCourierLabelUrl ? `window.open('${escJsAttr(orderData.label_url)}', '_blank')` : `window.downloadOrderLabel('${orderData.id}', '${escJsAttr(orderData.external_order_number || orderData.id)}', this)`}" class="sop-btn sop-btn-emerald" title="Abrir o descargar la etiqueta oficial del courier">
+                <i class="ri-file-download-line"></i> Etiqueta Courier
+              </button>
+            ` : ''}
+
+            ${isAdmin ? `
+              <button type="button" onclick="window.openStoxControlTowerMessageModal('${orderData.id}')" class="sop-btn sop-btn-stox" title="Contactar al cliente por WhatsApp o Correo (info@stocka.cl) desde Stox">
+                <i class="ri-message-3-fill"></i> Contacto Stox
+              </button>
+              ${canTogglePriorityPage ? `
+                <button type="button" onclick="window.openOrderPrepPriorityModal('${orderData.id}')" class="sop-btn" style="${isOrderPriorityPage ? 'background: rgba(220, 38, 38, 0.1); color: #b91c1c; border-color: rgba(220, 38, 38, 0.35); font-weight: 700;' : ''}">
+                  <i class="${isOrderPriorityPage ? 'ri-fire-fill' : 'ri-fire-line'}" style="color: #dc2626;"></i> ${isOrderPriorityPage ? 'Prioridad Activa' : 'Prioridad Picker'}
+                </button>
+              ` : ''}
+              ${canToggleHoldPage ? `
+                <button type="button" onclick="window.openOrderWmsHoldModal('${orderData.id}')" class="sop-btn" style="${isOrderOnHoldPage ? 'background: rgba(217, 119, 6, 0.12); color: #b45309; border-color: rgba(217, 119, 6, 0.38); font-weight: 700;' : ''}">
+                  <i class="${isOrderOnHoldPage ? 'ri-play-circle-line' : 'ri-pause-circle-line'}" style="color: ${isOrderOnHoldPage ? '#059669' : '#b45309'};"></i> ${isOrderOnHoldPage ? 'Quitar Espera' : 'Poner en Espera'}
+                </button>
+              ` : ''}
+              ${(!isOrderDeliveredClosed && typeof window.resendOrUpdateOrdersInPicker === 'function') ? `
+                <button type="button" onclick="window.resendOrUpdateOrdersInPicker(['${orderData.id}'], this)" class="sop-btn sop-btn-indigo" title="Reenviar o actualizar los datos de este pedido en el Sistema Picker">
+                  <i class="ri-send-plane-line"></i> Reenviar a Picker
+                </button>
+              ` : ''}
+            ` : ''}
+
+            ${(!isOrderDeliveredClosed && window.canSplitOrder && window.canSplitOrder(orderData)) ? `
+              <button type="button" onclick="window.openSplitOrderModal('${orderData.id}')" class="sop-btn sop-btn-purple">
+                <i class="ri-scissors-2-line"></i> Dividir Pedido
+              </button>
+            ` : ''}
+
+            ${isAdmin && !isOrderDeliveredClosed && ((window.getConsolidationCandidateGroup && window.getConsolidationCandidateGroup(orderData.id)) || (window.getOrderConsolidationInfo && window.getOrderConsolidationInfo(orderData).isConsolidated)) ? `
+              <button type="button" onclick="window.openConsolidateOrdersModal('${orderData.id}')" class="sop-btn sop-btn-emerald">
+                <i class="ri-links-fill"></i> ${(window.getOrderConsolidationInfo && window.getOrderConsolidationInfo(orderData).isConsolidated) ? 'Gestionar Consolidado' : 'Consolidar Envío (<24h)'}
+              </button>
+            ` : ''}
+
+            ${isAdmin ? `
+              <!-- Menú "Más" (Paridad con el menú Más de la Torre de Control) -->
+              <div class="sop-dropdown-wrap" style="position: relative; display: inline-flex; margin-left: auto;">
+                <button type="button" onclick="window.toggleSopDropdown('sop-more-menu-${orderData.id}', event)" class="sop-btn" title="Más acciones operativas y de integración">
+                  <i class="ri-more-2-fill"></i> Más acciones
+                  <i class="ri-arrow-down-s-fill sop-dropdown-arrow" style="transition: transform 0.2s;"></i>
+                </button>
+                <div id="sop-more-menu-${orderData.id}" class="sop-dropdown-menu sop-dropdown-right" style="min-width: 295px;">
+                  <div class="sop-dropdown-section">Logística y bodega</div>
+                  ${!isOrderDeliveredClosed ? `
+                    <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.editWmsOrderPickingInfo('${orderData.id}');">
+                      <i class="ri-edit-line"></i>
+                      <span class="sop-dropdown-item-text">
+                        <span class="sop-dropdown-item-title">Editar Picking</span>
+                        <span class="sop-dropdown-item-desc">Sucursal, bodega, agenda y operador</span>
+                      </span>
+                    </button>
+                    <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.openChangeStockWarehouseModal(['${orderData.id}']);">
+                      <i class="ri-archive-line" style="color: #059669;"></i>
+                      <span class="sop-dropdown-item-text">
+                        <span class="sop-dropdown-item-title">Bodega Stock</span>
+                        <span class="sop-dropdown-item-desc">Cambiar bodega de descuento y cuadrar kardex</span>
+                      </span>
+                    </button>
+                    <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); if (window.openAddressValidationModal) window.openAddressValidationModal('${orderData.id}'); else if (window.bulkVerifySelectedOrdersAddresses) window.bulkVerifySelectedOrdersAddresses(['${orderData.id}']);">
+                      <i class="ri-map-pin-user-line" style="color: #7c3aed;"></i>
+                      <span class="sop-dropdown-item-text">
+                        <span class="sop-dropdown-item-title">Verificar Dirección</span>
+                        <span class="sop-dropdown-item-desc">Validar con IA + Google Maps antes de etiquetar</span>
+                      </span>
+                    </button>
+                  ` : ''}
+                  ${typeof window.openOrderCartpaperBoxModal === 'function' ? `
+                    <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.openOrderCartpaperBoxModal('${orderData.id}');">
+                      <i class="ri-box-3-line" style="color: #16a34a;"></i>
+                      <span class="sop-dropdown-item-text">
+                        <span class="sop-dropdown-item-title">Caja Cartpaper / Cubicaje 3D</span>
+                        <span class="sop-dropdown-item-desc">Ver caja sugerida y editar medidas de SKUs</span>
+                      </span>
+                    </button>
+                  ` : ''}
+                  <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); if (typeof window.openOrderShippingQuoteModal === 'function') window.openOrderShippingQuoteModal('${orderData.id}');">
+                    <i class="ri-calculator-line" style="color: #059669;"></i>
+                    <span class="sop-dropdown-item-text">
+                      <span class="sop-dropdown-item-title">Cotizar Envío</span>
+                      <span class="sop-dropdown-item-desc">Calcular tarifas según comuna, peso y volumen</span>
+                    </span>
+                  </button>
+
+                  <div class="sop-dropdown-divider"></div>
+                  <div class="sop-dropdown-section">Integraciones y datos</div>
+                  ${isRealShopifyOrder && typeof window.openShopifyStatusControlModal === 'function' ? `
+                    <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.openShopifyStatusControlModal('${orderData.id}');">
+                      <i class="ri-shopping-bag-3-line" style="color: #059669;"></i>
+                      <span class="sop-dropdown-item-text">
+                        <span class="sop-dropdown-item-title">Estado Shopify</span>
+                        <span class="sop-dropdown-item-desc">Cambiar o verificar estado en vivo en Shopify</span>
+                      </span>
+                    </button>
+                  ` : ''}
+                  ${(!isOrderDeliveredClosed && (orderData.external_platform === 'Shopify' || orderData.origen === 'Shopify' || orderData.raw_shopify_data)) ? `
+                    <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.resyncShopifyOrder('${orderData.id}');">
+                      <i class="ri-refresh-line" style="color: #65a30d;"></i>
+                      <span class="sop-dropdown-item-text">
+                        <span class="sop-dropdown-item-title">Sync desde Shopify</span>
+                        <span class="sop-dropdown-item-desc">Re-importar datos actuales desde la tienda</span>
+                      </span>
+                    </button>
+                  ` : ''}
+                  ${(!isOrderDeliveredClosed && !isRetiroCategory) ? `
+                    <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.bulkSyncLightDataTracking(null, ['${orderData.id}']);">
+                      <i class="ri-radar-line" style="color: #7117eb;"></i>
+                      <span class="sop-dropdown-item-text">
+                        <span class="sop-dropdown-item-title">Sincronizar LightData</span>
+                        <span class="sop-dropdown-item-desc">Vincular tracking LightData / Alpha del pedido</span>
+                      </span>
+                    </button>
+                    <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.resyncEnviameOrder('${orderData.id}');">
+                      <i class="ri-truck-line" style="color: #ea580c;"></i>
+                      <span class="sop-dropdown-item-text">
+                        <span class="sop-dropdown-item-title">Sincronizar Envíame</span>
+                        <span class="sop-dropdown-item-desc">Consultar API Envíame para courier, guía y etiqueta</span>
+                      </span>
+                    </button>
+                  ` : ''}
+                  <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.previewAndCopyExportData(['${orderData.id}']);">
+                    <i class="ri-file-copy-2-line" style="color: #2563eb;"></i>
+                    <span class="sop-dropdown-item-text">
+                      <span class="sop-dropdown-item-title">Previsualizar / Copiar Planilla</span>
+                      <span class="sop-dropdown-item-desc">Ver y copiar datos en formato Excel / Shopify</span>
+                    </span>
+                  </button>
+
+                  <div class="sop-dropdown-divider"></div>
+                  <div class="sop-dropdown-section">Otras acciones</div>
+                  ${(!isOrderDeliveredClosed && !isRetiroCategory) ? `
+                    <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.wmsCreateManifestFromSingleOrder('${orderData.id}');">
+                      <i class="ri-file-paper-2-line" style="color: #2563eb;"></i>
+                      <span class="sop-dropdown-item-text">
+                        <span class="sop-dropdown-item-title">Crear Manifiesto</span>
+                      </span>
+                    </button>
+                  ` : ''}
+                  <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.openQuickBranchExchangeReceiptModal('${escJsAttr(orderData.external_order_number || orderData.id)}');">
+                    <i class="ri-file-list-3-line" style="color: #7c3aed;"></i>
+                    <span class="sop-dropdown-item-text">
+                      <span class="sop-dropdown-item-title">Comprobante Cambio Sucursal</span>
+                    </span>
+                  </button>
+                  <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.exportAdminShopifyOrdersCsv(['${orderData.id}']);">
+                    <i class="ri-download-2-line" style="color: #475569;"></i>
+                    <span class="sop-dropdown-item-text">
+                      <span class="sop-dropdown-item-title">Exportar CSV</span>
+                    </span>
+                  </button>
+                  <button type="button" class="sop-dropdown-item" onclick="window.closeAllSopDropdowns(); window.markAdminOrdersAsExported(['${orderData.id}']);">
+                    <i class="ri-check-double-line" style="color: #475569;"></i>
+                    <span class="sop-dropdown-item-text">
+                      <span class="sop-dropdown-item-title">Marcar Exportado</span>
+                    </span>
+                  </button>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+
           ${(window.renderOrderFieldAlertBannerHtml ? window.renderOrderFieldAlertBannerHtml(orderData, { isAdmin }) : '')}
+          ${isAdmin && window.renderOrderEditChangesBannerHtml ? `<div class="sop-calm-banner-wrap">${window.renderOrderEditChangesBannerHtml(orderData)}</div>` : ''}
           ${isOrderPriorityPage ? `
-            <div style="margin-bottom: 1rem; background: linear-gradient(90deg, #fef2f2 0%, #fff7ed 100%); border: 1.5px solid #ef4444; border-left: 5px solid #dc2626; border-radius: 10px; padding: 0.85rem 1.1rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
+            <div style="margin-bottom: 0.5rem; background: linear-gradient(90deg, #fef2f2 0%, #fff7ed 100%); border: 1.5px solid #ef4444; border-left: 5px solid #dc2626; border-radius: 10px; padding: 0.85rem 1.1rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
               <div style="display: flex; align-items: flex-start; gap: 0.65rem; flex: 1; min-width: 240px;">
                 <i class="ri-fire-fill" style="color: #dc2626; font-size: 1.4rem; margin-top: 1px;"></i>
                 <div style="font-size: 0.85rem; color: #7f1d1d; line-height: 1.4;">
@@ -3638,7 +6001,7 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
             </div>
           ` : ''}
           ${isOrderOnHoldPage ? `
-            <div style="margin-bottom: 1rem; background: linear-gradient(90deg, #fffbeb 0%, #fef2f2 100%); border: 1.5px solid #f59e0b; border-left: 5px solid #dc2626; border-radius: 10px; padding: 0.85rem 1.1rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
+            <div style="margin-bottom: 0.5rem; background: linear-gradient(90deg, #fffbeb 0%, #fef2f2 100%); border: 1.5px solid #f59e0b; border-left: 5px solid #dc2626; border-radius: 10px; padding: 0.85rem 1.1rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
               <div style="display: flex; align-items: flex-start; gap: 0.65rem; flex: 1; min-width: 240px;">
                 <i class="ri-hand-line" style="color: #dc2626; font-size: 1.4rem; margin-top: 1px;"></i>
                 <div style="font-size: 0.85rem; color: #78350f; line-height: 1.4;">
@@ -3656,14 +6019,14 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
           <!-- Franja de 5 KPIs Ejecutivos -->
           <div class="sop-kpi-strip">
             <div class="sop-kpi-box">
-              <div class="sop-kpi-icon" style="background: rgba(99, 102, 241, 0.12); color: #4f46e5;"><i class="ri-user-3-line"></i></div>
+              <div class="sop-kpi-icon"><i class="ri-user-3-line"></i></div>
               <div class="sop-kpi-info">
                 <span class="sop-kpi-label">Destinatario</span>
                 <span class="sop-kpi-val" title="${escapeHtmlSafe(displayName)}">${escapeHtmlSafe(displayName)}</span>
               </div>
             </div>
             <div class="sop-kpi-box">
-              <div class="sop-kpi-icon" style="background: rgba(16, 185, 129, 0.12); color: #059669;"><i class="ri-map-pin-2-line"></i></div>
+              <div class="sop-kpi-icon"><i class="ri-map-pin-2-line"></i></div>
               <div class="sop-kpi-info">
                 <span class="sop-kpi-label">Comuna Destino</span>
                 <span class="sop-kpi-val" style="display: flex; align-items: center; gap: 0.3rem;">
@@ -3673,30 +6036,38 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
               </div>
             </div>
             <div class="sop-kpi-box">
-              <div class="sop-kpi-icon" style="background: rgba(37, 99, 235, 0.12); color: #2563eb;"><i class="ri-truck-line"></i></div>
+              <div class="sop-kpi-icon"><i class="ri-truck-line"></i></div>
               <div class="sop-kpi-info">
                 <span class="sop-kpi-label">Courier / Flota</span>
                 <span class="sop-kpi-val">${escapeHtmlSafe(effectiveCourier)}</span>
               </div>
             </div>
             <div class="sop-kpi-box">
-              <div class="sop-kpi-icon" style="background: rgba(245, 158, 11, 0.14); color: #d97706;"><i class="ri-barcode-box-line"></i></div>
-              <div class="sop-kpi-info">
-                <span class="sop-kpi-label">N° Seguimiento</span>
-                <span class="sop-kpi-val" style="font-family: monospace;">
+              <div class="sop-kpi-icon"><i class="ri-barcode-box-line"></i></div>
+              <div class="sop-kpi-info" style="flex: 1;">
+                <span class="sop-kpi-label" style="display: flex; align-items: center; justify-content: space-between; gap: 0.3rem;">
+                  <span>N° Seguimiento</span>
+                  ${isAdmin && !isRetiroCategory && !isOrderDeliveredClosed ? `
+                    <span onclick="window.editWmsOrderCourierAndTracking('${orderData.id}')" style="cursor: pointer; display: inline-flex; align-items: center; gap: 0.18rem; padding: 0.05rem 0.38rem; border-radius: 99px; font-size: 0.62rem; font-weight: 700; background: ${isTrackingForcedPage ? '#fef3c7' : 'var(--color-surface)'}; color: ${isTrackingForcedPage ? '#b45309' : 'var(--color-text-muted)'}; border: 1px solid ${isTrackingForcedPage ? '#fcd34d' : 'var(--color-border)'};" title="Clic para gestionar, editar o fijar (forzar) tracking">
+                      <i class="${isTrackingForcedPage ? 'ri-pushpin-2-fill' : 'ri-pencil-line'}"></i> ${isTrackingForcedPage ? 'FIJADO' : (trackingsCountPage > 0 ? `${trackingsCountPage} trk` : 'Asignar')}
+                    </span>
+                  ` : ''}
+                </span>
+                <span class="sop-kpi-val" style="font-family: monospace; display: flex; align-items: center; gap: 0.25rem;">
                   ${effectiveTracking
                     ? (effectiveTrackingUrl
-                        ? `<a href="${escapeHtmlSafe(effectiveTrackingUrl)}" target="_blank" rel="noopener" style="color: var(--color-primary); text-decoration: underline;">${escapeHtmlSafe(effectiveTracking)} <i class="ri-external-link-line"></i></a>`
+                        ? `<a href="${escapeHtmlSafe(effectiveTrackingUrl)}" target="_blank" rel="noopener" style="color: var(--color-text-main); text-decoration: underline; text-underline-offset: 2px;">${escapeHtmlSafe(effectiveTracking)} <i class="ri-external-link-line" style="font-size: 0.78rem; color: var(--color-text-muted);"></i></a>`
                         : escapeHtmlSafe(effectiveTracking))
                     : '<span style="color: var(--color-text-muted); font-weight: 500;">Sin guía</span>'}
+                  ${effectiveTracking ? copyBtn(effectiveTracking, 'Tracking') : ''}
                 </span>
               </div>
             </div>
             <div class="sop-kpi-box">
-              <div class="sop-kpi-icon" style="background: rgba(16, 185, 129, 0.14); color: #059669;"><i class="ri-money-dollar-circle-line"></i></div>
+              <div class="sop-kpi-icon"><i class="ri-money-dollar-circle-line"></i></div>
               <div class="sop-kpi-info">
                 <span class="sop-kpi-label">Valor Total (${totalUnits} unid.)</span>
-                <span class="sop-kpi-val" style="color: var(--color-primary); font-size: 1.05rem;">${formatClpSafe(orderData.total_value)}</span>
+                <span class="sop-kpi-val" style="color: var(--color-text-main); font-size: 1.02rem; font-weight: 800;">${formatClpSafe(orderData.total_value)}</span>
               </div>
             </div>
           </div>
@@ -3812,6 +6183,24 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
               </table>
             </div>
 
+            ${qtyMismatchPage?.hasMismatch ? `
+              <div style="margin-top: 0.65rem; padding: 0.6rem 0.85rem; background: #fff7ed; border: 1px solid #fdba74; border-left: 4px solid #f97316; border-radius: 8px; font-size: 0.8rem; color: #9a3412; display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; flex-wrap: wrap;">
+                <div style="display: flex; align-items: center; gap: 0.5rem;">
+                  <i class="ri-error-warning-fill" style="font-size: 1.15rem; color: #ea580c; flex-shrink: 0;"></i>
+                  <div>
+                    <strong>Alerta de Descuadre de Unidades:</strong> Cabecera indica <strong>${qtyMismatchPage.headerQty}</strong>${qtyMismatchPage.expectedItemsSum !== qtyMismatchPage.headerQty ? ` (<strong>${qtyMismatchPage.expectedItemsSum}</strong> un. físicas esperadas)` : ''}, pero la sumatoria de ítems desglosados es <strong>${qtyMismatchPage.itemsSum}</strong>.
+                  </div>
+                </div>
+                ${!isOrderDeliveredClosed ? `
+                  <button type="button" onclick="window.openEditOrderItemsModal('${orderData.id}')" class="sop-btn" style="padding: 0.25rem 0.55rem; font-size: 0.72rem; border-color: #f97316; color: #c2410c; background: #ffffff;">
+                    <i class="ri-edit-line"></i> Corregir Ítems
+                  </button>
+                ` : ''}
+              </div>
+            ` : ''}
+
+            ${isAdmin && typeof window.renderOrderCartpaperBoxCardHtml === 'function' ? window.renderOrderCartpaperBoxCardHtml(orderData) : ''}
+
             ${isAdmin ? `
               <div style="margin-top: 0.25rem; padding-top: 0.75rem; border-top: 1px dashed var(--color-border); display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
                 <div style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.8rem;">
@@ -3864,19 +6253,24 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
               </div>
               <div class="sop-info-row">
                 <span class="sop-info-key"><i class="ri-mail-line" style="color: var(--color-primary);"></i> Email</span>
-                <span class="sop-info-val">${escapeHtmlSafe(displayEmail)} ${copyBtn(displayEmail, 'Email')}</span>
+                <span class="sop-info-val">
+                  ${escapeHtmlSafe(displayEmail)}
+                  ${isAdmin ? `<button type="button" onclick="window.openStoxControlTowerMessageModal('${orderData.id}', 'email')" class="sop-btn" style="padding: 0.12rem 0.45rem; font-size: 0.7rem; border-color: #3b82f6; color: #2563eb; background: rgba(59, 130, 246, 0.08); border-radius: 99px;" title="Contactar por Correo (info@stocka.cl → respuesta a stockachile@gmail.com)"><i class="ri-mail-send-line"></i> Correo Stox</button>` : ''}
+                  ${copyBtn(displayEmail, 'Email')}
+                </span>
               </div>
               <div class="sop-info-row">
                 <span class="sop-info-key"><i class="ri-phone-line" style="color: var(--color-primary);"></i> Teléfono</span>
                 <span class="sop-info-val">
                   ${escapeHtmlSafe(displayPhone)}
+                  ${isAdmin ? `<button type="button" onclick="window.openStoxControlTowerMessageModal('${orderData.id}')" class="sop-btn" style="padding: 0.12rem 0.45rem; font-size: 0.7rem; border-color: #10b981; color: #059669; background: rgba(16, 185, 129, 0.08); border-radius: 99px;" title="Abrir Contacto Stox (elegir WhatsApp o Correo)"><i class="ri-message-3-fill"></i> Contacto Stox</button>` : ''}
                   ${whatsappHref ? `<a href="${whatsappHref}" target="_blank" rel="noopener" style="color: #16a34a; font-size: 0.75rem; background: rgba(22, 163, 74, 0.12); padding: 0.1rem 0.4rem; border-radius: 6px; text-decoration: none; font-weight: 700;" title="Contactar por WhatsApp"><i class="ri-whatsapp-line"></i> WhatsApp</a>` : ''}
                   ${copyBtn(displayPhone, 'Teléfono')}
                 </span>
               </div>
               <div class="sop-info-row">
                 <span class="sop-info-key"><i class="ri-map-pin-line" style="color: var(--color-primary);"></i> Dirección</span>
-                <span class="sop-info-val" style="display:flex;align-items:center;gap:0.3rem;flex-wrap:wrap;">${escapeHtmlSafe(fullAddress)} ${copyBtn(fullAddress, 'Dirección')} ${(isAdmin && !isOrderDeliveredClosed && window.renderOrderAddressInlineActionHtml) ? window.renderOrderAddressInlineActionHtml(orderData) : ''}</span>
+                <span class="sop-info-val" style="display:flex;align-items:center;gap:0.3rem;flex-wrap:wrap;">${escapeHtmlSafe(fullAddress)} ${copyBtn(fullAddress, 'Dirección')} ${typeof window.renderGoogleMapsOrderBtn === 'function' ? window.renderGoogleMapsOrderBtn(orderData.shipping_address, orderData.shipping_city) : ''} ${(isAdmin && !isOrderDeliveredClosed && window.renderOrderAddressInlineActionHtml) ? window.renderOrderAddressInlineActionHtml(orderData) : ''}</span>
               </div>
               <div class="sop-info-row">
                 <span class="sop-info-key"><i class="ri-building-2-line" style="color: var(--color-primary);"></i> Comuna</span>
@@ -3888,6 +6282,9 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
               </div>
             </div>
             ${window.renderOrderAddressDetailAlertHtml ? window.renderOrderAddressDetailAlertHtml(orderData, { canEdit: isAdmin && !isOrderDeliveredClosed }) : ''}
+
+            <!-- Mapa Híbrido de Dirección (Leaflet + CartoDB / Fallback Google Maps) -->
+            ${renderOrderMapShellHtml(mapContainerId, orderData, { isRetiro: isRetiroCategory, compact: true })}
 
             <!-- Método de Envío en Bloque Destacado -->
             <div style="background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 8px; padding: 0.65rem 0.8rem;">
@@ -3958,6 +6355,11 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
                 <button type="button" onclick="window.openPickerOrderHistoryModal('${orderData.id}')" class="sop-btn sop-btn-indigo" style="padding: 0.26rem 0.6rem; font-size: 0.73rem;">
                   <i class="ri-history-line"></i> Modal Auditoría
                 </button>
+                ${isAdmin && !isOrderDeliveredClosed && typeof window.refreshSingleOrderPickerStatus === 'function' ? `
+                  <button type="button" id="btn-refresh-picker-${orderData.id}" onclick="window.refreshSingleOrderPickerStatus('${orderData.id}')" class="sop-btn" style="padding: 0.26rem 0.55rem; font-size: 0.73rem;" title="Consultar estado más reciente en la base de datos del Picker">
+                    <i class="ri-refresh-line"></i> Refrescar Picker
+                  </button>
+                ` : ''}
                 ${isAdmin && !isOrderDeliveredClosed ? `
                   <button type="button" onclick="window.editWmsOrderPickingInfo('${orderData.id}')" class="sop-btn" style="padding: 0.26rem 0.55rem; font-size: 0.73rem;">
                     <i class="ri-edit-line"></i> Editar Picking
@@ -3966,11 +6368,17 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
               </div>
             </div>
 
-            <!-- 6 Cajas de Parámetros Operativos de Picking -->
+            <!-- Cajas de Parámetros Operativos de Picking -->
             <div class="sop-mini-grid">
               <div class="sop-mini-stat">
                 <span class="sop-mini-stat-label">Sucursal Asignada</span>
                 <span class="sop-mini-stat-val" style="color: var(--color-primary);">${escapeHtmlSafe(orderData.sucursal_pickeo || pickerData.sucursal || 'No asignada')}</span>
+              </div>
+              <div class="sop-mini-stat">
+                <span class="sop-mini-stat-label">Bodega Stock</span>
+                <span class="sop-mini-stat-val" ${isAdmin && !isOrderDeliveredClosed ? `onclick="window.openChangeStockWarehouseModal(['${orderData.id}'])" style="cursor: pointer; color: ${isStockWhOverridden ? '#059669' : 'var(--color-text-main)'}; display: inline-flex; align-items: center; gap: 0.25rem;" title="Clic para cambiar bodega de descuento de stock"` : ''}>
+                  ${escapeHtmlSafe(assignedStockWhName)}${isAdmin && !isOrderDeliveredClosed ? ' <i class="ri-pencil-line" style="font-size: 0.72rem; color: var(--color-primary);"></i>' : ''}
+                </span>
               </div>
               <div class="sop-mini-stat">
                 <span class="sop-mini-stat-label">Agenda de Preparación</span>
@@ -3992,6 +6400,12 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
                 <span class="sop-mini-stat-label">Fecha Procesamiento</span>
                 <span class="sop-mini-stat-val">${escapeHtmlSafe(orderData.fecha_procesamiento || 'Automática')}</span>
               </div>
+              ${orderData.picker_scanned_label ? `
+                <div class="sop-mini-stat">
+                  <span class="sop-mini-stat-label">Etiqueta Escaneada</span>
+                  <span class="sop-mini-stat-val" style="font-family: monospace; color: var(--color-primary);">${escapeHtmlSafe(orderData.picker_scanned_label)}</span>
+                </div>
+              ` : ''}
             </div>
 
             <!-- Línea de Tiempo de Eventos y Escaneos en Picker -->
@@ -4025,6 +6439,7 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
               <div class="sop-info-row">
                 <span class="sop-info-key"><i class="ri-instance-line" style="color: var(--color-primary);"></i> Canal / Plataforma</span>
                 <span class="sop-info-val">
+                  ${isAdmin && isRealShopifyOrder && typeof window.renderShopifyBidirBadgeHtml === 'function' ? window.renderShopifyBidirBadgeHtml(orderData.comercio) : ''}
                   <span style="background: ${platMeta.bg}; color: ${platMeta.color}; border: 1px solid ${platMeta.border}; padding: 0.12rem 0.5rem; border-radius: 6px; font-size: 0.76rem;">
                     <i class="${platMeta.icon}"></i> ${escapeHtmlSafe(platMeta.name)}
                   </span>
@@ -4036,7 +6451,20 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
               </div>
               <div class="sop-info-row">
                 <span class="sop-info-key"><i class="ri-store-3-line" style="color: var(--color-primary);"></i> Estado en Tienda Origen</span>
-                <span class="sop-info-val">${escapeHtmlSafe(origPlatStatus)}</span>
+                <span class="sop-info-val">
+                  ${(origPlatStatusObj && Array.isArray(origPlatStatusObj.details) && origPlatStatusObj.details.length > 0)
+                    ? origPlatStatusObj.details.map(d => `
+                        <span class="badge" style="background-color: ${d.color}15; color: ${d.color}; border: 1px solid ${d.color}33; font-size: 0.68rem; font-weight: 700; padding: 0.08rem 0.4rem; border-radius: 5px; text-transform: uppercase;">
+                          ${escapeHtmlSafe(d.label)}: ${escapeHtmlSafe(d.value)}
+                        </span>
+                      `).join('')
+                    : escapeHtmlSafe(typeof origPlatStatusObj === 'string' ? origPlatStatusObj : (orderData.status || 'Recibido'))}
+                  ${isAdmin && isRealShopifyOrder && typeof window.openShopifyStatusControlModal === 'function' ? `
+                    <button type="button" onclick="window.openShopifyStatusControlModal('${orderData.id}')" class="sop-btn sop-btn-emerald" style="padding: 0.14rem 0.48rem; font-size: 0.69rem;" title="Cambiar estado en Shopify o verificar estado en vivo">
+                      <i class="ri-shopping-bag-3-line"></i> Estado Shopify
+                    </button>
+                  ` : ''}
+                </span>
               </div>
               <div class="sop-info-row">
                 <span class="sop-info-key"><i class="ri-upload-cloud-2-line" style="color: var(--color-primary);"></i> Sincronización Fulfillment</span>
@@ -4046,6 +6474,14 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
                   </span>
                 </span>
               </div>
+              ${storeTagsSet.size > 0 ? `
+                <div class="sop-info-row">
+                  <span class="sop-info-key"><i class="ri-price-tag-3-line" style="color: var(--color-primary);"></i> Etiquetas Tienda (${storeTagsSet.size})</span>
+                  <span class="sop-info-val">
+                    ${Array.from(storeTagsSet).map(t => `<span style="background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; font-size: 0.68rem; font-weight: 600; padding: 0.08rem 0.4rem; border-radius: 5px; display: inline-flex; align-items: center; gap: 0.18rem;"><i class="ri-price-tag-3-line"></i> ${escapeHtmlSafe(t)}</span>`).join('')}
+                  </span>
+                </div>
+              ` : ''}
             </div>
 
             ${window.renderOrderManualCreatorHtml ? window.renderOrderManualCreatorHtml(orderData) : ''}
@@ -4178,24 +6614,42 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
 
             ${isAdmin ? `
               <!-- Botonera de Acciones de Integración y Logística (Solo Admin) -->
-              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.5rem; margin-top: 0.2rem;">
-                <button type="button" onclick="if (typeof window.openOrderShippingQuoteModal === 'function') window.openOrderShippingQuoteModal('${orderData.id}'); else if (typeof window.openOrderInClientCotizador === 'function') window.openOrderInClientCotizador('${orderData.id}');" class="sop-btn sop-btn-indigo" style="background: rgba(var(--color-primary-rgb), 0.12); color: var(--color-primary); border: 1px solid rgba(var(--color-primary-rgb), 0.35);">
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 0.5rem; margin-top: 0.2rem;">
+                ${canSendToAlpha ? `
+                  <button type="button" onclick="window.bulkCreateLightDataLabels(this, { customOrderIds: ['${orderData.id}'] })" class="sop-btn sop-btn-alpha">
+                    <i class="ri-barcode-box-line"></i> Enviar a Alpha
+                  </button>
+                ` : ''}
+                ${canCreateInEnviame ? `
+                  <button type="button" onclick="window.openCreateEnviameOrdersModal(['${orderData.id}'])" class="sop-btn sop-btn-enviame">
+                    <i class="ri-send-plane-2-line"></i> Crear en Envíame
+                  </button>
+                ` : ''}
+                <button type="button" onclick="if (typeof window.openOrderShippingQuoteModal === 'function') window.openOrderShippingQuoteModal('${orderData.id}'); else if (typeof window.openOrderInClientCotizador === 'function') window.openOrderInClientCotizador('${orderData.id}');" class="sop-btn sop-btn-indigo">
                   <i class="ri-calculator-line"></i> Cotizar Envío del Pedido
                 </button>
-                ${!isOrderDeliveredClosed ? `
+                ${!isOrderDeliveredClosed && !isRetiroCategory ? `
                   <button type="button" onclick="window.wmsCreateManifestFromSingleOrder('${orderData.id}')" class="sop-btn sop-btn-indigo">
                     <i class="ri-file-paper-2-line"></i> Crear Manifiesto
                   </button>
                 ` : ''}
-                <button type="button" onclick="window.openQuickBranchExchangeReceiptModal('${escapeHtmlSafe(orderData.external_order_number || orderData.id)}')" class="sop-btn sop-btn-purple">
+                <button type="button" onclick="window.openQuickBranchExchangeReceiptModal('${escJsAttr(orderData.external_order_number || orderData.id)}')" class="sop-btn sop-btn-purple">
                   <i class="ri-file-list-3-line"></i> Comprobante Cambio
                 </button>
+                ${isRealShopifyOrder && typeof window.openShopifyStatusControlModal === 'function' ? `
+                  <button type="button" onclick="window.openShopifyStatusControlModal('${orderData.id}')" class="sop-btn sop-btn-emerald">
+                    <i class="ri-shopping-bag-3-line"></i> Estado Shopify
+                  </button>
+                ` : ''}
                 ${(!isOrderDeliveredClosed && (orderData.external_platform === 'Shopify' || orderData.origen === 'Shopify' || orderData.raw_shopify_data)) ? `
                   <button type="button" id="btn-resync-shopify-${orderData.id}" onclick="window.resyncShopifyOrder('${orderData.id}')" class="sop-btn sop-btn-emerald">
                     <i class="ri-refresh-line"></i> Sync desde Shopify
                   </button>
                 ` : ''}
-                ${!isOrderDeliveredClosed ? `
+                ${!isOrderDeliveredClosed && !isRetiroCategory ? `
+                  <button type="button" onclick="window.bulkSyncLightDataTracking(this, ['${orderData.id}'])" class="sop-btn sop-btn-purple">
+                    <i class="ri-radar-line"></i> Sync LightData
+                  </button>
                   <button type="button" id="btn-resync-enviame-${orderData.id}" onclick="window.resyncEnviameOrder('${orderData.id}')" class="sop-btn sop-btn-amber">
                     <i class="ri-refresh-line"></i> Consultar Envíame
                   </button>
@@ -4243,8 +6697,24 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
 
       </div>
     `;
+    }
 
-    window._lastRenderedOrderPageHtml = appContent.innerHTML;
+    if (silentRefresh && prevScrollY > 0) {
+      window.scrollTo(0, prevScrollY);
+    }
+
+    window._lastRenderedOrderPageHtml = appContent.innerHTML.replace(
+      'class="single-order-page-wrap"',
+      'class="single-order-page-wrap sop-no-anim"'
+    );
+
+    // Montar Mapa Híbrido Gratuito (Leaflet + CartoDB / Fallback automático a Google Maps Embed)
+    const mapMountOpts = {
+      isRetiro: isRetiroCategory,
+      isDelivered: Boolean(trackingInfo.isDelivered || isOrderDeliveredClosed),
+      recipientName: displayName
+    };
+    mountOrderAddressMap(mapContainerId, orderData, mapMountOpts);
 
     if (isAdmin && typeof window.loadOrderAuditLogs === 'function') {
       window.loadOrderAuditLogs(orderData.id);
@@ -4260,6 +6730,7 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
       }
       if (!appContent.querySelector('.single-order-page-wrap') && window._lastRenderedOrderPageHtml) {
         appContent.innerHTML = window._lastRenderedOrderPageHtml;
+        mountOrderAddressMap(mapContainerId, orderData, mapMountOpts);
         if (isAdmin && typeof window.loadOrderAuditLogs === 'function') {
           window.loadOrderAuditLogs(orderData.id);
         }
@@ -4275,13 +6746,19 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
 
   } catch (err) {
     console.error('[SingleOrderPage] Error al renderizar página de pedido:', err);
-    appContent.innerHTML = `
-      <div class="card" style="padding: 2rem; text-align: center; max-width: 580px; margin: 2rem auto;">
-        <i class="ri-error-warning-line" style="font-size: 2.5rem; color: #ef4444; display: block; margin-bottom: 0.5rem;"></i>
-        <h3 style="margin: 0 0 0.4rem 0;">Error al cargar el pedido</h3>
-        <p style="color: var(--color-text-muted); font-size: 0.85rem;">${escapeHtmlSafe(err.message || String(err))}</p>
-      </div>
-    `;
+    if (renderSeq === _sopRenderSeq) {
+      appContent.innerHTML = `
+        <div class="card" style="padding: 2rem; text-align: center; max-width: 580px; margin: 2rem auto;">
+          <i class="ri-error-warning-line" style="font-size: 2.5rem; color: #ef4444; display: block; margin-bottom: 0.5rem;"></i>
+          <h3 style="margin: 0 0 0.4rem 0;">Error al cargar el pedido</h3>
+          <p style="color: var(--color-text-muted); font-size: 0.85rem;">${escapeHtmlSafe(err.message || String(err))}</p>
+        </div>
+      `;
+    }
+  } finally {
+    if (renderSeq === _sopRenderSeq) {
+      _sopIsHydrating = false;
+    }
   }
 };
 
@@ -4316,7 +6793,10 @@ function initOrderSearchAndPageModule() {
     if (nav && (window._activeSingleOrderPageId || window._suppressDashboardForOrderPage)) {
       window._suppressDashboardForOrderPage = false;
       window._activeSingleOrderPageId = null;
+      window._activeSingleOrderPageData = null;
       window._lastRenderedOrderPageHtml = null;
+      _sopIsHydrating = false;
+      _sopRenderSeq++;
       if (typeof window._originalApplyWmsFiltersAndRender === 'function') {
         window.applyWmsFiltersAndRender = window._originalApplyWmsFiltersAndRender;
       }
@@ -4324,6 +6804,18 @@ function initOrderSearchAndPageModule() {
         window._orderPageGuardObserver.disconnect();
         window._orderPageGuardObserver = null;
       }
+      if (_sopPendingRefreshTimer) {
+        clearInterval(_sopPendingRefreshTimer);
+        _sopPendingRefreshTimer = null;
+      }
+      if (_sopRefreshDebounceTimer) {
+        clearTimeout(_sopRefreshDebounceTimer);
+        _sopRefreshDebounceTimer = null;
+      }
+      if (typeof window.closeAllSopDropdowns === 'function') {
+        window.closeAllSopDropdowns();
+      }
+      destroyOrderAddressMap();
       const url = new URL(window.location.href);
       const rawHash = (url.hash || '').replace(/^#/, '');
       const hasOrderHash = /^(?:order|pedido)=/i.test(rawHash);
