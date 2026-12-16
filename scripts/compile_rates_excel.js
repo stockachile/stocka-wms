@@ -7,6 +7,7 @@ const FILE_PATH = path.join(__dirname, '..', 'downloads', 'tarifas_actuales.xlsx
 const OUTPUT_FILE = path.join(__dirname, '..', 'js', 'shipping_rates.js');
 
 const BRACKETS = ['0-1', '1-3', '3-6', '6-9', '9-12', '12-15', '15-18'];
+const EXACT_KG_STEPS = [0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 25, 30];
 const COURIER_SHEETS = {
   starken: 'SKN-NOR',
   chilexpress: 'CHX-ND',
@@ -99,6 +100,16 @@ function main() {
       }
     });
 
+    // Mapear cabeceras exactas por kilo (Hasta X Kilos) para cotización precisa por peso volumétrico
+    const exactKgIndices = {};
+    EXACT_KG_STEPS.forEach(kg => {
+      const targetHeader = `hasta ${kg} kilos`;
+      const idx = headers.findIndex(h => h.toLowerCase() === targetHeader);
+      if (idx !== -1) {
+        exactKgIndices[String(kg)] = idx;
+      }
+    });
+
     // Procesar filas de datos
     for (let i = headerRowIdx + 1; i < rows.length; i++) {
       const row = rows[i];
@@ -124,7 +135,12 @@ function main() {
             bluexpress: null,
             stocka: null
           },
-          rates: {}
+          rates: {},
+          kg_rates: {
+            starken: {},
+            chilexpress: {},
+            bluexpress: {}
+          }
         };
         BRACKETS.forEach(b => {
           ratesDb[key].rates[b] = {
@@ -150,6 +166,18 @@ function main() {
           }
         }
       });
+
+      // Guardar precios exactos por kilo para couriers de Envíame (starken, chilexpress, bluexpress)
+      if (ratesDb[key].kg_rates && ratesDb[key].kg_rates[courierId]) {
+        Object.entries(exactKgIndices).forEach(([kgKey, idx]) => {
+          if (idx < row.length) {
+            const price = parseIntSafe(row[idx]);
+            if (price !== null && price > 0) {
+              ratesDb[key].kg_rates[courierId][kgKey] = price;
+            }
+          }
+        });
+      }
     }
   });
 
