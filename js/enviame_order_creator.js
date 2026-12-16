@@ -11,6 +11,7 @@
 import { supabase } from './supabase.js';
 
 const EDGE_FUNCTION_URL = 'https://ejtjfaucnxbikrwjwwdu.supabase.co/functions/v1/create-enviame-order';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVqdGpmYXVjbnhiaWtyd2p3d2R1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk4MzExODUsImV4cCI6MjA5NTQwNzE4NX0.cnuyxOpbqr-182Q3MJFJu0prtFSvwk1RgbiVBhjYUak';
 
 const CARRIER_META = {
   SKN: { code: 'SKN', rateKey: 'starken', name: 'STARKEN', label: 'Starken', service: 'normal', color: '#16a34a' },
@@ -523,22 +524,78 @@ function injectModalStyles() {
   document.head.appendChild(style);
 }
 
-async function verifyAdminSession() {
-  const { data: { session } } = await supabase.auth.getSession();
+async function getFreshAccessToken(forceRefresh = false) {
+  let session = null;
+  try {
+    const { data } = await supabase.auth.getSession();
+    session = data?.session || null;
+  } catch (e) {
+    console.warn('[enviame_order_creator] Error leyendo sesión:', e);
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const isExpiringSoon = !session || !session.access_token || (session.expires_at && (session.expires_at - nowSec < 180));
+
+  if (forceRefresh || isExpiringSoon) {
+    try {
+      const { data: refreshed, error: refErr } = await supabase.auth.refreshSession();
+      if (!refErr && refreshed?.session?.access_token) {
+        session = refreshed.session;
+      }
+    } catch (refEx) {
+      console.warn('[enviame_order_creator] Error renovando sesión:', refEx);
+    }
+  }
+
   if (!session || !session.access_token || !session.user) {
     throw new Error('Tu sesión expiró. Recarga la página e inicia sesión nuevamente.');
   }
+  return session;
+}
+
+async function verifyAdminSession() {
+  const session = await getFreshAccessToken(false);
   const { data: profile, error } = await supabase
     .from('profiles')
-    .select('role')
+    .select('role, comercio')
     .eq('id', session.user.id)
     .maybeSingle();
 
   const role = String(profile?.role || '').trim().toLowerCase();
-  if (error || !profile || !['admin', 'all', 'superadmin'].includes(role)) {
+  const com = String(profile?.comercio || '').trim().toLowerCase();
+  if (error || !profile || (!['admin', 'all', 'superadmin'].includes(role) && com !== 'all')) {
     throw new Error('Acceso restringido: esta función está disponible solo para Administradores.');
   }
-  return session.access_token;
+  // Releer sesión fresca por si la consulta a profiles disparó una renovación interna
+  const freshSession = await getFreshAccessToken(false);
+  return freshSession.access_token;
+}
+
+async function callCreateEnviameEdge(payloadBody) {
+  const doCall = async (token) => {
+    const res = await fetch(EDGE_FUNCTION_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`,
+        'apikey': SUPABASE_ANON_KEY
+      },
+      body: JSON.stringify(payloadBody)
+    });
+    const json = await res.json().catch(() => ({}));
+    return { res, json };
+  };
+
+  let session = await getFreshAccessToken(false);
+  let { res, json } = await doCall(session.access_token);
+
+  if (res.status === 401) {
+    console.warn('[enviame_order_creator] HTTP 401 recibido; renovando sesión y reintentando...');
+    session = await getFreshAccessToken(true);
+    ({ res, json } = await doCall(session.access_token));
+  }
+
+  return { res, json, accessToken: session.access_token };
 }
 
 /**
@@ -620,22 +677,18 @@ window.openCreateEnviameOrdersModal = async function(explicitOrderIds = null) {
     const uniqueComercios = [...new Set(fetchedOrders.map(o => String(o.comercio || '').trim().toUpperCase()).filter(Boolean))];
     let companiesMeta = {};
     try {
-      const inspRes = await fetch(EDGE_FUNCTION_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${accessToken}`
-        },
-        body: JSON.stringify({ action: 'inspect_companies', comercios: uniqueComercios })
+      const { res: inspRes, json: inspJson, accessToken: freshToken } = await callCreateEnviameEdge({
+        action: 'inspect_companies',
+        comercios: uniqueComercios
       });
-      const inspJson = await inspRes.json().catch(() => ({}));
+      if (freshToken) accessToken = freshToken;
       if (inspRes.ok && inspJson.success && inspJson.companies) {
         companiesMeta = inspJson.companies;
       } else if (inspRes.status === 401 || inspRes.status === 403) {
         throw new Error(inspJson.error || 'Sin permisos de administrador en el servidor.');
       }
     } catch (inspErr) {
-      if (/administrador|autorizado|denegado/i.test(String(inspErr.message || ''))) throw inspErr;
+      if (/administrador|autorizado|denegado|sesi[oó]n/i.test(String(inspErr.message || ''))) throw inspErr;
       console.warn('[enviame_order_creator] Preflight inspect_companies falló, continuando con datos locales:', inspErr);
     }
 
@@ -1231,15 +1284,11 @@ async function executeBatchCreation(overlay, state) {
     });
 
     try {
-      const res = await fetch(EDGE_FUNCTION_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${state.accessToken}`
-        },
-        body: JSON.stringify({ action: 'create_batch', items: itemsPayload })
+      const { res, json, accessToken: freshToken } = await callCreateEnviameEdge({
+        action: 'create_batch',
+        items: itemsPayload
       });
-      const json = await res.json().catch(() => ({}));
+      if (freshToken) state.accessToken = freshToken;
       if (!res.ok || !json.success) {
         throw new Error(json.error || `Error HTTP ${res.status}`);
       }

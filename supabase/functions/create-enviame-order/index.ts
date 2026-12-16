@@ -1,11 +1,14 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
 
-const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-const MASTER_ENVIAME_KEY = Deno.env.get("ENVIAME_API_KEY") ?? "";
+const supabaseUrl = (Deno.env.get("SUPABASE_URL") ?? "").trim();
+const supabaseServiceKey = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "").trim();
+const supabaseAnonKey = (Deno.env.get("SUPABASE_ANON_KEY") ?? "").trim();
+const MASTER_ENVIAME_KEY = (Deno.env.get("ENVIAME_API_KEY") ?? "").trim();
 
-const supabase = createClient(supabaseUrl, supabaseServiceKey);
+const supabase = createClient(supabaseUrl, supabaseServiceKey, {
+  auth: { persistSession: false, autoRefreshToken: false },
+});
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -329,22 +332,61 @@ serve(async (req) => {
     const token = authHeader.replace(/^Bearer\s+/i, "").trim();
     let isAdmin = false;
 
-    if (supabaseServiceKey && token === supabaseServiceKey.trim()) {
+    if (supabaseServiceKey && token === supabaseServiceKey) {
       isAdmin = true;
     } else {
-      const { data: { user }, error: authErr } = await supabase.auth.getUser(token);
-      if (authErr || !user) {
-        return jsonResponse({ success: false, error: "No autorizado: token inválido o expirado." }, 401);
+      let verifiedUser: any = null;
+      let lastAuthError = "";
+
+      // 1A. Validación estándar vía SDK
+      try {
+        const { data: { user }, error: authErr } = await supabase.auth.getUser(token);
+        if (!authErr && user) {
+          verifiedUser = user;
+        } else if (authErr) {
+          lastAuthError = authErr.message || "getUser error";
+        }
+      } catch (e: any) {
+        lastAuthError = e?.message || "getUser exception";
+      }
+
+      // 1B. Respaldo directo a GoTrue /auth/v1/user usando apikey pública/anon (evita incompatibilidad de formato sb_secret con SDK 2.39)
+      if (!verifiedUser && supabaseUrl) {
+        const apiKeyForAuth = (req.headers.get("apikey") || supabaseAnonKey || supabaseServiceKey).trim();
+        try {
+          const authRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
+            method: "GET",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              ...(apiKeyForAuth ? { apikey: apiKeyForAuth } : {}),
+            },
+          });
+          if (authRes.ok) {
+            const uJson = await authRes.json().catch(() => null);
+            if (uJson && uJson.id) verifiedUser = uJson;
+          } else {
+            const errTxt = await authRes.text().catch(() => "");
+            lastAuthError = `HTTP ${authRes.status}: ${errTxt.slice(0, 140)}`;
+          }
+        } catch (e: any) {
+          lastAuthError = e?.message || "auth fetch exception";
+        }
+      }
+
+      if (!verifiedUser || !verifiedUser.id) {
+        console.warn("[create-enviame-order] Token rechazado:", lastAuthError);
+        return jsonResponse({ success: false, error: "No autorizado: token inválido o expirado.", details: lastAuthError }, 401);
       }
 
       const { data: profile, error: profErr } = await supabase
         .from("profiles")
-        .select("role")
-        .eq("id", user.id)
+        .select("role, comercio")
+        .eq("id", verifiedUser.id)
         .maybeSingle();
 
       const roleNorm = String(profile?.role || "").trim().toLowerCase();
-      if (!profErr && profile && (roleNorm === "admin" || roleNorm === "all" || roleNorm === "superadmin")) {
+      const comNorm = String(profile?.comercio || "").trim().toLowerCase();
+      if (!profErr && profile && (roleNorm === "admin" || roleNorm === "all" || roleNorm === "superadmin" || comNorm === "all")) {
         isAdmin = true;
       }
     }
