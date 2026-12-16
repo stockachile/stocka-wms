@@ -569,7 +569,7 @@ async function syncOrders(integration, headers, warehouseId) {
 
       const { data: existingOrder } = await supabase
         .from('orders')
-        .select('id, external_order_number, external_platform, origen, created_at, status, estado_wms, operador, tracking_number, fecha_procesamiento, stock_descontado, raw_jumpseller_data, total_value, sku, item, cantidad, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement')
+        .select('id, external_order_number, external_platform, origen, created_at, status, estado_wms, operador, categoria_entrega, tracking_number, fecha_procesamiento, stock_descontado, raw_jumpseller_data, total_value, sku, item, cantidad, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement')
         .eq('comercio', integration.comercio)
         .in('external_order_number', candidateNumbers)
         .in('external_platform', ['Jumpseller', 'Manual'])
@@ -727,13 +727,22 @@ async function syncOrders(integration, headers, warehouseId) {
         const wasCancelledInWms =
           (existingOrder.status || '').toLowerCase() === 'cancelado' ||
           currentWmsState === 'cancelado';
-        const lastRecordedJsStatus = String(existingRaw.status || '').toLowerCase().trim();
-        const wasSystemPaymentCancelInJs = ['canceled', 'cancelled', 'cancelado', 'abandoned', 'abandonado', 'pending payment', 'pending_payment', 'open'].includes(lastRecordedJsStatus);
+        const lastRecordedJsStatus = String(existingRaw.status_enum || existingRaw.status || '').toLowerCase().trim();
+        const lastRecordedJsLabel = String(existingRaw.status || '').toLowerCase().trim();
+        const jsSystemCancelStatuses = ['canceled', 'cancelled', 'cancelado', 'abandoned', 'abandonado', 'pending payment', 'pending_payment', 'pago pendiente', 'open', 'abierto'];
+        const wasSystemPaymentCancelInJs =
+          jsSystemCancelStatuses.includes(lastRecordedJsStatus) ||
+          jsSystemCancelStatuses.includes(lastRecordedJsLabel);
         const wasCancelledByUserInWms =
           existingRaw.wms_manually_cancelled === true ||
-          (wasCancelledInWms && Boolean(lastRecordedJsStatus) && !wasSystemPaymentCancelInJs);
+          (wasCancelledInWms && Boolean(lastRecordedJsStatus || lastRecordedJsLabel) && !wasSystemPaymentCancelInJs);
+        const normalizedOperador = String(existingOrder.operador || '').trim().toUpperCase();
+        const isAutoRetiroOperador =
+          String(existingOrder.categoria_entrega || '').trim().toUpperCase() === 'RETIRO' &&
+          (!normalizedOperador || normalizedOperador.startsWith('SUCURSAL') || normalizedOperador === 'RETIRO');
+        const hasManualOperador = Boolean(normalizedOperador) && !isAutoRetiroOperador;
         const wasManuallyProcessedInWms =
-          Boolean(existingOrder.operador) ||
+          hasManualOperador ||
           Boolean(existingOrder.tracking_number) ||
           Boolean(existingOrder.fecha_procesamiento) ||
           Boolean(existingOrder.stock_descontado) ||
@@ -759,6 +768,7 @@ async function syncOrders(integration, headers, warehouseId) {
         orderDataToUpdate.raw_jumpseller_data = {
           ...o,
           ...(wasCancelledByUserInWms ? { wms_manually_cancelled: true } : {}),
+          ...(wasCancelledByUserInWms && existingRaw.wms_cancelled_at ? { wms_cancelled_at: existingRaw.wms_cancelled_at } : {}),
           ...(isWmsItemsEdited ? { wms_items_edited: true } : {}),
           ...(isWmsShippingEdited ? { wms_shipping_edited: true } : {}),
           ...((existingRaw.wms_custom_edited || isWmsItemsEdited || isWmsShippingEdited) ? { wms_custom_edited: true } : {})

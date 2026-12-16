@@ -312,7 +312,7 @@ async function runIntegrationsGuardian() {
       if (storeActiveOrders72h.length > 0) {
         const { data: wmsOrders } = await supabase
           .from('orders')
-          .select('id, external_order_number, status, estado_wms, operador, tracking_number, fecha_procesamiento, stock_descontado, raw_woocommerce_data, raw_jumpseller_data, raw_shopify_data')
+          .select('id, external_order_number, status, estado_wms, operador, categoria_entrega, tracking_number, fecha_procesamiento, stock_descontado, raw_woocommerce_data, raw_jumpseller_data, raw_shopify_data')
           .eq('comercio', comercio)
           .gte('created_at', new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString());
 
@@ -351,13 +351,21 @@ async function runIntegrationsGuardian() {
               String(matchedWmsOrder.status || '').toLowerCase() === 'cancelado' ||
               currentWmsState === 'cancelado';
             const existingRaw = matchedWmsOrder.raw_woocommerce_data || matchedWmsOrder.raw_jumpseller_data || matchedWmsOrder.raw_shopify_data || {};
-            const lastRecordedStoreStatus = String(existingRaw.status || '').toLowerCase().trim();
+            const lastRecordedStoreStatus = String(existingRaw.status_enum || existingRaw.status || '').toLowerCase().trim();
+            const lastRecordedStoreLabel = String(existingRaw.status || '').toLowerCase().trim();
+            const jsSystemCancelStatuses = ['canceled', 'cancelled', 'cancelado', 'abandoned', 'abandonado', 'pending payment', 'pending_payment', 'pago pendiente', 'open', 'abierto'];
             const wasSystemPaymentCancelInStore =
-              (platform === 'WooCommerce' && ['failed', 'cancelled', 'pending', 'on-hold', 'trash', 'checkout-draft'].includes(lastRecordedStoreStatus)) ||
-              (platform === 'Jumpseller' && ['canceled', 'cancelled', 'cancelado', 'abandoned', 'abandonado', 'pending payment', 'pending_payment', 'open'].includes(lastRecordedStoreStatus));
+              (platform === 'WooCommerce' && ['failed', 'cancelled', 'pending', 'on-hold', 'trash', 'checkout-draft'].includes(lastRecordedStoreLabel)) ||
+              (platform === 'Jumpseller' && (jsSystemCancelStatuses.includes(lastRecordedStoreStatus) || jsSystemCancelStatuses.includes(lastRecordedStoreLabel)));
+
+            const normalizedOperador = String(matchedWmsOrder.operador || '').trim().toUpperCase();
+            const isAutoRetiroOperador =
+              String(matchedWmsOrder.categoria_entrega || '').trim().toUpperCase() === 'RETIRO' &&
+              (!normalizedOperador || normalizedOperador.startsWith('SUCURSAL') || normalizedOperador === 'RETIRO');
+            const hasManualOperador = Boolean(normalizedOperador) && !isAutoRetiroOperador;
 
             const wasManuallyProcessed =
-              Boolean(matchedWmsOrder.operador) ||
+              hasManualOperador ||
               Boolean(matchedWmsOrder.tracking_number) ||
               Boolean(matchedWmsOrder.fecha_procesamiento) ||
               Boolean(matchedWmsOrder.stock_descontado) ||

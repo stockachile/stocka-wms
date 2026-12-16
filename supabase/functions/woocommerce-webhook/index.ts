@@ -1393,8 +1393,13 @@ async function handleWooOrderUpdate(merchantId: string, comercio: string, order:
   const wasCancelledByUserInWms =
     existingRaw.wms_manually_cancelled === true ||
     (wasCancelledInWms && Boolean(lastRecordedWooStatus) && !wasSystemPaymentCancelInWoo);
+  const normalizedOperador = String((existingOrder as any).operador || "").trim().toUpperCase();
+  const isAutoRetiroOperador =
+    String((existingOrder as any).categoria_entrega || "").trim().toUpperCase() === "RETIRO" &&
+    (!normalizedOperador || normalizedOperador.startsWith("SUCURSAL") || normalizedOperador === "RETIRO");
+  const hasManualOperador = Boolean(normalizedOperador) && !isAutoRetiroOperador;
   const wasManuallyProcessedInWms =
-    Boolean((existingOrder as any).operador) ||
+    hasManualOperador ||
     Boolean((existingOrder as any).tracking_number) ||
     Boolean((existingOrder as any).fecha_procesamiento) ||
     Boolean((existingOrder as any).stock_descontado) ||
@@ -1412,6 +1417,7 @@ async function handleWooOrderUpdate(merchantId: string, comercio: string, order:
       ...(existingRaw.internal_notes ? { internal_notes: existingRaw.internal_notes } : {}),
       ...(existingRaw.wms_on_hold ? { wms_on_hold: existingRaw.wms_on_hold } : {}),
       ...(wasCancelledByUserInWms ? { wms_manually_cancelled: true } : {}),
+      ...(wasCancelledByUserInWms && existingRaw.wms_cancelled_at ? { wms_cancelled_at: existingRaw.wms_cancelled_at } : {}),
       ...(isWmsItemsEdited ? { wms_items_edited: true } : {}),
       ...(isWmsShippingEdited ? { wms_shipping_edited: true } : {}),
       ...((existingRaw.wms_custom_edited || isWmsItemsEdited || isWmsShippingEdited) ? { wms_custom_edited: true } : {})

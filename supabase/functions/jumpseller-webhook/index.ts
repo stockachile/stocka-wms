@@ -356,13 +356,23 @@ async function handleOrderSave(merchantId: string, comercio: string, order: any)
     console.error('⚠️ Error al cargar equivalencias de SKU:', err.message);
   }
 
-  // Verificar si existe el pedido (tolerante a cambios de prefijo)
+  // Verificar si existe el pedido (tolerante a cambios de prefijo o ingreso manual)
+  const rawIdStr = String(order.id);
+  const candidateNumbers = [...new Set([
+    orderNumber,
+    finalOrderNumber,
+    rawIdStr,
+    `#${rawIdStr}`,
+    ...(prefix ? [`${prefix}${rawIdStr}`, `${prefix}#${rawIdStr}`] : [])
+  ])];
+
   const { data: existingOrder } = await supabase
     .from('orders')
-    .select('id, external_order_number, status, estado_wms, tracking_number, categoria_entrega, raw_jumpseller_data, total_value, sku, item, cantidad, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement')
+    .select('id, external_order_number, external_platform, origen, created_at, status, estado_wms, operador, tracking_number, categoria_entrega, fecha_procesamiento, stock_descontado, raw_jumpseller_data, total_value, sku, item, cantidad, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement')
     .eq('comercio', comercio)
-    .in('external_order_number', [orderNumber, finalOrderNumber])
-    .eq('external_platform', 'Jumpseller')
+    .in('external_order_number', candidateNumbers)
+    .in('external_platform', ['Jumpseller', 'Manual'])
+    .limit(1)
     .maybeSingle();
 
   // Calcular ítems de la orden
@@ -478,10 +488,23 @@ async function handleOrderSave(merchantId: string, comercio: string, order: any)
   let shouldInsertItems = false;
 
   if (existingOrder) {
+    if (existingOrder.estado_wms === 'Entregado') {
+      console.log(`Pedido ${finalOrderNumber} ya está en estado inmutable 'Entregado'. Omitiendo actualización desde Jumpseller.`);
+      return;
+    }
+
     const existingRaw = (existingOrder as any).raw_jumpseller_data || {};
     const isWmsItemsEdited = (existingOrder as any).wms_items_edited === true || existingRaw.wms_items_edited === true;
     const isWmsShippingEdited = (existingOrder as any).wms_shipping_edited === true || existingRaw.wms_shipping_edited === true;
     const orderDataToUpdate = { ...orderData };
+
+    // Si el pedido fue ingresado previamente con otro formato de número (ej. Manual), preservar su numeración y fecha
+    if (existingOrder.external_order_number && existingOrder.external_order_number !== finalOrderNumber) {
+      orderDataToUpdate.external_order_number = existingOrder.external_order_number;
+      orderDataToUpdate.external_platform = (existingOrder as any).external_platform || 'Jumpseller';
+      orderDataToUpdate.origen = (existingOrder as any).origen || 'Jumpseller';
+      orderDataToUpdate.created_at = (existingOrder as any).created_at;
+    }
 
     if (isWmsItemsEdited) {
       delete orderDataToUpdate.sku;
@@ -499,8 +522,46 @@ async function handleOrderSave(merchantId: string, comercio: string, order: any)
       delete orderDataToUpdate.shipping_complement;
     }
 
+    const currentWmsState = (existingOrder.estado_wms || 'En procesamiento').trim().toLowerCase();
+    const estadosWmsProtegidos = ['en preparación', 'pickeado', 'listo para retiro', 'despachado', 'incidencia', 'entregado', 'retirado', 'archivado'];
+    const wasCancelledInWms =
+      (existingOrder.status || '').toLowerCase() === 'cancelado' ||
+      currentWmsState === 'cancelado';
+    const lastRecordedJsStatus = String(existingRaw.status_enum || existingRaw.status || '').toLowerCase().trim();
+    const lastRecordedJsLabel = String(existingRaw.status || '').toLowerCase().trim();
+    const jsSystemCancelStatuses = ['canceled', 'cancelled', 'cancelado', 'abandoned', 'abandonado', 'pending payment', 'pending_payment', 'pago pendiente', 'open', 'abierto'];
+    const wasSystemPaymentCancelInJs =
+      jsSystemCancelStatuses.includes(lastRecordedJsStatus) ||
+      jsSystemCancelStatuses.includes(lastRecordedJsLabel);
+    const wasCancelledByUserInWms =
+      existingRaw.wms_manually_cancelled === true ||
+      (wasCancelledInWms && Boolean(lastRecordedJsStatus || lastRecordedJsLabel) && !wasSystemPaymentCancelInJs);
+    const normalizedOperador = String((existingOrder as any).operador || '').trim().toUpperCase();
+    const isAutoRetiroOperador =
+      String((existingOrder as any).categoria_entrega || '').trim().toUpperCase() === 'RETIRO' &&
+      (!normalizedOperador || normalizedOperador.startsWith('SUCURSAL') || normalizedOperador === 'RETIRO');
+    const hasManualOperador = Boolean(normalizedOperador) && !isAutoRetiroOperador;
+    const wasManuallyProcessedInWms =
+      hasManualOperador ||
+      Boolean((existingOrder as any).tracking_number) ||
+      Boolean((existingOrder as any).fecha_procesamiento) ||
+      Boolean((existingOrder as any).stock_descontado) ||
+      wasCancelledByUserInWms;
+
+    let wasReactivated = false;
+    if (!isCancelled && isActive && isPaid && wasCancelledInWms && !wasManuallyProcessedInWms && !estadosWmsProtegidos.includes(currentWmsState)) {
+      orderDataToUpdate.status = 'para procesar';
+      orderDataToUpdate.estado_wms = 'En procesamiento';
+      existingOrder.status = 'para procesar';
+      existingOrder.estado_wms = 'En procesamiento';
+      wasReactivated = true;
+      console.log(`🔄 [Jumpseller Webhook] Pedido ${finalOrderNumber} reactivado automáticamente en WMS tras cambiar de '${existingRaw.status || 'N/A'}' a '${statusName}' en Jumpseller.`);
+    }
+
     orderDataToUpdate.raw_jumpseller_data = {
       ...order,
+      ...(wasCancelledByUserInWms ? { wms_manually_cancelled: true } : {}),
+      ...(wasCancelledByUserInWms && existingRaw.wms_cancelled_at ? { wms_cancelled_at: existingRaw.wms_cancelled_at } : {}),
       ...(isWmsItemsEdited ? { wms_items_edited: true } : {}),
       ...(isWmsShippingEdited ? { wms_shipping_edited: true } : {}),
       ...((existingRaw.wms_custom_edited || isWmsItemsEdited || isWmsShippingEdited) ? { wms_custom_edited: true } : {})
@@ -508,6 +569,11 @@ async function handleOrderSave(merchantId: string, comercio: string, order: any)
 
     // Si ya existe, actualizamos cabecera
     await supabase.from('orders').update(orderDataToUpdate).eq('id', existingOrder.id);
+    if (wasReactivated) {
+      try {
+        await supabase.rpc('recalculate_committed_stock');
+      } catch (_e) {}
+    }
     localOrderId = existingOrder.id;
 
     // Disparo reactivo a Envíame si Jumpseller marca despacho y el pedido WMS aún no tiene tracking
@@ -762,7 +828,7 @@ async function handleOrderCancel(merchantId: string, comercio: string, order: an
 
   const { data: existingOrder } = await supabase
     .from('orders')
-    .select('id, status, estado_wms')
+    .select('id, status, estado_wms, raw_jumpseller_data')
     .eq('comercio', comercio)
     .in('external_order_number', candidateNumbers)
     .in('external_platform', ['Jumpseller', 'Manual'])
@@ -774,11 +840,17 @@ async function handleOrderCancel(merchantId: string, comercio: string, order: an
     return;
   }
 
+  if (existingOrder.estado_wms === 'Entregado') {
+    console.log(`Pedido ${orderNumber} ya está en estado inmutable 'Entregado'. Omitiendo cancelación desde Jumpseller.`);
+    return;
+  }
+
   // Si está en estado crítico en WMS, emitir alerta en lugar de cancelar a ciegas
   const wmsStatus = existingOrder.estado_wms || 'En procesamiento';
-  const estadosCriticos = ['En preparación', 'Pickeado', 'Listo para retiro', 'Despachado', 'Incidencia'];
+  const estadosCriticosAlerta = ['En preparación', 'Pickeado', 'Listo para retiro', 'Despachado', 'Incidencia'];
+  const estadosWmsProtegidos = ['En preparación', 'Pickeado', 'Listo para retiro', 'Despachado', 'Incidencia', 'Entregado', 'Retirado', 'Archivado'];
 
-  if (estadosCriticos.includes(wmsStatus)) {
+  if (estadosCriticosAlerta.includes(wmsStatus)) {
     await supabase.from("order_alerts").insert([{
       merchant_id: merchantId,
       order_id: existingOrder.id,
@@ -788,9 +860,22 @@ async function handleOrderCancel(merchantId: string, comercio: string, order: an
     console.log(`Alerta de cancelación emitida para pedido en WMS: ${orderNumber}`);
   }
 
-  // De todos modos, actualizamos el estado del pedido a cancelado en la BD
-  const updatePayload: Record<string, any> = { status: 'cancelado', raw_jumpseller_data: order };
-  if (!estadosCriticos.includes(wmsStatus)) {
+  const existingRaw = (existingOrder as any).raw_jumpseller_data || {};
+  const wasAlreadyCancelled = (existingOrder.status || '').toLowerCase() === 'cancelado';
+
+  // De todos modos, actualizamos el estado del pedido a cancelado en la BD preservando flags WMS
+  const updatePayload: Record<string, any> = {
+    status: 'cancelado',
+    raw_jumpseller_data: {
+      ...order,
+      ...(existingRaw.wms_manually_cancelled ? { wms_manually_cancelled: true } : {}),
+      ...(existingRaw.wms_cancelled_at ? { wms_cancelled_at: existingRaw.wms_cancelled_at } : {}),
+      ...(existingRaw.wms_items_edited ? { wms_items_edited: true } : {}),
+      ...(existingRaw.wms_shipping_edited ? { wms_shipping_edited: true } : {}),
+      ...(existingRaw.wms_custom_edited ? { wms_custom_edited: true } : {})
+    }
+  };
+  if (!estadosWmsProtegidos.includes(wmsStatus)) {
     updatePayload.estado_wms = 'Cancelado';
   }
 
@@ -798,7 +883,13 @@ async function handleOrderCancel(merchantId: string, comercio: string, order: an
     .from('orders')
     .update(updatePayload)
     .eq('id', existingOrder.id);
-  
+
+  if (!wasAlreadyCancelled) {
+    try {
+      await supabase.rpc('recalculate_committed_stock');
+    } catch (_e) {}
+  }
+
   console.log(`Pedido ${orderNumber} marcado como cancelado.`);
 }
 

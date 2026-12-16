@@ -580,7 +580,7 @@ async function syncOrders(integration, baseUrl, headers, warehouseId) {
       // Verificar si el pedido ya existe en el WMS
       let { data: existingOrder } = await supabase
         .from('orders')
-        .select('id, external_order_number, status, estado_wms, operador, tracking_number, fecha_procesamiento, stock_descontado, raw_woocommerce_data, total_value, sku, item, cantidad, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement')
+        .select('id, external_order_number, status, estado_wms, operador, categoria_entrega, tracking_number, fecha_procesamiento, stock_descontado, raw_woocommerce_data, total_value, sku, item, cantidad, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement')
         .eq('comercio', integration.comercio)
         .eq('external_order_number', finalOrderNumber)
         .maybeSingle();
@@ -593,7 +593,7 @@ async function syncOrders(integration, baseUrl, headers, warehouseId) {
         const baseCollisionPrefix = `${finalOrderNumber}-R`;
         const { data: collisionCandidates } = await supabase
           .from('orders')
-          .select('id, external_order_number, status, estado_wms, operador, tracking_number, fecha_procesamiento, stock_descontado, raw_woocommerce_data, total_value, sku, item, cantidad, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement')
+          .select('id, external_order_number, status, estado_wms, operador, categoria_entrega, tracking_number, fecha_procesamiento, stock_descontado, raw_woocommerce_data, total_value, sku, item, cantidad, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement')
           .eq('comercio', integration.comercio)
           .ilike('external_order_number', `${baseCollisionPrefix}%`);
 
@@ -700,8 +700,13 @@ async function syncOrders(integration, baseUrl, headers, warehouseId) {
         const wasCancelledByUserInWms =
           existingRaw.wms_manually_cancelled === true ||
           (wasCancelledInWms && Boolean(lastRecordedWooStatus) && !wasSystemPaymentCancelInWoo);
+        const normalizedOperador = String(existingOrder.operador || '').trim().toUpperCase();
+        const isAutoRetiroOperador =
+          String(existingOrder.categoria_entrega || '').trim().toUpperCase() === 'RETIRO' &&
+          (!normalizedOperador || normalizedOperador.startsWith('SUCURSAL') || normalizedOperador === 'RETIRO');
+        const hasManualOperador = Boolean(normalizedOperador) && !isAutoRetiroOperador;
         const wasManuallyProcessedInWms =
-          Boolean(existingOrder.operador) ||
+          hasManualOperador ||
           Boolean(existingOrder.tracking_number) ||
           Boolean(existingOrder.fecha_procesamiento) ||
           Boolean(existingOrder.stock_descontado) ||
@@ -737,6 +742,7 @@ async function syncOrders(integration, baseUrl, headers, warehouseId) {
           ...(existingRaw.internal_notes ? { internal_notes: existingRaw.internal_notes } : {}),
           ...(existingRaw.wms_on_hold ? { wms_on_hold: existingRaw.wms_on_hold } : {}),
           ...(wasCancelledByUserInWms ? { wms_manually_cancelled: true } : {}),
+          ...(wasCancelledByUserInWms && existingRaw.wms_cancelled_at ? { wms_cancelled_at: existingRaw.wms_cancelled_at } : {}),
           ...(isWmsItemsEdited ? { wms_items_edited: true } : {}),
           ...(isWmsShippingEdited ? { wms_shipping_edited: true } : {}),
           ...((existingRaw.wms_custom_edited || isWmsItemsEdited || isWmsShippingEdited) ? { wms_custom_edited: true } : {})
