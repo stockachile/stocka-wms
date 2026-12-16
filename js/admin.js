@@ -1656,67 +1656,369 @@ window.resendOrUpdateOrdersInPicker = async function(customOrderIds = null, btn 
     btn.innerHTML = `<i class="ri-loader-4-line ri-spin"></i> Enviando...`;
   }
 
-  if (ordersToSync.length > 1) {
-    Swal.fire({
-      title: 'Sincronizando con Picker...',
-      html: `Enviando datos actualizados para <strong>${ordersToSync.length}</strong> pedido(s)...`,
-      allowOutsideClick: false,
-      didOpen: () => Swal.showLoading()
-    });
-  }
-
+  const totalOrders = ordersToSync.length;
+  const showProgressModal = totalOrders > 1 || !btn;
+  const modeLabel = syncMode === 'header_only' ? 'Solo datos de despacho' : 'Reenvío completo';
+  const startedAtMs = Date.now();
+  let isCancelled = false;
+  let processedCount = 0;
   let okCount = 0;
   let errCount = 0;
+  const failedDetails = [];
+  let elapsedTimer = null;
+  let finalModalShown = false;
+
+  const esc = (v) => (window.escapeHtml ? window.escapeHtml(String(v ?? '')) : String(v ?? ''));
+  const formatElapsed = () => {
+    const secs = Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000));
+    if (secs < 60) return `${secs}s`;
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${m}m ${String(s).padStart(2, '0')}s`;
+  };
+
+  const updateProgressUi = (statusText = null) => {
+    if (!showProgressModal) return;
+    const pct = totalOrders > 0 ? Math.min(100, Math.round((processedCount / totalOrders) * 100)) : 0;
+    const barEl = document.getElementById('wms-picker-sync-bar');
+    const counterEl = document.getElementById('wms-picker-sync-counter');
+    const okEl = document.getElementById('wms-picker-sync-ok');
+    const errEl = document.getElementById('wms-picker-sync-err');
+    const elapsedEl = document.getElementById('wms-picker-sync-elapsed');
+    const statusEl = document.getElementById('wms-picker-sync-status');
+    if (barEl) barEl.style.width = `${pct}%`;
+    if (counterEl) counterEl.innerHTML = `<strong>${processedCount} / ${totalOrders}</strong> pedido(s) (${pct}%)`;
+    if (okEl) okEl.textContent = String(okCount);
+    if (errEl) errEl.textContent = String(errCount);
+    if (elapsedEl) elapsedEl.textContent = formatElapsed();
+    if (statusText !== null && statusEl) statusEl.textContent = statusText;
+  };
+
+  if (showProgressModal && window.Swal) {
+    Swal.fire({
+      title: 'Sincronizando con Picker...',
+      width: '470px',
+      html: `
+        <div style="text-align: left; font-size: 0.85rem; color: var(--color-text-main, #1f2937);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.45rem;">
+            <span id="wms-picker-sync-counter"><strong>0 / ${totalOrders}</strong> pedido(s) (0%)</span>
+            <span style="font-size: 0.72rem; font-weight: 600; color: #5e17eb; background: rgba(94, 23, 235, 0.09); padding: 2px 8px; border-radius: 999px;">${esc(modeLabel)}</span>
+          </div>
+          <div style="width: 100%; height: 10px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin-bottom: 0.65rem;">
+            <div id="wms-picker-sync-bar" style="width: 0%; height: 100%; background: linear-gradient(90deg, #5e17eb, #8b5cf6); border-radius: 999px; transition: width 0.2s ease;"></div>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: space-between; font-size: 0.78rem; color: var(--color-text-muted, #64748b); margin-bottom: 0.55rem;">
+            <span>✅ Actualizados: <strong id="wms-picker-sync-ok" style="color: #059669;">0</strong></span>
+            <span>⚠️ Errores: <strong id="wms-picker-sync-err" style="color: #dc2626;">0</strong></span>
+            <span>⏱ <strong id="wms-picker-sync-elapsed">0s</strong></span>
+          </div>
+          <div id="wms-picker-sync-status" style="font-size: 0.76rem; color: var(--color-text-muted, #64748b); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0.4rem 0.6rem; background: rgba(148, 163, 184, 0.1); border-radius: 6px;">
+            Preparando lote de sincronización...
+          </div>
+          ${totalOrders > 1 ? `
+            <div style="margin-top: 0.85rem; text-align: right;">
+              <button type="button" id="wms-picker-sync-cancel" class="btn btn-outline" style="padding: 0.32rem 0.75rem; font-size: 0.76rem; color: #dc2626; border-color: rgba(220, 38, 38, 0.35); background: rgba(220, 38, 38, 0.04); cursor: pointer;">
+                Detener sincronización
+              </button>
+            </div>
+          ` : ''}
+        </div>
+      `,
+      showConfirmButton: false,
+      allowOutsideClick: false,
+      allowEscapeKey: false,
+      didOpen: () => {
+        const cancelBtn = document.getElementById('wms-picker-sync-cancel');
+        if (cancelBtn) {
+          cancelBtn.addEventListener('click', () => {
+            isCancelled = true;
+            cancelBtn.disabled = true;
+            cancelBtn.textContent = 'Deteniendo...';
+            updateProgressUi('Deteniendo tras completar los pedidos en curso...');
+          });
+        }
+      }
+    });
+    elapsedTimer = setInterval(() => {
+      const elapsedEl = document.getElementById('wms-picker-sync-elapsed');
+      if (elapsedEl) elapsedEl.textContent = formatElapsed();
+    }, 1000);
+  }
+
+  const withOrderTimeout = (promise, ms, label) => new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`Tiempo de espera agotado (${Math.round(ms / 1000)}s) en ${label}`)), ms);
+    Promise.resolve(promise).then(
+      val => { clearTimeout(t); resolve(val); },
+      err => { clearTimeout(t); reject(err); }
+    );
+  });
 
   try {
-    for (const ord of ordersToSync) {
-      try {
-        if (syncMode === 'header_only' && typeof window.propagateOrderUpdateToPicker === 'function') {
-          await window.propagateOrderUpdateToPicker(ord, { itemsChanged: false });
-        } else if (typeof window.sendSingleOrderToPicker === 'function') {
-          await window.sendSingleOrderToPicker(ord, { ignoreMissingTracking: true, forceTemporaryLabel: true });
-        } else if (typeof window.propagateOrderUpdateToPicker === 'function') {
-          await window.propagateOrderUpdateToPicker(ord, { itemsChanged: true });
-        } else {
-          throw new Error('La función de sincronización con Picker no está disponible.');
+    // 1. Pre-cargar en lote configuraciones de comercios, solicitudes de picking y (en modo completo) cabeceras e ítems
+    const prefetchedCommerceConfigsMap = new Map();
+    const prefetchedPickingRequestsMap = new Map();
+    const prefetchedFreshOrdersMap = new Map();
+    const prefetchedOrderItemsMap = new Map();
+
+    if (totalOrders > 1 && typeof supabase !== 'undefined' && supabase) {
+      updateProgressUi('Pre-cargando datos desde Supabase...');
+      const uniqueCommerces = Array.from(new Set(ordersToSync.map(o => o?.comercio).filter(Boolean)));
+      const orderIds = Array.from(new Set(ordersToSync.map(o => o?.id).filter(Boolean)));
+
+      const prefetchTasks = [];
+
+      // 1a. Configuraciones de comercios que no estén en memoria
+      const missingCommerces = uniqueCommerces.filter(c => !(window.loadedCommerceConfigsMap && window.loadedCommerceConfigsMap[c]));
+      if (missingCommerces.length > 0) {
+        prefetchTasks.push(
+          supabase
+            .from('comercios_adicional_config')
+            .select('comercio, picking_match_strict, plat_siglas_config')
+            .in('comercio', missingCommerces)
+            .then(({ data }) => {
+              (data || []).forEach(row => {
+                if (row?.comercio) prefetchedCommerceConfigsMap.set(row.comercio, row);
+              });
+            })
+            .catch(e => console.warn('[resendOrUpdateOrdersInPicker] Aviso pre-cargando comercios:', e))
+        );
+      }
+
+      if (syncMode !== 'header_only' && orderIds.length > 0) {
+        // 1b. Solicitudes de picking en lotes de 80
+        for (let i = 0; i < orderIds.length; i += 80) {
+          const chunk = orderIds.slice(i, i + 80);
+          prefetchTasks.push(
+            supabase
+              .from('order_picking_requests')
+              .select('*')
+              .in('order_id', chunk)
+              .then(({ data, error }) => {
+                if (error) {
+                  console.warn('[resendOrUpdateOrdersInPicker] Aviso pre-cargando picking requests:', error);
+                  return;
+                }
+                chunk.forEach(id => prefetchedPickingRequestsMap.set(String(id), null));
+                (data || []).forEach(pr => {
+                  if (pr?.order_id) {
+                    const validPr = Array.isArray(pr.items) && pr.items.length > 0 ? pr : null;
+                    prefetchedPickingRequestsMap.set(String(pr.order_id), validPr);
+                    if (validPr && window.pickingRequestsCache) {
+                      window.pickingRequestsCache.set(pr.order_id, validPr);
+                    }
+                  }
+                });
+              })
+              .catch(e => console.warn('[resendOrUpdateOrdersInPicker] Aviso pre-cargando picking requests:', e))
+          );
         }
-        delete ord._wmsTags;
-        okCount++;
-      } catch (e) {
-        errCount++;
-        console.error('[resendOrUpdateOrdersInPicker] Error en pedido:', ord.external_order_number || ord.id, e);
+
+        // 1c. Cabeceras frescas en lotes de 30 (evita payloads gigantes por raw_*_data)
+        const orderHeaderSelect = 'id, external_order_number, external_platform, origen, status, payment_status, categoria_entrega, comercio, tracking_number, operador, courier, agenda, sucursal_pickeo, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement, raw_lightdata_data, raw_shopify_data, raw_meli_data, raw_woocommerce_data, raw_jumpseller_data, raw_tiendanube_data, raw_falabella_data, raw_paris_data, raw_ripley_data, raw_walmart_data, cantidad, item, sku, shipping_method, preparation_priority, preparation_priority_reason, preparation_priority_at, preparation_priority_by';
+        for (let i = 0; i < orderIds.length; i += 30) {
+          const chunk = orderIds.slice(i, i + 30);
+          prefetchTasks.push(
+            supabase
+              .from('orders')
+              .select(orderHeaderSelect)
+              .in('id', chunk)
+              .then(({ data, error }) => {
+                if (error) {
+                  console.warn('[resendOrUpdateOrdersInPicker] Aviso pre-cargando cabeceras:', error);
+                  return;
+                }
+                (data || []).forEach(row => {
+                  if (row?.id) prefetchedFreshOrdersMap.set(String(row.id), row);
+                });
+              })
+              .catch(e => console.warn('[resendOrUpdateOrdersInPicker] Aviso pre-cargando cabeceras:', e))
+          );
+        }
+
+        // 1d. Ítems y productos en lotes de 50
+        const orderItemsSelect = 'order_id, quantity, product_id, warehouse_id, tag, is_gift, campaign_id, is_picking_request, products(id, comercio, sku, name, price, image_url, options, is_virtual, barcode, barcode_wms, send_barcode_to_picker, send_barcode_wms_to_picker, picking_match_strict, alias, send_alias_to_picker, color, talla, variable_1, variable_2, woocommerce_product_id, woocommerce_variation_id, tiendanube_product_id, tiendanube_variant_id, jumpseller_product_id, jumpseller_variant_id, raw_paris_data, raw_falabella_data, raw_jumpseller_data, raw_tiendanube_data, raw_woocommerce_data, raw_meli_data, raw_ripley_data)';
+        for (let i = 0; i < orderIds.length; i += 50) {
+          const chunk = orderIds.slice(i, i + 50);
+          prefetchTasks.push(
+            supabase
+              .from('order_items')
+              .select(orderItemsSelect)
+              .in('order_id', chunk)
+              .then(({ data, error }) => {
+                if (error) {
+                  console.warn('[resendOrUpdateOrdersInPicker] Aviso pre-cargando ítems:', error);
+                  return;
+                }
+                chunk.forEach(id => prefetchedOrderItemsMap.set(String(id), []));
+                (data || []).forEach(it => {
+                  if (!it?.order_id) return;
+                  const key = String(it.order_id);
+                  if (!prefetchedOrderItemsMap.has(key)) prefetchedOrderItemsMap.set(key, []);
+                  prefetchedOrderItemsMap.get(key).push(it);
+                });
+              })
+              .catch(e => console.warn('[resendOrUpdateOrdersInPicker] Aviso pre-cargando ítems:', e))
+          );
+        }
+      }
+
+      if (prefetchTasks.length > 0) {
+        try {
+          await withOrderTimeout(Promise.all(prefetchTasks), 20000, 'pre-carga de datos');
+        } catch (prefetchTimeoutErr) {
+          console.warn('[resendOrUpdateOrdersInPicker] Aviso en pre-carga en lote (continuando por pedido):', prefetchTimeoutErr);
+        }
       }
     }
 
-    if (typeof window.fetchPickerOperators === 'function') {
-      await window.fetchPickerOperators(ordersToSync);
-    }
-    ordersToSync.forEach(o => { delete o._wmsTags; });
-    if (typeof window.applyWmsFiltersAndRender === 'function') {
-      window.applyWmsFiltersAndRender();
+    // 2. Ejecutar sincronización con concurrencia controlada (5 en paralelo)
+    const CONCURRENCY = totalOrders > 1 ? 5 : 1;
+    let nextIdx = 0;
+    const syncedOrders = [];
+
+    const sharedOpts = {
+      throwOnError: true,
+      _prefetchedCommerceConfigsMap: prefetchedCommerceConfigsMap.size > 0 ? prefetchedCommerceConfigsMap : null,
+      _prefetchedPickingRequestsMap: prefetchedPickingRequestsMap.size > 0 ? prefetchedPickingRequestsMap : null,
+      _prefetchedFreshOrdersMap: prefetchedFreshOrdersMap.size > 0 ? prefetchedFreshOrdersMap : null,
+      _prefetchedOrderItemsMap: prefetchedOrderItemsMap.size > 0 ? prefetchedOrderItemsMap : null
+    };
+
+    const runWorker = async () => {
+      while (true) {
+        if (isCancelled) break;
+        const idx = nextIdx++;
+        if (idx >= totalOrders) break;
+        const ord = ordersToSync[idx];
+        const ordLabel = ord.external_order_number || String(ord.id || '').slice(0, 8) || `#${idx + 1}`;
+        updateProgressUi(`Procesando ${ordLabel}...`);
+
+        try {
+          let syncPromise;
+          if (syncMode === 'header_only' && typeof window.propagateOrderUpdateToPicker === 'function') {
+            syncPromise = window.propagateOrderUpdateToPicker(ord, { ...sharedOpts, itemsChanged: false });
+          } else if (typeof window.sendSingleOrderToPicker === 'function') {
+            syncPromise = window.sendSingleOrderToPicker(ord, { ...sharedOpts, ignoreMissingTracking: true, forceTemporaryLabel: true });
+          } else if (typeof window.propagateOrderUpdateToPicker === 'function') {
+            syncPromise = window.propagateOrderUpdateToPicker(ord, { ...sharedOpts, itemsChanged: true });
+          } else {
+            throw new Error('La función de sincronización con Picker no está disponible.');
+          }
+
+          await withOrderTimeout(syncPromise, 45000, ordLabel);
+          delete ord._wmsTags;
+          okCount++;
+          syncedOrders.push(ord);
+        } catch (e) {
+          errCount++;
+          failedDetails.push({ label: ordLabel, message: e?.message || String(e || 'Error desconocido') });
+          console.error('[resendOrUpdateOrdersInPicker] Error en pedido:', ordLabel, e);
+        } finally {
+          processedCount++;
+          updateProgressUi(isCancelled ? 'Deteniendo tras completar los pedidos en curso...' : `Último procesado: ${ordLabel}`);
+        }
+      }
+    };
+
+    const workerCount = Math.min(CONCURRENCY, totalOrders);
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+    // 3. Refrescar estados del Picker y tabla sin permitir que un error deje el modal colgado
+    const ordersToRefresh = syncedOrders.length > 0 ? syncedOrders : ordersToSync;
+    if (typeof window.fetchPickerOperators === 'function' && ordersToRefresh.length > 0) {
+      updateProgressUi('Refrescando estados desde el Picker...');
+      try {
+        await withOrderTimeout(window.fetchPickerOperators(ordersToRefresh), 30000, 'fetchPickerOperators');
+      } catch (refreshErr) {
+        console.warn('[resendOrUpdateOrdersInPicker] Aviso refrescando estados del Picker:', refreshErr);
+      }
     }
 
-    if (errCount === 0) {
+    ordersToSync.forEach(o => { delete o._wmsTags; });
+    if (typeof window.applyWmsFiltersAndRender === 'function') {
+      updateProgressUi('Actualizando tabla...');
+      try {
+        window.applyWmsFiltersAndRender();
+      } catch (renderErr) {
+        console.warn('[resendOrUpdateOrdersInPicker] Aviso re-renderizando tabla WMS:', renderErr);
+      }
+    }
+
+    const totalTimeLabel = formatElapsed();
+
+    if (isCancelled) {
+      const skippedCount = Math.max(0, totalOrders - processedCount);
+      finalModalShown = true;
+      await Swal.fire({
+        icon: errCount > 0 ? 'warning' : 'info',
+        title: 'Sincronización detenida',
+        html: `
+          <div style="font-size: 0.86rem; line-height: 1.5; text-align: left;">
+            <p style="margin: 0 0 0.5rem 0;">Se detuvo el proceso tras <strong>${esc(totalTimeLabel)}</strong>.</p>
+            <ul style="margin: 0; padding-left: 1.15rem;">
+              <li>Actualizados: <strong>${okCount}</strong></li>
+              <li>Con error: <strong>${errCount}</strong></li>
+              <li>No procesados: <strong>${skippedCount}</strong></li>
+            </ul>
+          </div>
+        `,
+        confirmButtonColor: '#5e17eb'
+      });
+    } else if (errCount === 0) {
+      finalModalShown = true;
       Swal.fire({
         toast: true,
         position: 'top-end',
         icon: 'success',
         title: isSingle
           ? `Pedido actualizado en el Picker`
-          : `${okCount} pedido(s) actualizados en el Picker`,
+          : `${okCount} pedido(s) actualizados en el Picker (${totalTimeLabel})`,
         showConfirmButton: false,
-        timer: 2800,
+        timer: 3200,
         timerProgressBar: true
       });
     } else {
-      Swal.fire({
+      const sampleErrorsHtml = failedDetails.slice(0, 8).map(f =>
+        `<li style="margin-bottom: 2px;"><strong>${esc(f.label)}</strong>: ${esc(f.message)}</li>`
+      ).join('');
+      const moreErrorsHtml = failedDetails.length > 8
+        ? `<div style="margin-top: 0.35rem; font-size: 0.75rem; color: #64748b;">...y ${failedDetails.length - 8} error(es) adicional(es) en la consola.</div>`
+        : '';
+      finalModalShown = true;
+      await Swal.fire({
         icon: okCount > 0 ? 'warning' : 'error',
         title: okCount > 0 ? 'Sincronización parcial en Picker' : 'Error al sincronizar en Picker',
-        text: `Actualizados: ${okCount} · Con error: ${errCount}. Revisa la consola para más detalles.`,
+        html: `
+          <div style="text-align: left; font-size: 0.84rem; line-height: 1.45;">
+            <p style="margin: 0 0 0.6rem 0;">
+              Actualizados: <strong>${okCount}</strong> · Con error: <strong>${errCount}</strong> · Tiempo: <strong>${esc(totalTimeLabel)}</strong>
+            </p>
+            ${sampleErrorsHtml ? `<ul style="margin: 0; padding-left: 1.1rem; max-height: 180px; overflow-y: auto; font-size: 0.78rem; color: #991b1b;">${sampleErrorsHtml}</ul>` : ''}
+            ${moreErrorsHtml}
+          </div>
+        `,
+        confirmButtonColor: '#5e17eb'
+      });
+    }
+  } catch (outerErr) {
+    console.error('[resendOrUpdateOrdersInPicker] Error inesperado:', outerErr);
+    if (window.Swal) {
+      finalModalShown = true;
+      await Swal.fire({
+        icon: 'error',
+        title: 'Error durante la sincronización con Picker',
+        text: outerErr?.message || 'Ocurrió un error inesperado. Revisa la consola para más detalles.',
         confirmButtonColor: '#5e17eb'
       });
     }
   } finally {
+    if (elapsedTimer) {
+      clearInterval(elapsedTimer);
+      elapsedTimer = null;
+    }
+    if (showProgressModal && !finalModalShown && window.Swal && typeof Swal.close === 'function') {
+      Swal.close();
+    }
     if (btn && originalHtml !== null) {
       btn.disabled = false;
       btn.innerHTML = originalHtml;
@@ -1743,30 +2045,52 @@ window.resyncMissingPickerOrders = async function(btn) {
   }
 
   const originalHtml = btn ? btn.innerHTML : '';
+  const totalMissing = missingOrders.length;
+  let processed = 0;
+  let okCount = 0;
+  const updateBtnLabel = () => {
+    if (btn) {
+      btn.innerHTML = `<i class="ri-loader-4-line ri-spin"></i> Sincronizando (${processed}/${totalMissing})...`;
+    }
+  };
   if (btn) {
     btn.disabled = true;
-    btn.innerHTML = `<i class="ri-loader-4-line ri-spin"></i> Sincronizando (${missingOrders.length})...`;
+    updateBtnLabel();
   }
 
   try {
-    let okCount = 0;
-    for (const ord of missingOrders) {
-      try {
-        if (typeof window.sendSingleOrderToPicker === 'function') {
-          await window.sendSingleOrderToPicker(ord, { ignoreMissingTracking: true, forceTemporaryLabel: true });
-          okCount++;
-        } else if (typeof window.propagateOrderUpdateToPicker === 'function') {
-          await window.propagateOrderUpdateToPicker(ord);
-          okCount++;
+    let nextIdx = 0;
+    const CONCURRENCY = Math.min(5, totalMissing);
+    const runWorker = async () => {
+      while (true) {
+        const idx = nextIdx++;
+        if (idx >= totalMissing) break;
+        const ord = missingOrders[idx];
+        try {
+          if (typeof window.sendSingleOrderToPicker === 'function') {
+            await window.sendSingleOrderToPicker(ord, { ignoreMissingTracking: true, forceTemporaryLabel: true });
+            okCount++;
+          } else if (typeof window.propagateOrderUpdateToPicker === 'function') {
+            await window.propagateOrderUpdateToPicker(ord, { throwOnError: true });
+            okCount++;
+          }
+          delete ord._wmsTags;
+        } catch (e) {
+          console.warn('[resyncMissingPickerOrders] Error sincronizando pedido:', ord.external_order_number || ord.id, e);
+        } finally {
+          processed++;
+          updateBtnLabel();
         }
-        delete ord._wmsTags;
-      } catch (e) {
-        console.warn('[resyncMissingPickerOrders] Error sincronizando pedido:', ord.external_order_number || ord.id, e);
       }
-    }
+    };
+    await Promise.all(Array.from({ length: CONCURRENCY }, () => runWorker()));
 
     if (typeof window.fetchPickerOperators === 'function') {
-      await window.fetchPickerOperators(missingOrders);
+      try {
+        await window.fetchPickerOperators(missingOrders);
+      } catch (e) {
+        console.warn('[resyncMissingPickerOrders] Aviso refrescando estados:', e);
+      }
     }
     missingOrders.forEach(o => { delete o._wmsTags; });
     if (typeof window.applyWmsFiltersAndRender === 'function') {
@@ -1777,7 +2101,7 @@ window.resyncMissingPickerOrders = async function(btn) {
         toast: true,
         position: 'top-end',
         icon: 'success',
-        title: `Se reinyectaron ${okCount} pedido(s) al Picker`,
+        title: `Se reinyectaron ${okCount} de ${totalMissing} pedido(s) al Picker`,
         showConfirmButton: false,
         timer: 3000
       });
@@ -115679,10 +116003,11 @@ window.propagateOrderUpdateToPicker = async function(order, options = {}) {
     if (consGroup && consGroup.isConsolidated) {
       if (consGroup.role === 'secondary') {
         await window._deletePickerActiveOrderRowsForOrder(orderNumber, order.comercio);
-        if (consGroup.primaryOrder && !options._fromConsolidatedPrimary) {
+        if (consGroup.primaryOrder && !options._fromConsolidatedPrimary && !options._fromConsolidatedSecondary) {
+          const sameLockKey = window._getPickerOrderLockKey(consGroup.primaryOrder) === window._getPickerOrderLockKey(order);
           return await window.propagateOrderUpdateToPicker(consGroup.primaryOrder, {
             ...options,
-            _skipLock: false,
+            _skipLock: sameLockKey,
             _fromConsolidatedSecondary: true
           });
         }
@@ -115704,7 +116029,10 @@ window.propagateOrderUpdateToPicker = async function(order, options = {}) {
   let commerceStrict = false;
   let commerceVariantConfig = null;
   if (order.comercio) {
-    const cachedCfg = window.loadedCommerceConfigsMap && window.loadedCommerceConfigsMap[order.comercio];
+    const cachedCfg =
+      (window.loadedCommerceConfigsMap && window.loadedCommerceConfigsMap[order.comercio]) ||
+      (options._prefetchedCommerceConfigsMap && options._prefetchedCommerceConfigsMap.get(order.comercio)) ||
+      null;
     if (cachedCfg) {
       commerceStrict = !!cachedCfg.picking_match_strict;
       if (cachedCfg.plat_siglas_config && cachedCfg.plat_siglas_config.variant_config) {
@@ -115733,6 +116061,7 @@ window.propagateOrderUpdateToPicker = async function(order, options = {}) {
 
   if (getErr) {
     console.error("Error verificando pedido en Picker:", getErr);
+    if (options.throwOnError) throw getErr;
     return;
   }
 
@@ -115741,7 +116070,7 @@ window.propagateOrderUpdateToPicker = async function(order, options = {}) {
 
   if (!existingItems || existingItems.length === 0) {
     if (order.estado_wms === 'En preparación') {
-      await window.sendSingleOrderToPicker(order, { _skipLock: true });
+      await window.sendSingleOrderToPicker(order, { ...options, _skipLock: true });
     }
     return;
   }
@@ -115817,6 +116146,7 @@ window.propagateOrderUpdateToPicker = async function(order, options = {}) {
 
     if (updErr) {
       console.warn("Aviso actualizando datos en Picker:", updErr);
+      if (options.throwOnError) throw updErr;
     } else if (typeof window.registerOrderInPickerStatusMap === 'function') {
       const existingStatus = existingItems[0]?.sheet_status || 'EN PREPARACIÓN';
       window.registerOrderInPickerStatusMap(order, {
@@ -115840,6 +116170,7 @@ window.propagateOrderUpdateToPicker = async function(order, options = {}) {
 
   if (delErr) {
     console.error("Error eliminando ítems en Picker:", delErr);
+    if (options.throwOnError) throw delErr;
     return;
   }
 
@@ -116046,6 +116377,7 @@ window.propagateOrderUpdateToPicker = async function(order, options = {}) {
       .insert(payloads);
     if (insErr) {
       console.error("Error insertando ítems actualizados en Picker:", insErr);
+      if (options.throwOnError) throw insErr;
     } else {
       await window._dedupePickerActiveOrderRows(orderNumber, payloads.length, order.comercio);
       if (typeof window.registerOrderInPickerStatusMap === 'function') {
@@ -116145,17 +116477,22 @@ window.sendSingleOrderToPicker = async function(order, options = {}) {
 
   // 1. Refrescar datos de cabecera de la orden desde Supabase para evitar datos obsoletos en memoria local
   if (order.id) {
-    try {
-      const { data: freshOrder } = await supabase
-        .from('orders')
-        .select('id, external_order_number, external_platform, origen, status, payment_status, categoria_entrega, comercio, tracking_number, operador, courier, agenda, sucursal_pickeo, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement, raw_lightdata_data, raw_shopify_data, raw_meli_data, raw_woocommerce_data, raw_jumpseller_data, raw_tiendanube_data, raw_falabella_data, raw_paris_data, raw_ripley_data, raw_walmart_data, cantidad, item, sku, shipping_method, preparation_priority, preparation_priority_reason, preparation_priority_at, preparation_priority_by')
-        .eq('id', order.id)
-        .maybeSingle();
-      if (freshOrder) {
-        Object.assign(order, freshOrder);
+    const prefetchedFresh = options._prefetchedFreshOrdersMap && options._prefetchedFreshOrdersMap.get(String(order.id));
+    if (prefetchedFresh) {
+      Object.assign(order, prefetchedFresh);
+    } else {
+      try {
+        const { data: freshOrder } = await supabase
+          .from('orders')
+          .select('id, external_order_number, external_platform, origen, status, payment_status, categoria_entrega, comercio, tracking_number, operador, courier, agenda, sucursal_pickeo, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement, raw_lightdata_data, raw_shopify_data, raw_meli_data, raw_woocommerce_data, raw_jumpseller_data, raw_tiendanube_data, raw_falabella_data, raw_paris_data, raw_ripley_data, raw_walmart_data, cantidad, item, sku, shipping_method, preparation_priority, preparation_priority_reason, preparation_priority_at, preparation_priority_by')
+          .eq('id', order.id)
+          .maybeSingle();
+        if (freshOrder) {
+          Object.assign(order, freshOrder);
+        }
+      } catch (e) {
+        console.warn("No se pudieron refrescar datos de la cabecera del pedido antes de enviar al Picker:", orderNumber, e);
       }
-    } catch (e) {
-      console.warn("No se pudieron refrescar datos de la cabecera del pedido antes de enviar al Picker:", orderNumber, e);
     }
   }
 
@@ -116167,10 +116504,11 @@ window.sendSingleOrderToPicker = async function(order, options = {}) {
     : null;
   if (consGroup && consGroup.isConsolidated && consGroup.role === 'secondary') {
     await window._deletePickerActiveOrderRowsForOrder(orderNumber, order.comercio);
-    if (consGroup.primaryOrder && !options._fromConsolidatedPrimary) {
+    if (consGroup.primaryOrder && !options._fromConsolidatedPrimary && !options._fromConsolidatedSecondary) {
+      const sameLockKey = window._getPickerOrderLockKey(consGroup.primaryOrder) === window._getPickerOrderLockKey(order);
       return await window.sendSingleOrderToPicker(consGroup.primaryOrder, {
         ...options,
-        _skipLock: false,
+        _skipLock: sameLockKey,
         _fromConsolidatedSecondary: true
       });
     }
@@ -116254,7 +116592,10 @@ window.sendSingleOrderToPicker = async function(order, options = {}) {
   let commerceStrict = false;
   let commerceVariantConfig = null;
   if (order.comercio) {
-    const cachedCfg = window.loadedCommerceConfigsMap && window.loadedCommerceConfigsMap[order.comercio];
+    const cachedCfg =
+      (window.loadedCommerceConfigsMap && window.loadedCommerceConfigsMap[order.comercio]) ||
+      (options._prefetchedCommerceConfigsMap && options._prefetchedCommerceConfigsMap.get(order.comercio)) ||
+      null;
     if (cachedCfg) {
       commerceStrict = !!cachedCfg.picking_match_strict;
       if (cachedCfg.plat_siglas_config && cachedCfg.plat_siglas_config.variant_config) {
@@ -116301,29 +116642,34 @@ window.sendSingleOrderToPicker = async function(order, options = {}) {
 
   let wmsPickingReq = null;
   if (!existingPickingState) {
-    if (order.id && window.pickingRequestsCache && window.pickingRequestsCache.has(order.id)) {
-      wmsPickingReq = window.pickingRequestsCache.get(order.id);
-    }
-    if (!wmsPickingReq && (order.id || orderNumber)) {
-      try {
-        const supa = (typeof supabase !== 'undefined' && supabase) || window.supabaseClient || null;
-        if (supa) {
-          let q = supa.from('order_picking_requests').select('*');
-          if (order.id) {
-            q = q.eq('order_id', order.id);
-          } else {
-            q = q.eq('external_order_number', orderNumber);
-          }
-          const { data: prData } = await q.maybeSingle();
-          if (prData && Array.isArray(prData.items) && prData.items.length > 0) {
-            wmsPickingReq = prData;
-            if (window.pickingRequestsCache && order.id) {
-              window.pickingRequestsCache.set(order.id, prData);
+    const hasPrefetchedPr = Boolean(order.id && options._prefetchedPickingRequestsMap && options._prefetchedPickingRequestsMap.has(String(order.id)));
+    if (hasPrefetchedPr) {
+      wmsPickingReq = options._prefetchedPickingRequestsMap.get(String(order.id)) || null;
+    } else {
+      if (order.id && window.pickingRequestsCache && window.pickingRequestsCache.has(order.id)) {
+        wmsPickingReq = window.pickingRequestsCache.get(order.id);
+      }
+      if (!wmsPickingReq && (order.id || orderNumber)) {
+        try {
+          const supa = (typeof supabase !== 'undefined' && supabase) || window.supabaseClient || null;
+          if (supa) {
+            let q = supa.from('order_picking_requests').select('*');
+            if (order.id) {
+              q = q.eq('order_id', order.id);
+            } else {
+              q = q.eq('external_order_number', orderNumber);
+            }
+            const { data: prData } = await q.maybeSingle();
+            if (prData && Array.isArray(prData.items) && prData.items.length > 0) {
+              wmsPickingReq = prData;
+              if (window.pickingRequestsCache && order.id) {
+                window.pickingRequestsCache.set(order.id, prData);
+              }
             }
           }
+        } catch (prErr) {
+          console.warn('Error consultando order_picking_requests en WMS:', prErr);
         }
-      } catch (prErr) {
-        console.warn('Error consultando order_picking_requests en WMS:', prErr);
       }
     }
   }
@@ -116369,17 +116715,26 @@ window.sendSingleOrderToPicker = async function(order, options = {}) {
     const grpFolio = String(grpOrd.external_order_number || grpOrd.id || '').trim();
     let grpItems = grpOrd.order_items || [];
     if (grpOrd.id) {
-      try {
-        const { data: freshItems } = await supabase
-          .from('order_items')
-          .select('quantity, product_id, warehouse_id, tag, is_gift, campaign_id, is_picking_request, products(id, comercio, sku, name, price, image_url, options, is_virtual, barcode, barcode_wms, send_barcode_to_picker, send_barcode_wms_to_picker, picking_match_strict, alias, send_alias_to_picker, color, talla, variable_1, variable_2, woocommerce_product_id, woocommerce_variation_id, tiendanube_product_id, tiendanube_variant_id, jumpseller_product_id, jumpseller_variant_id, raw_paris_data, raw_falabella_data, raw_jumpseller_data, raw_tiendanube_data, raw_woocommerce_data, raw_meli_data, raw_ripley_data)')
-          .eq('order_id', grpOrd.id);
-        if (freshItems && freshItems.length > 0) {
-          grpItems = freshItems;
-          grpOrd.order_items = freshItems;
+      const hasPrefetchedItems = Boolean(options._prefetchedOrderItemsMap && options._prefetchedOrderItemsMap.has(String(grpOrd.id)));
+      if (hasPrefetchedItems) {
+        const prefItems = options._prefetchedOrderItemsMap.get(String(grpOrd.id));
+        if (Array.isArray(prefItems) && prefItems.length > 0) {
+          grpItems = prefItems;
+          grpOrd.order_items = prefItems;
         }
-      } catch (e) {
-        console.warn("No se pudieron recargar items para", grpFolio, e);
+      } else {
+        try {
+          const { data: freshItems } = await supabase
+            .from('order_items')
+            .select('quantity, product_id, warehouse_id, tag, is_gift, campaign_id, is_picking_request, products(id, comercio, sku, name, price, image_url, options, is_virtual, barcode, barcode_wms, send_barcode_to_picker, send_barcode_wms_to_picker, picking_match_strict, alias, send_alias_to_picker, color, talla, variable_1, variable_2, woocommerce_product_id, woocommerce_variation_id, tiendanube_product_id, tiendanube_variant_id, jumpseller_product_id, jumpseller_variant_id, raw_paris_data, raw_falabella_data, raw_jumpseller_data, raw_tiendanube_data, raw_woocommerce_data, raw_meli_data, raw_ripley_data)')
+            .eq('order_id', grpOrd.id);
+          if (freshItems && freshItems.length > 0) {
+            grpItems = freshItems;
+            grpOrd.order_items = freshItems;
+          }
+        } catch (e) {
+          console.warn("No se pudieron recargar items para", grpFolio, e);
+        }
       }
     }
 
@@ -137128,7 +137483,10 @@ window.variantsTabState = {
   filterStatus: ''
 };
 
-async function getCommerceVariantConfig(commerce) {
+window._commerceVariantConfigCache = window._commerceVariantConfigCache || new Map();
+window._commerceVariantConfigInflight = window._commerceVariantConfigInflight || new Map();
+
+async function getCommerceVariantConfig(commerce, options = {}) {
   const defaultCfg = {
     naming: {
       color: 'Color',
@@ -137145,44 +137503,69 @@ async function getCommerceVariantConfig(commerce) {
     colors: {}
   };
 
-  let localCfg = null;
-  try {
-    const raw = localStorage.getItem('wms_variant_config_' + commerce);
-    if (raw) localCfg = JSON.parse(raw);
-  } catch (e) {}
-
-  try {
-    const { data, error } = await supabase
-      .from('comercios_adicional_config')
-      .select('plat_siglas_config')
-      .eq('comercio', commerce)
-      .maybeSingle();
-
-    if (!error && data && data.plat_siglas_config && data.plat_siglas_config.variant_config) {
-      const dbCfg = data.plat_siglas_config.variant_config;
-      const merged = {
-        naming: { ...defaultCfg.naming, ...(dbCfg.naming || {}) },
-        options: { ...defaultCfg.options, ...(dbCfg.options || {}) },
-        colors: { ...(dbCfg.colors || {}) }
-      };
-      try {
-        localStorage.setItem('wms_variant_config_' + commerce, JSON.stringify(merged));
-      } catch (e) {}
-      return merged;
+  const cacheKey = String(commerce || '').trim().toUpperCase();
+  const CACHE_TTL_MS = 5 * 60 * 1000;
+  if (cacheKey && !options.forceRefresh) {
+    const cachedEntry = window._commerceVariantConfigCache.get(cacheKey);
+    if (cachedEntry && (Date.now() - cachedEntry.ts) < CACHE_TTL_MS) {
+      return cachedEntry.value;
     }
-  } catch (e) {
-    console.warn('Error fetching variant config from Supabase:', e);
+    const inflight = window._commerceVariantConfigInflight.get(cacheKey);
+    if (inflight) return inflight;
   }
 
-  if (localCfg) {
-    return {
-      naming: { ...defaultCfg.naming, ...(localCfg.naming || {}) },
-      options: { ...defaultCfg.options, ...(localCfg.options || {}) },
-      colors: { ...(localCfg.colors || {}) }
-    };
+  const fetchPromise = (async () => {
+    let localCfg = null;
+    try {
+      const raw = localStorage.getItem('wms_variant_config_' + commerce);
+      if (raw) localCfg = JSON.parse(raw);
+    } catch (e) {}
+
+    try {
+      const { data, error } = await supabase
+        .from('comercios_adicional_config')
+        .select('plat_siglas_config')
+        .eq('comercio', commerce)
+        .maybeSingle();
+
+      if (!error && data && data.plat_siglas_config && data.plat_siglas_config.variant_config) {
+        const dbCfg = data.plat_siglas_config.variant_config;
+        const merged = {
+          naming: { ...defaultCfg.naming, ...(dbCfg.naming || {}) },
+          options: { ...defaultCfg.options, ...(dbCfg.options || {}) },
+          colors: { ...(dbCfg.colors || {}) }
+        };
+        try {
+          localStorage.setItem('wms_variant_config_' + commerce, JSON.stringify(merged));
+        } catch (e) {}
+        if (cacheKey) window._commerceVariantConfigCache.set(cacheKey, { value: merged, ts: Date.now() });
+        return merged;
+      }
+    } catch (e) {
+      console.warn('Error fetching variant config from Supabase:', e);
+    }
+
+    const fallbackResult = localCfg
+      ? {
+          naming: { ...defaultCfg.naming, ...(localCfg.naming || {}) },
+          options: { ...defaultCfg.options, ...(localCfg.options || {}) },
+          colors: { ...(localCfg.colors || {}) }
+        }
+      : defaultCfg;
+    if (cacheKey) window._commerceVariantConfigCache.set(cacheKey, { value: fallbackResult, ts: Date.now() });
+    return fallbackResult;
+  })();
+
+  if (cacheKey) {
+    window._commerceVariantConfigInflight.set(cacheKey, fetchPromise);
+    fetchPromise.finally(() => {
+      if (window._commerceVariantConfigInflight.get(cacheKey) === fetchPromise) {
+        window._commerceVariantConfigInflight.delete(cacheKey);
+      }
+    });
   }
 
-  return defaultCfg;
+  return fetchPromise;
 }
 
 function getVariantColorStyle(colorName, commerceConfig, productOptions) {
@@ -137309,6 +137692,10 @@ async function saveCommerceVariantConfig(commerce, config) {
   try {
     localStorage.setItem('wms_variant_config_' + commerce, JSON.stringify(config));
   } catch (e) {}
+  const cacheKey = String(commerce || '').trim().toUpperCase();
+  if (cacheKey && window._commerceVariantConfigCache) {
+    window._commerceVariantConfigCache.delete(cacheKey);
+  }
 
   try {
     const { data } = await supabase
