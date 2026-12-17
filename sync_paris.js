@@ -118,58 +118,98 @@ async function syncParisData() {
 }
 
 /**
+ * Convierte una fecha entregada por la API de París (Cencosud) a ISO UTC real.
+ * La API de Cencosud serializa la hora local de Chile (America/Santiago) con un sufijo 'Z'
+ * erróneo (ej. "2026-12-17T16:09:01.000Z" corresponde en realidad a las 16:09 hora Chile).
+ * Si interpretarla como hora Chile produce un instante >15 min en el futuro, se respeta como UTC real.
+ */
+function parseParisDateTimeToIso(dateStr) {
+  if (!dateStr) return new Date().toISOString();
+  const s = String(dateStr).trim();
+  if (/[+-]\d{2}:?\d{2}$/.test(s)) {
+    const d = new Date(s);
+    return isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+  }
+  const rawHasZ = /[zZ]$/.test(s);
+  const naiveIso = s.replace(/[zZ]$/, '').replace(' ', 'T');
+  const probeUtc = new Date(`${naiveIso}Z`);
+  if (isNaN(probeUtc.getTime())) {
+    const fallback = new Date(s);
+    return isNaN(fallback.getTime()) ? new Date().toISOString() : fallback.toISOString();
+  }
+  try {
+    const getChileOffset = (refDate) => {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Santiago',
+        timeZoneName: 'longOffset'
+      }).formatToParts(refDate);
+      const tzPart = parts.find(p => p.type === 'timeZoneName')?.value || 'GMT-03:00';
+      const offsetMatch = tzPart.match(/([+-]\d{2}:\d{2})/);
+      return offsetMatch ? offsetMatch[1] : '-03:00';
+    };
+    const offset = getChileOffset(probeUtc);
+    let finalDate = new Date(`${naiveIso}${offset}`);
+    if (!isNaN(finalDate.getTime())) {
+      const refinedOffset = getChileOffset(finalDate);
+      if (refinedOffset !== offset) {
+        const refinedDate = new Date(`${naiveIso}${refinedOffset}`);
+        if (!isNaN(refinedDate.getTime())) finalDate = refinedDate;
+      }
+      if (rawHasZ && finalDate.getTime() > Date.now() + 15 * 60 * 1000) {
+        return probeUtc.toISOString();
+      }
+      return finalDate.toISOString();
+    }
+  } catch (_e) {
+    const fallbackChile = new Date(`${naiveIso}-03:00`);
+    if (!isNaN(fallbackChile.getTime())) {
+      if (rawHasZ && fallbackChile.getTime() > Date.now() + 15 * 60 * 1000) {
+        return probeUtc.toISOString();
+      }
+      return fallbackChile.toISOString();
+    }
+  }
+  return probeUtc.toISOString();
+}
+
+/**
  * Sincroniza los pedidos de un cliente específico de París
  */
 async function syncMerchantOrders(integration) {
-  // A. Obtener o definir una bodega por defecto para el cliente
-  let warehouseId = null;
-  const { data: whRel, error: whErr } = await supabase
-    .from('merchants_warehouses')
-    .select('warehouse_id')
-    .eq('merchant_id', integration.merchant_id)
-    .limit(1)
-    .maybeSingle();
-
-  if (whRel) {
-    warehouseId = whRel.warehouse_id;
-  } else {
-    // Buscar la primera bodega disponible en el WMS como fallback
-    const { data: defaultWh } = await supabase.from('warehouses').select('id').limit(1).maybeSingle();
-    if (defaultWh) {
-      warehouseId = defaultWh.id;
-    }
-  }
-
-  if (!warehouseId) {
-    console.error(`❌ Error para Merchant ${integration.merchant_id}: No hay ninguna bodega configurada en el WMS.`);
-    return;
-  }
-
-  // Obtener sigla del comercio y configuración de prefijos por plataforma
+  // Obtener sigla del comercio, bodega por defecto y configuración de prefijos por plataforma
   let siglaComercio = '';
   let prefijoOrigen = '';
   let agregarPrefijo = false; // Paris default is false
   let hasPlatConfig = false;
+  let defaultWarehouseFromConfig = null;
+  let comercioConfigId = null;
 
   if (integration.comercio) {
     try {
       const { data: configData } = await supabase
         .from('v_comercios_config')
-        .select('sigla')
+        .select('id, sigla')
         .eq('nombre', integration.comercio)
         .maybeSingle();
 
-      if (configData && configData.sigla) {
-        siglaComercio = configData.sigla.trim().toUpperCase();
+      if (configData) {
+        if (configData.sigla) siglaComercio = configData.sigla.trim().toUpperCase();
+        if (configData.id) comercioConfigId = configData.id;
       }
 
       const { data: adicionalConfig } = await supabase
         .from('comercios_adicional_config')
-        .select('pedido_trae_sigla, plat_siglas_config')
+        .select('comercio_id, default_warehouse_id, pedido_trae_sigla, plat_siglas_config')
         .eq('comercio', integration.comercio)
         .maybeSingle();
 
       if (adicionalConfig) {
+        if (adicionalConfig.default_warehouse_id) {
+          defaultWarehouseFromConfig = adicionalConfig.default_warehouse_id;
+        }
+        if (adicionalConfig.comercio_id && !comercioConfigId) {
+          comercioConfigId = adicionalConfig.comercio_id;
+        }
         const platConfig = (adicionalConfig.plat_siglas_config || {})['Paris'];
         if (platConfig) {
           hasPlatConfig = true;
@@ -187,6 +227,39 @@ async function syncMerchantOrders(integration) {
     } catch (err) {
       console.error('⚠️ Error al consultar configuración de sigla para el comercio:', err.message);
     }
+  }
+
+  // A. Obtener o definir la bodega por defecto para el cliente (priorizando default_warehouse_id del comercio)
+  let warehouseId = defaultWarehouseFromConfig || null;
+  if (!warehouseId && comercioConfigId) {
+    const { data: whByComercio } = await supabase
+      .from('merchants_warehouses')
+      .select('warehouse_id')
+      .eq('merchant_id', comercioConfigId)
+      .limit(1)
+      .maybeSingle();
+    if (whByComercio?.warehouse_id) warehouseId = whByComercio.warehouse_id;
+  }
+  if (!warehouseId) {
+    const { data: whRel } = await supabase
+      .from('merchants_warehouses')
+      .select('warehouse_id')
+      .eq('merchant_id', integration.merchant_id)
+      .limit(1)
+      .maybeSingle();
+    if (whRel?.warehouse_id) warehouseId = whRel.warehouse_id;
+  }
+  if (!warehouseId) {
+    // Buscar la primera bodega disponible en el WMS como fallback
+    const { data: defaultWh } = await supabase.from('warehouses').select('id').limit(1).maybeSingle();
+    if (defaultWh) {
+      warehouseId = defaultWh.id;
+    }
+  }
+
+  if (!warehouseId) {
+    console.error(`❌ Error para Merchant ${integration.merchant_id}: No hay ninguna bodega configurada en el WMS.`);
+    return;
   }
 
   // Cargar equivalencias de SKU para este comercio (con soporte de multiplicador)
@@ -522,7 +595,7 @@ async function syncMerchantOrders(integration) {
         item: flatItemName,
         cantidad: flatQuantity,
         sku: flatSku,
-        created_at: new Date(order.originOrderDate || order.createdAt || new Date()).toISOString()
+        created_at: parseParisDateTimeToIso(order.originOrderDate || order.createdAt)
       };
 
       let localOrderId = null;
