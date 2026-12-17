@@ -1506,6 +1506,243 @@ function injectOrderSearchStyles() {
       flex-direction: column;
       gap: 0.65rem;
     }
+
+    /* ======================================================================
+       SECCIÓN LOGÍSTICA INVERSA ASOCIADA EN PÁGINA DE PEDIDO
+       ====================================================================== */
+    .sop-rl-hero-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      font-size: 0.74rem;
+      font-weight: 800;
+      padding: 0.22rem 0.65rem;
+      border-radius: 999px;
+      background: rgba(124, 58, 237, 0.12);
+      color: #6d28d9;
+      border: 1px solid rgba(124, 58, 237, 0.36);
+      cursor: pointer;
+      transition: all 0.16s ease;
+      line-height: 1.25;
+      white-space: nowrap;
+    }
+    .sop-rl-hero-pill:hover {
+      background: #7c3aed;
+      color: #ffffff;
+      border-color: #7c3aed;
+      transform: translateY(-1px);
+      box-shadow: 0 4px 10px rgba(124, 58, 237, 0.26);
+    }
+    [data-theme="dark"] .sop-rl-hero-pill {
+      background: rgba(139, 92, 246, 0.2);
+      color: #c4b5fd;
+      border-color: rgba(139, 92, 246, 0.45);
+    }
+    [data-theme="dark"] .sop-rl-hero-pill:hover {
+      background: #7c3aed;
+      color: #ffffff;
+      border-color: #8b5cf6;
+    }
+    .sop-rl-section-card {
+      border-left: 4px solid #7c3aed;
+      border-color: rgba(124, 58, 237, 0.28);
+      border-left-color: #7c3aed;
+    }
+    [data-theme="dark"] .sop-rl-section-card {
+      border-color: rgba(139, 92, 246, 0.34);
+      border-left-color: #8b5cf6;
+    }
+    .sop-rl-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+    }
+    .sop-rl-item-card {
+      background: var(--color-bg, #f8fafc);
+      border: 1px solid var(--color-border, #e2e8f0);
+      border-radius: 12px;
+      padding: 0.95rem 1.05rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.72rem;
+      transition: border-color 0.16s ease;
+    }
+    .sop-rl-item-card:hover {
+      border-color: rgba(124, 58, 237, 0.38);
+    }
+    .sop-rl-item-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.65rem;
+      flex-wrap: wrap;
+    }
+    .sop-rl-item-badges {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      flex-wrap: wrap;
+    }
+    .sop-rl-ref-chip {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.78rem;
+      font-weight: 800;
+      padding: 0.15rem 0.5rem;
+      border-radius: 6px;
+      background: var(--color-surface, #ffffff);
+      border: 1px solid var(--color-border, #cbd5e1);
+      color: var(--color-text-main, #0f172a);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.24rem;
+    }
+    .sop-rl-rma-chip {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.74rem;
+      font-weight: 800;
+      padding: 0.15rem 0.5rem;
+      border-radius: 6px;
+      background: rgba(124, 58, 237, 0.12);
+      color: #6d28d9;
+      border: 1px solid rgba(124, 58, 237, 0.3);
+    }
+    [data-theme="dark"] .sop-rl-rma-chip {
+      background: rgba(139, 92, 246, 0.22);
+      color: #ddd6fe;
+      border-color: rgba(139, 92, 246, 0.42);
+    }
+    .sop-rl-linked-orders-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+    }
+    .sop-rl-linked-order {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      padding: 0.6rem 0.85rem;
+      border-radius: 9px;
+      background: var(--color-surface, #ffffff);
+      border: 1px solid rgba(99, 102, 241, 0.28);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+    }
+    .sop-rl-linked-order.is-origin {
+      border-color: rgba(14, 165, 233, 0.34);
+    }
+    [data-theme="dark"] .sop-rl-linked-order {
+      background: rgba(15, 23, 42, 0.55);
+      border-color: rgba(129, 140, 248, 0.32);
+    }
+    .sop-rl-linked-order-main {
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .sop-rl-linked-order-link {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88rem;
+      font-weight: 850;
+      color: var(--color-primary, #4f46e5);
+      text-decoration: none;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+    }
+    .sop-rl-linked-order-link:hover {
+      text-decoration: underline;
+    }
+    [data-theme="dark"] .sop-rl-linked-order-link {
+      color: #a5b4fc;
+    }
+    .sop-rl-meta-row {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem 0.9rem;
+      flex-wrap: wrap;
+      font-size: 0.77rem;
+      color: var(--color-text-muted, #64748b);
+    }
+    .sop-rl-meta-row strong {
+      color: var(--color-text-main, #0f172a);
+    }
+    .sop-rl-products-box {
+      background: var(--color-surface, #ffffff);
+      border: 1px solid var(--color-border, #e2e8f0);
+      border-radius: 9px;
+      padding: 0.6rem 0.8rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.36rem;
+    }
+    [data-theme="dark"] .sop-rl-products-box {
+      background: rgba(15, 23, 42, 0.45);
+    }
+    .sop-rl-prod-line {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      flex-wrap: wrap;
+      font-size: 0.79rem;
+      line-height: 1.35;
+      color: var(--color-text-main, #0f172a);
+    }
+    .sop-rl-dir-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.18rem;
+      font-size: 0.68rem;
+      font-weight: 800;
+      padding: 0.08rem 0.42rem;
+      border-radius: 5px;
+      flex-shrink: 0;
+    }
+    .sop-rl-dir-pill.is-in {
+      background: rgba(239, 68, 68, 0.12);
+      color: #dc2626;
+      border: 1px solid rgba(239, 68, 68, 0.25);
+    }
+    .sop-rl-dir-pill.is-out {
+      background: rgba(16, 185, 129, 0.12);
+      color: #059669;
+      border: 1px solid rgba(16, 185, 129, 0.26);
+    }
+    [data-theme="dark"] .sop-rl-dir-pill.is-in {
+      background: rgba(239, 68, 68, 0.2);
+      color: #fca5a5;
+    }
+    [data-theme="dark"] .sop-rl-dir-pill.is-out {
+      background: rgba(16, 185, 129, 0.2);
+      color: #6ee7b7;
+    }
+    .sop-rl-note-box {
+      font-size: 0.78rem;
+      color: var(--color-text-main, #334155);
+      background: rgba(245, 158, 11, 0.08);
+      border: 1px solid rgba(245, 158, 11, 0.26);
+      border-left: 3px solid #f59e0b;
+      border-radius: 7px;
+      padding: 0.45rem 0.7rem;
+      line-height: 1.4;
+      white-space: pre-wrap;
+    }
+    .sop-rl-actions-row {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 0.4rem;
+      flex-wrap: wrap;
+      padding-top: 0.5rem;
+      border-top: 1px dashed var(--color-border, #e2e8f0);
+    }
+    .sop-rl-actions-row .sop-btn {
+      padding: 0.28rem 0.62rem;
+      font-size: 0.74rem;
+    }
   `;
   document.head.appendChild(style);
 }
@@ -3511,6 +3748,930 @@ function buildSellerLifecycleSteps(orderData, pickerData, trackingInfo, isRetiro
   ];
 }
 
+// ============================================================================
+// 2B. LOGÍSTICA INVERSA ASOCIADA AL PEDIDO (BÚSQUEDA, MATCHING Y RENDER 360°)
+// ============================================================================
+function escapeRegexChars(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function isOrderReverseLogisticsOrder(orderData) {
+  if (!orderData) return false;
+  const rawShop = orderData.raw_shopify_data || {};
+  const extNoHash = String(orderData.external_order_number || '').trim().replace(/^#+/, '').trim();
+  return Boolean(
+    rawShop.is_reverse_logistics === true ||
+    rawShop.rl_id ||
+    String(orderData.origen || '').toLowerCase().includes('inversa') ||
+    String(orderData.external_platform || '').toLowerCase().includes('inversa') ||
+    String(orderData.categoria_entrega || '').toUpperCase().includes('INVERSA') ||
+    /^LI-/i.test(extNoHash)
+  );
+}
+
+function buildRlOrderMatchContext(orderData, siglaMaps = null) {
+  const comercioRaw = String(orderData?.comercio || '').trim();
+  const comercioLower = comercioRaw.toLowerCase();
+  const comercioUpper = comercioRaw.toUpperCase();
+  const comercioFirstWord = (comercioRaw.split(/\s+/)[0] || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+
+  const extRaw = String(orderData?.external_order_number || '').trim();
+  const extNoHash = extRaw.replace(/^#+/, '').trim();
+  const extNoHashLower = extNoHash.toLowerCase();
+  const extAlnum = extNoHash.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+
+  const trkRaw = String(orderData?.tracking_number || '').trim();
+  const trkClean = trkRaw.replace(/^#+/, '').trim();
+  const trkAlnum = trkClean.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+
+  const isCurrentOrderLi = isOrderReverseLogisticsOrder(orderData);
+  const codeParts = isCurrentOrderLi
+    ? { hasPrefix: false, prefix: '', numPart: extNoHash, numLower: extNoHashLower, compact: extAlnum, withHash: '', withDash: '', alnumLower: extAlnum }
+    : parseOrderCodeParts(extRaw);
+
+  let sigla = '';
+  if (comercioUpper) {
+    if (siglaMaps?.commerceToSigla?.get(comercioUpper)) {
+      sigla = String(siglaMaps.commerceToSigla.get(comercioUpper)).trim().toUpperCase();
+    } else if (window.wmsComerciosSiglasMap?.[comercioUpper]) {
+      sigla = String(window.wmsComerciosSiglasMap[comercioUpper]).trim().toUpperCase();
+    }
+  }
+
+  const rawRlId = isUuid(orderData?.raw_shopify_data?.rl_id) ? String(orderData.raw_shopify_data.rl_id).trim() : null;
+
+  return {
+    orderId: String(orderData?.id || '').trim(),
+    comercioRaw,
+    comercioLower,
+    comercioUpper,
+    comercioFirstWord,
+    extRaw,
+    extNoHash,
+    extNoHashLower,
+    extAlnum,
+    trkClean,
+    trkAlnum,
+    isCurrentOrderLi,
+    codeParts,
+    sigla,
+    rawRlId
+  };
+}
+
+function doesRlReferenceMatchOrder(rlRow, orderData, ctx) {
+  if (!rlRow || !orderData) return { matched: false, matchType: null, role: null };
+
+  const orderId = ctx.orderId;
+  const rlId = String(rlRow.id || '').trim();
+  const rlOrigenId = rlRow.origen_order_id ? String(rlRow.origen_order_id).trim() : '';
+  const rlWmsId = rlRow.wms_order_id ? String(rlRow.wms_order_id).trim() : '';
+  const rlRepId = rlRow.replacement_order_id ? String(rlRow.replacement_order_id).trim() : '';
+
+  // Regla A: Vínculo directo por UUID (máxima prioridad y exactitud)
+  if (rlWmsId === orderId || rlRepId === orderId || (ctx.rawRlId && rlId === ctx.rawRlId)) {
+    return { matched: true, matchType: 'direct_id', role: 'self_rl' };
+  }
+  if (rlOrigenId === orderId) {
+    return { matched: true, matchType: 'direct_id', role: 'child_rl' };
+  }
+
+  // Regla B: Anti-colisión estricta — si ya pertenece explícitamente a otro origen_order_id, descartar
+  if (rlOrigenId && rlOrigenId !== orderId) {
+    return { matched: false, matchType: null, role: null };
+  }
+
+  // Regla C: Validación de mismo comercio (si ambos están informados)
+  const rlComLower = String(rlRow.comercio || '').trim().toLowerCase();
+  if (ctx.comercioLower && rlComLower && ctx.comercioLower !== rlComLower) {
+    return { matched: false, matchType: null, role: null };
+  }
+
+  const rlRefRaw = String(rlRow.referencia_pedido || '').trim();
+  if (!rlRefRaw) return { matched: false, matchType: null, role: null };
+
+  const rlRefLower = rlRefRaw.toLowerCase();
+  const rlRefNoHash = rlRefLower.replace(/^#+/, '').trim();
+  const rlRefAlnum = rlRefRaw.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+
+  // Regla D: Si la orden actual YA es una orden LI-..., solo capturar encadenados que referencien este folio LI exacto
+  if (ctx.isCurrentOrderLi) {
+    if (ctx.extNoHashLower && (rlRefNoHash === ctx.extNoHashLower || (ctx.extAlnum.length >= 6 && rlRefAlnum === ctx.extAlnum))) {
+      return { matched: true, matchType: 'reference', role: 'child_rl' };
+    }
+    return { matched: false, matchType: null, role: null };
+  }
+
+  // Regla E1: Coincidencia exacta (insensible a mayúsculas, #, espacios y separadores)
+  if (ctx.extNoHashLower && rlRefNoHash === ctx.extNoHashLower) {
+    return { matched: true, matchType: 'reference', role: 'child_rl' };
+  }
+  if (ctx.extAlnum.length >= 3 && rlRefAlnum === ctx.extAlnum) {
+    return { matched: true, matchType: 'reference', role: 'child_rl' };
+  }
+
+  // Regla E2: Pedido con prefijo/sigla (ej: NOM#2032, BIT11046124, CRO#1530)
+  if (ctx.codeParts.hasPrefix) {
+    const pfx = ctx.codeParts.prefix.toLowerCase();
+    const num = ctx.codeParts.numPart.toLowerCase();
+
+    // Referencia solo numérica (ej: "#2032" o "2032" para NOM#2032 del mismo comercio)
+    if (num.length >= 3 && rlRefNoHash === num) {
+      return { matched: true, matchType: 'reference', role: 'child_rl' };
+    }
+
+    // Token con límite alfanumérico: soporta "BIT 11045364", "bit11045680", "BIT11046124 Completo"
+    const pfxBoundaryRe = new RegExp(`(?:^|[^a-z0-9])${escapeRegexChars(pfx)}[\\s#\\-_]*${escapeRegexChars(num)}(?:$|[^a-z0-9])`, 'i');
+    if (pfxBoundaryRe.test(rlRefRaw)) {
+      return { matched: true, matchType: 'reference', role: 'child_rl' };
+    }
+
+    // Primera palabra del comercio + número: soporta "60132420 cromo#1530" para CRO#1530 de CROMO
+    if (ctx.comercioFirstWord && ctx.comercioFirstWord.length >= 3 && ctx.comercioFirstWord !== pfx && num.length >= 3) {
+      const comWordBoundaryRe = new RegExp(`(?:^|[^a-z0-9])${escapeRegexChars(ctx.comercioFirstWord)}[\\s#\\-_]*${escapeRegexChars(num)}(?:$|[^a-z0-9])`, 'i');
+      if (comWordBoundaryRe.test(rlRefRaw)) {
+        return { matched: true, matchType: 'reference', role: 'child_rl' };
+      }
+    }
+  } else {
+    // Regla E3: Pedido sin prefijo (ej: "2032", "#2032", "48830694407", "13555-2-b")
+    if (ctx.sigla && ctx.extNoHashLower.length >= 3) {
+      const sigLower = ctx.sigla.toLowerCase();
+      if (rlRefAlnum === `${sigLower}${ctx.extAlnum}`) {
+        return { matched: true, matchType: 'reference', role: 'child_rl' };
+      }
+      const sigBoundaryRe = new RegExp(`(?:^|[^a-z0-9])${escapeRegexChars(sigLower)}[\\s#\\-_]*${escapeRegexChars(ctx.extNoHashLower)}(?:$|[^a-z0-9])`, 'i');
+      if (sigBoundaryRe.test(rlRefRaw)) {
+        return { matched: true, matchType: 'reference', role: 'child_rl' };
+      }
+    }
+    if (ctx.extNoHashLower.length >= 5) {
+      const extBoundaryRe = new RegExp(`(?:^|[^a-z0-9])${escapeRegexChars(ctx.extNoHashLower)}(?:$|[^a-z0-9])`, 'i');
+      if (extBoundaryRe.test(rlRefRaw)) {
+        return { matched: true, matchType: 'reference', role: 'child_rl' };
+      }
+    }
+  }
+
+  // Regla E4: Coincidencia por tracking_number (ej: pedidos ML cuya referencia en LI se ingresó con tracking)
+  if (ctx.trkClean.length >= 6) {
+    if (rlRefAlnum === ctx.trkAlnum) {
+      return { matched: true, matchType: 'reference', role: 'child_rl' };
+    }
+    const trkBoundaryRe = new RegExp(`(?:^|[^a-z0-9])${escapeRegexChars(ctx.trkClean)}(?:$|[^a-z0-9])`, 'i');
+    if (trkBoundaryRe.test(rlRefRaw)) {
+      return { matched: true, matchType: 'reference', role: 'child_rl' };
+    }
+  }
+
+  return { matched: false, matchType: null, role: null };
+}
+
+async function fetchAssociatedReverseLogisticsForOrder(orderData, isAdmin = true) {
+  const emptyResult = {
+    records: [],
+    orphanOrders: [],
+    linkedOrdersMap: {},
+    resolvedOriginByRlId: {},
+    isCurrentOrderLi: isOrderReverseLogisticsOrder(orderData),
+    totalCount: 0
+  };
+  if (!orderData || !orderData.id) return emptyResult;
+
+  try {
+    let siglaMaps = null;
+    try {
+      siglaMaps = await getCommercesBySiglaMap();
+    } catch (_) {}
+
+    const ctx = buildRlOrderMatchContext(orderData, siglaMaps);
+    const candidateRlMap = new Map();
+    const candidateOrphanOrders = [];
+    const tasks = [];
+
+    // 1. Consulta directa por UUIDs vinculados en reverse_logistics
+    const idClauses = [
+      `origen_order_id.eq.${ctx.orderId}`,
+      `wms_order_id.eq.${ctx.orderId}`,
+      `replacement_order_id.eq.${ctx.orderId}`
+    ];
+    if (ctx.rawRlId) idClauses.push(`id.eq.${ctx.rawRlId}`);
+
+    tasks.push((async () => {
+      try {
+        const { data, error } = await supabase
+          .from('reverse_logistics')
+          .select('*')
+          .or(idClauses.join(','))
+          .order('created_at', { ascending: false })
+          .limit(30);
+        if (!error && Array.isArray(data)) {
+          data.forEach(row => { if (row?.id) candidateRlMap.set(row.id, row); });
+        }
+      } catch (e) {
+        console.warn('[OrderPage RL] Aviso en consulta directa por UUID:', e);
+      }
+    })());
+
+    // 2. Consulta por referencia_pedido (acotada al mismo comercio) para capturar registros sin origen_order_id
+    if (ctx.comercioRaw) {
+      const searchTokens = [];
+      const addToken = (rawTok) => {
+        const clean = String(rawTok || '').replace(/[#(),"'%*]/g, '').trim();
+        if (clean.length >= 3 && !searchTokens.some(t => t.toLowerCase() === clean.toLowerCase())) {
+          searchTokens.push(clean);
+        }
+      };
+
+      if (ctx.isCurrentOrderLi) {
+        addToken(ctx.extNoHash);
+      } else if (ctx.codeParts.hasPrefix && ctx.codeParts.numPart.length >= 3) {
+        addToken(ctx.codeParts.numPart);
+      } else {
+        addToken(ctx.extNoHash);
+      }
+
+      if (!ctx.isCurrentOrderLi && ctx.trkClean.length >= 6) {
+        addToken(ctx.trkClean);
+      }
+
+      searchTokens.slice(0, 2).forEach(tok => {
+        tasks.push((async () => {
+          try {
+            const { data, error } = await supabase
+              .from('reverse_logistics')
+              .select('*')
+              .ilike('comercio', ctx.comercioRaw)
+              .ilike('referencia_pedido', `%${tok}%`)
+              .order('created_at', { ascending: false })
+              .limit(40);
+            if (!error && Array.isArray(data)) {
+              data.forEach(row => { if (row?.id) candidateRlMap.set(row.id, row); });
+            }
+          } catch (e) {
+            console.warn('[OrderPage RL] Aviso en consulta por referencia:', e);
+          }
+        })());
+      });
+
+      // 3. Red de seguridad: órdenes WMS LI-... huérfanas (sin registro en reverse_logistics) del mismo comercio
+      if (!ctx.isCurrentOrderLi && ctx.extNoHash.length >= 3) {
+        const liPrefixSet = new Set();
+        const addLiPfx = (val) => {
+          const clean = String(val || '').replace(/["(),]/g, '').trim();
+          if (clean.length >= 3) liPrefixSet.add(`LI-${clean}`);
+        };
+        addLiPfx(ctx.extNoHash);
+        addLiPfx(ctx.extRaw);
+        if (ctx.codeParts.hasPrefix) {
+          addLiPfx(ctx.codeParts.compact);
+          addLiPfx(ctx.codeParts.withHash);
+          addLiPfx(ctx.codeParts.withDash);
+          if (ctx.codeParts.numPart.length >= 3) {
+            addLiPfx(`#${ctx.codeParts.numPart}`);
+            addLiPfx(ctx.codeParts.numPart);
+          }
+        }
+        const liOrClauses = Array.from(liPrefixSet).slice(0, 6).map(pfx =>
+          `and(external_order_number.gte."${pfx}",external_order_number.lte."${pfx}\uffff")`
+        );
+        if (liOrClauses.length > 0) {
+          tasks.push((async () => {
+            try {
+              const { data, error } = await supabase
+                .from('orders')
+                .select('id, comercio, external_order_number, estado_wms, status, origen, categoria_entrega, courier, operador, tracking_number, tracking_url, created_at, cantidad, total_value, sku, item, sucursal_pickeo, raw_shopify_data')
+                .eq('comercio', ctx.comercioRaw)
+                .or(liOrClauses.join(','))
+                .order('created_at', { ascending: false })
+                .limit(10);
+              if (!error && Array.isArray(data)) {
+                data.forEach(o => candidateOrphanOrders.push(o));
+              }
+            } catch (_) {}
+          })());
+        }
+      }
+    }
+
+    await Promise.all(tasks);
+
+    // Filtrar y verificar coincidencias con anti-colisión estricta
+    const matchedRecords = [];
+    candidateRlMap.forEach(rlRow => {
+      const check = doesRlReferenceMatchOrder(rlRow, orderData, ctx);
+      if (check.matched) {
+        matchedRecords.push({
+          ...rlRow,
+          _sopMatchType: check.matchType,
+          _sopRole: check.role
+        });
+      }
+    });
+
+    // Ordenar: primero el registro propio (si estamos viendo la orden LI), luego más recientes arriba
+    matchedRecords.sort((a, b) => {
+      if (a._sopRole !== b._sopRole) {
+        return a._sopRole === 'self_rl' ? -1 : 1;
+      }
+      const ta = new Date(a.created_at || 0).getTime() || 0;
+      const tb = new Date(b.created_at || 0).getTime() || 0;
+      return tb - ta;
+    });
+
+    // Resolver resumen de órdenes WMS vinculadas (wms_order_id, replacement_order_id, origen_order_id)
+    const linkedOrderIdsSet = new Set();
+    const coveredOrderIdsSet = new Set([ctx.orderId]);
+    matchedRecords.forEach(rl => {
+      [rl.wms_order_id, rl.replacement_order_id, rl.origen_order_id].forEach(uid => {
+        if (uid && isUuid(uid)) {
+          coveredOrderIdsSet.add(String(uid).trim());
+          if (String(uid).trim() !== ctx.orderId) {
+            linkedOrderIdsSet.add(String(uid).trim());
+          }
+        }
+      });
+    });
+
+    const linkedOrdersMap = {};
+    const resolvedOriginByRlId = {};
+    const postTasks = [];
+
+    if (linkedOrderIdsSet.size > 0) {
+      postTasks.push((async () => {
+        try {
+          const { data: ordRows } = await supabase
+            .from('orders')
+            .select('id, merchant_id, comercio, external_order_number, estado_wms, status, origen, categoria_entrega, courier, operador, tracking_number, tracking_url, created_at, cantidad, total_value, sku, item, sucursal_pickeo')
+            .in('id', Array.from(linkedOrderIdsSet));
+          if (Array.isArray(ordRows)) {
+            const allowedComms = !isAdmin ? getClientAllowedCommerces().map(c => c.toLowerCase()) : [];
+            ordRows.forEach(o => {
+              if (!o?.id) return;
+              if (!isAdmin && allowedComms.length > 0) {
+                const oCom = String(o.comercio || '').trim().toLowerCase();
+                const sameMerchant = window.currentClientUser?.id && o.merchant_id === window.currentClientUser.id;
+                if (!sameMerchant && oCom && !allowedComms.includes(oCom)) return;
+              }
+              linkedOrdersMap[o.id] = o;
+            });
+          }
+        } catch (e) {
+          console.warn('[OrderPage RL] Aviso consultando órdenes WMS vinculadas:', e);
+        }
+      })());
+    }
+
+    // Si estamos viendo una orden LI cuyo registro RL no tiene origen_order_id, intentar resolver el pedido original por referencia
+    if (ctx.isCurrentOrderLi && ctx.comercioRaw) {
+      const selfRlsMissingOrigin = matchedRecords.filter(rl =>
+        rl._sopRole === 'self_rl' && !rl.origen_order_id && rl.referencia_pedido && String(rl.referencia_pedido).trim().length >= 3
+      );
+      selfRlsMissingOrigin.slice(0, 2).forEach(rl => {
+        postTasks.push((async () => {
+          try {
+            const refClean = String(rl.referencia_pedido || '').trim();
+            const vars = buildOrderReferenceVariants(refClean, ctx.sigla ? [ctx.sigla] : (siglaMaps?.allSiglas || []));
+            if (!vars.extList || vars.extList.length === 0) return;
+            const { data: origCandidates } = await supabase
+              .from('orders')
+              .select('id, comercio, external_order_number, estado_wms, status, origen, categoria_entrega, courier, operador, tracking_number, tracking_url, created_at, cantidad, total_value, sku, item, sucursal_pickeo')
+              .eq('comercio', ctx.comercioRaw)
+              .in('external_order_number', vars.extList.slice(0, 20))
+              .order('created_at', { ascending: false })
+              .limit(5);
+            if (Array.isArray(origCandidates) && origCandidates.length > 0) {
+              const bestOrig = origCandidates.find(o => String(o.id) !== ctx.orderId && !isOrderReverseLogisticsOrder(o))
+                || origCandidates.find(o => String(o.id) !== ctx.orderId);
+              if (bestOrig) {
+                linkedOrdersMap[bestOrig.id] = bestOrig;
+                resolvedOriginByRlId[rl.id] = bestOrig.id;
+              }
+            }
+          } catch (_) {}
+        })());
+      });
+    }
+
+    if (postTasks.length > 0) {
+      await Promise.all(postTasks);
+    }
+
+    // Filtrar órdenes LI huérfanas (no cubiertas por ningún registro de reverse_logistics)
+    const orphanOrders = [];
+    const seenOrphanIds = new Set();
+    candidateOrphanOrders.forEach(ord => {
+      if (!ord?.id) return;
+      const oid = String(ord.id).trim();
+      if (coveredOrderIdsSet.has(oid) || seenOrphanIds.has(oid)) return;
+      const extStr = String(ord.external_order_number || '').trim();
+      const strippedRef = extStr.replace(/^LI-/i, '').replace(/-[0-9a-f]{4}$/i, '').trim();
+      const fakeRl = {
+        id: '',
+        comercio: ord.comercio,
+        referencia_pedido: ord.raw_shopify_data?.rl_reference || strippedRef
+      };
+      if (doesRlReferenceMatchOrder(fakeRl, orderData, ctx).matched) {
+        seenOrphanIds.add(oid);
+        orphanOrders.push(ord);
+      }
+    });
+
+    // Almacenar registros en mapa global ligero para acciones de modales sin serializar JSON en atributos HTML
+    window._sopReverseLogisticsMap = window._sopReverseLogisticsMap || {};
+    matchedRecords.forEach(rl => {
+      window._sopReverseLogisticsMap[rl.id] = rl;
+    });
+
+    return {
+      records: matchedRecords,
+      orphanOrders,
+      linkedOrdersMap,
+      resolvedOriginByRlId,
+      isCurrentOrderLi: ctx.isCurrentOrderLi,
+      totalCount: matchedRecords.length + orphanOrders.length
+    };
+  } catch (err) {
+    console.warn('[OrderPage RL] Error obteniendo logística inversa asociada:', err);
+    return emptyResult;
+  }
+}
+
+window.openSopReverseLogisticsAction = function(action, rlId) {
+  const rl = window._sopReverseLogisticsMap?.[rlId];
+  if (!rl) return;
+  let encoded = '{}';
+  try {
+    const cleanCopy = { ...rl };
+    delete cleanCopy._sopMatchType;
+    delete cleanCopy._sopRole;
+    encoded = encodeURIComponent(JSON.stringify(cleanCopy));
+  } catch (_) {}
+
+  if (action === 'rma' && typeof window.openRmaManagementModal === 'function') {
+    window.openRmaManagementModal(rl.id);
+    return;
+  }
+  if (action === 'detail' && typeof window.openReturnsDetail === 'function') {
+    window.openReturnsDetail(encoded);
+    return;
+  }
+  if (action === 'edit' && typeof window.openEditReverseLogisticsModal === 'function') {
+    const cleanCopy = { ...rl };
+    delete cleanCopy._sopMatchType;
+    delete cleanCopy._sopRole;
+    window.openEditReverseLogisticsModal(cleanCopy);
+    return;
+  }
+  if (action === 'receipt' && typeof window.openQuickBranchExchangeReceiptModal === 'function') {
+    window.openQuickBranchExchangeReceiptModal(encoded);
+    return;
+  }
+  if (action === 'label' && typeof window.printSingleExchangeLabel === 'function') {
+    window.printSingleExchangeLabel(encoded);
+    return;
+  }
+  if (action === 'confirm' && typeof window.openConfirmReturnModal === 'function' && document.getElementById('confirm-rl-id')) {
+    window.openConfirmReturnModal(encoded);
+    return;
+  }
+};
+
+function parseRlProductsNormalized(rl) {
+  const incoming = [];
+  const outgoing = [];
+
+  if (Array.isArray(rl?.return_items) && rl.return_items.length > 0) {
+    rl.return_items.forEach(it => {
+      const qty = Number(it.qty ?? it.quantity ?? it.cantidad ?? 1) || 1;
+      const sku = String(it.sku || '').trim();
+      const name = String(it.name || it.title || it.producto_devuelto || 'Producto').trim();
+      const label = sku && !name.toLowerCase().includes(sku.toLowerCase()) ? `${sku} - ${name}` : name;
+      const returnToStock = it.return_to_stock !== undefined ? Boolean(it.return_to_stock) : (it.regresar_a_inventario !== false);
+      incoming.push({ qty, label, returnToStock, comment: String(it.reason || it.comentario || '').trim() });
+    });
+  }
+
+  if (Array.isArray(rl?.exchange_items) && rl.exchange_items.length > 0) {
+    rl.exchange_items.forEach(it => {
+      const qty = Number(it.qty ?? it.quantity ?? it.cantidad ?? 1) || 1;
+      const sku = String(it.sku || '').trim();
+      const name = String(it.name || it.title || it.producto_reemplazo || 'Producto').trim();
+      const label = sku && !name.toLowerCase().includes(sku.toLowerCase()) ? `${sku} - ${name}` : name;
+      outgoing.push({ qty, label });
+    });
+  }
+
+  if (incoming.length === 0 && outgoing.length === 0 && Array.isArray(rl?.productos)) {
+    rl.productos.forEach(p => {
+      if (p?.producto_devuelto) {
+        const qtyDev = (p.qty_devuelto !== undefined && Number(p.qty_devuelto) > 0) ? Number(p.qty_devuelto) : (Number(p.cantidad) || 1);
+        incoming.push({
+          qty: qtyDev,
+          label: String(p.producto_devuelto).trim(),
+          returnToStock: p.regresar_a_inventario !== false,
+          comment: String(p.comentario || '').trim()
+        });
+      }
+      if (p?.producto_reemplazo) {
+        const qtyRep = (p.qty_reemplazo !== undefined && Number(p.qty_reemplazo) > 0) ? Number(p.qty_reemplazo) : (Number(p.cantidad) || 1);
+        outgoing.push({
+          qty: qtyRep,
+          label: String(p.producto_reemplazo).trim()
+        });
+      }
+    });
+  }
+
+  return { incoming, outgoing };
+}
+
+function getRlStatusBadgeHtmlSafe(rl) {
+  if (rl?.workflow_status && typeof window.getRmaWorkflowBadgeHtml === 'function') {
+    return window.getRmaWorkflowBadgeHtml(rl);
+  }
+  const st = String(rl?.status || 'pendiente').toLowerCase().trim();
+  const wf = String(rl?.workflow_status || '').toLowerCase().trim();
+  if (wf === 'completado' || st === 'procesado' || st === 'confirmado') {
+    return `<span class="badge" style="background: rgba(16, 185, 129, 0.14); color: #059669; border: 1px solid rgba(16, 185, 129, 0.32); font-weight: 700; display: inline-flex; align-items: center; gap: 4px;"><i class="ri-checkbox-circle-line"></i> Completado</span>`;
+  }
+  if (wf === 'rechazado' || wf === 'cancelado' || st === 'rechazado' || st === 'cancelado') {
+    return `<span class="badge" style="background: rgba(239, 68, 68, 0.14); color: #dc2626; border: 1px solid rgba(239, 68, 68, 0.32); font-weight: 700; display: inline-flex; align-items: center; gap: 4px;"><i class="ri-close-circle-line"></i> ${wf === 'cancelado' || st === 'cancelado' ? 'Cancelado' : 'Rechazado'}</span>`;
+  }
+  return `<span class="badge" style="background: rgba(245, 158, 11, 0.15); color: #d97706; border: 1px solid rgba(245, 158, 11, 0.34); font-weight: 700; display: inline-flex; align-items: center; gap: 4px;"><i class="ri-time-line"></i> Pendiente</span>`;
+}
+
+function renderReverseLogisticsHeroPillHtml(rlResult) {
+  if (!rlResult || !rlResult.totalCount) return '';
+  const recs = rlResult.records || [];
+  const hasSelfOnly = rlResult.isCurrentOrderLi && recs.length === 1 && recs[0]._sopRole === 'self_rl' && (rlResult.orphanOrders || []).length === 0;
+  const label = hasSelfOnly
+    ? `Logística Inversa · Ref. ${recs[0].referencia_pedido || 'Asociada'}`
+    : `Logística Inversa (${rlResult.totalCount})`;
+  return `
+    <button type="button" class="sop-rl-hero-pill" onclick="document.getElementById('sop-reverse-logistics-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' })" title="Ver órdenes y movimientos de Logística Inversa asociados a este pedido">
+      <i class="ri-arrow-go-back-line"></i>
+      <span>${escapeHtmlSafe(label)}</span>
+    </button>
+  `;
+}
+
+function renderSopLinkedOrderBarHtml(linkedOrder, { roleLabel, isOrigin = false, isAdmin = true, copyBtn }) {
+  if (!linkedOrder || !linkedOrder.id) return '';
+  const folio = linkedOrder.external_order_number
+    ? (String(linkedOrder.external_order_number).startsWith('#') ? linkedOrder.external_order_number : `#${linkedOrder.external_order_number}`)
+    : `#${String(linkedOrder.id).slice(0, 8)}`;
+  const stStyle = getWmsStatusStyle(linkedOrder);
+  const courierText = linkedOrder.courier || linkedOrder.operador || '';
+  const trkText = String(linkedOrder.tracking_number || '').trim();
+  const createdShort = linkedOrder.created_at
+    ? new Date(linkedOrder.created_at).toLocaleDateString('es-CL', { dateStyle: 'short' })
+    : '';
+  const orderUrl = getOrderPageUrl(linkedOrder.id, isAdmin);
+
+  return `
+    <div class="sop-rl-linked-order${isOrigin ? ' is-origin' : ''}">
+      <div class="sop-rl-linked-order-main">
+        <span style="font-size: 0.69rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.03em; color: ${isOrigin ? '#0284c7' : '#6d28d9'}; display: inline-flex; align-items: center; gap: 0.25rem;">
+          <i class="${isOrigin ? 'ri-arrow-left-up-line' : 'ri-links-line'}"></i> ${escapeHtmlSafe(roleLabel)}:
+        </span>
+        <a href="${escapeHtmlSafe(orderUrl)}" target="_blank" rel="noopener" class="sop-rl-linked-order-link" onclick="event.preventDefault(); window.openOrderInNewTab('${linkedOrder.id}', ${isAdmin});" title="Abrir página de este pedido en una nueva pestaña">
+          ${escapeHtmlSafe(folio)} <i class="ri-external-link-line" style="font-size: 0.78rem;"></i>
+        </a>
+        ${copyBtn ? copyBtn(linkedOrder.external_order_number || linkedOrder.id, 'N° Pedido') : ''}
+        <span style="font-size: 0.7rem; font-weight: 750; padding: 0.14rem 0.52rem; border-radius: 999px; background: ${stStyle.bg}; color: ${stStyle.color}; border: 1px solid ${stStyle.border}; display: inline-flex; align-items: center; gap: 0.24rem;">
+          <i class="${stStyle.icon}"></i> ${escapeHtmlSafe(stStyle.label)}
+        </span>
+        ${courierText ? `<span style="font-size: 0.73rem; color: var(--color-text-muted);"><i class="ri-truck-line"></i> ${escapeHtmlSafe(courierText)}${trkText ? ` · <code style="font-size:0.72rem;">${escapeHtmlSafe(trkText)}</code>` : ''}</span>` : ''}
+        ${createdShort ? `<span style="font-size: 0.71rem; color: var(--color-text-muted);"><i class="ri-calendar-line"></i> ${escapeHtmlSafe(createdShort)}</span>` : ''}
+      </div>
+      <div style="display: inline-flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;">
+        <button type="button" class="sop-btn sop-btn-indigo" onclick="window.openOrderInNewTab('${linkedOrder.id}', ${isAdmin})" style="padding: 0.24rem 0.58rem; font-size: 0.72rem;" title="Abrir orden en nueva pestaña">
+          <i class="ri-external-link-line"></i> Abrir Orden
+        </button>
+        <button type="button" class="sop-btn" onclick="window.openSingleOrderHere('${linkedOrder.id}', ${isAdmin})" style="padding: 0.24rem 0.52rem; font-size: 0.72rem;" title="Ver esta orden en esta misma pestaña">
+          <i class="ri-arrow-right-line"></i> Ver aquí
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+function renderAssociatedReverseLogisticsSectionHtml(orderData, rlResult, { isAdmin = true, copyBtn = null } = {}) {
+  if (!rlResult || !rlResult.totalCount) return '';
+
+  const records = rlResult.records || [];
+  const orphanOrders = rlResult.orphanOrders || [];
+  const linkedOrdersMap = rlResult.linkedOrdersMap || {};
+  const resolvedOriginByRlId = rlResult.resolvedOriginByRlId || {};
+  const currentOrderId = String(orderData?.id || '').trim();
+
+  const cambioCount = records.filter(r => String(r.tipo_movimiento || '').toUpperCase() === 'CAMBIO').length
+    + orphanOrders.filter(o => String(o.raw_shopify_data?.rl_type || '').toUpperCase() === 'CAMBIO').length;
+  const devCount = records.filter(r => String(r.tipo_movimiento || '').toUpperCase() !== 'CAMBIO').length
+    + orphanOrders.filter(o => String(o.raw_shopify_data?.rl_type || '').toUpperCase() !== 'CAMBIO').length;
+
+  const isOnlyOwnSelfRecord = rlResult.isCurrentOrderLi && records.length === 1 && records[0]._sopRole === 'self_rl' && orphanOrders.length === 0;
+  const sectionTitle = isOnlyOwnSelfRecord
+    ? 'Registro de Logística Inversa y Pedido de Origen'
+    : `Órdenes de Logística Inversa Asociadas (${rlResult.totalCount})`;
+
+  const summaryChips = [];
+  if (cambioCount > 0) {
+    summaryChips.push(`<span class="badge" style="background: rgba(16, 185, 129, 0.13); color: #059669; border: 1px solid rgba(16, 185, 129, 0.3); font-size: 0.71rem; font-weight: 700; padding: 0.16rem 0.52rem; border-radius: 999px; display: inline-flex; align-items: center; gap: 0.22rem;"><i class="ri-repeat-2-line"></i> ${cambioCount} Cambio${cambioCount === 1 ? '' : 's'}</span>`);
+  }
+  if (devCount > 0) {
+    summaryChips.push(`<span class="badge" style="background: rgba(239, 68, 68, 0.12); color: #dc2626; border: 1px solid rgba(239, 68, 68, 0.28); font-size: 0.71rem; font-weight: 700; padding: 0.16rem 0.52rem; border-radius: 999px; display: inline-flex; align-items: center; gap: 0.22rem;"><i class="ri-arrow-go-back-line"></i> ${devCount} Devolución${devCount === 1 ? '' : 'es'}</span>`);
+  }
+
+  const rlCardsHtml = records.map(rl => {
+    const isCambio = String(rl.tipo_movimiento || '').toUpperCase() === 'CAMBIO';
+    const hasLinkedWmsOrder = Boolean(rl.wms_order_id || rl.replacement_order_id);
+    const isSelfRecord = rl._sopRole === 'self_rl';
+
+    const typeBadgeHtml = isCambio
+      ? `<span class="badge" style="background: rgba(16, 185, 129, 0.15); color: #047857; border: 1px solid rgba(16, 185, 129, 0.36); font-size: 0.74rem; font-weight: 800; padding: 0.18rem 0.56rem; border-radius: 999px; display: inline-flex; align-items: center; gap: 0.26rem;"><i class="ri-repeat-2-line"></i> ${hasLinkedWmsOrder ? 'Pedido Cambio' : 'Cambio'}</span>`
+      : `<span class="badge" style="background: rgba(239, 68, 68, 0.13); color: #b91c1c; border: 1px solid rgba(239, 68, 68, 0.34); font-size: 0.74rem; font-weight: 800; padding: 0.18rem 0.56rem; border-radius: 999px; display: inline-flex; align-items: center; gap: 0.26rem;"><i class="ri-arrow-go-back-line"></i> ${hasLinkedWmsOrder ? 'Pedido Devolución' : 'Devolución'}</span>`;
+
+    const roleChipHtml = isSelfRecord
+      ? `<span style="font-size: 0.69rem; font-weight: 750; padding: 0.14rem 0.48rem; border-radius: 6px; background: rgba(124, 58, 237, 0.12); color: #6d28d9; border: 1px solid rgba(124, 58, 237, 0.28);"><i class="ri-focus-3-line"></i> Solicitud de este pedido</span>`
+      : (rl._sopMatchType === 'reference'
+          ? `<span style="font-size: 0.68rem; font-weight: 700; padding: 0.12rem 0.44rem; border-radius: 6px; background: var(--color-surface); color: var(--color-text-muted); border: 1px solid var(--color-border);" title="Detectado por coincidencia exacta de referencia de pedido y comercio"><i class="ri-hashtag"></i> Por referencia</span>`
+          : '');
+
+    const statusBadgeHtml = getRlStatusBadgeHtmlSafe(rl);
+    const createdDateStr = rl.created_at
+      ? new Date(rl.created_at).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })
+      : '-';
+    const relTime = formatRelativeTimeEs(rl.created_at);
+
+    // Construir barras de órdenes WMS vinculadas (evitando enlazar la misma orden actual)
+    const linkedBars = [];
+    const shownLinkedIds = new Set([currentOrderId]);
+
+    if (isSelfRecord) {
+      const originId = rl.origen_order_id || resolvedOriginByRlId[rl.id] || null;
+      if (originId && linkedOrdersMap[originId] && !shownLinkedIds.has(originId)) {
+        shownLinkedIds.add(originId);
+        linkedBars.push(renderSopLinkedOrderBarHtml(linkedOrdersMap[originId], {
+          roleLabel: 'Pedido Original',
+          isOrigin: true,
+          isAdmin,
+          copyBtn
+        }));
+      }
+    }
+
+    if (rl.wms_order_id && !shownLinkedIds.has(String(rl.wms_order_id))) {
+      shownLinkedIds.add(String(rl.wms_order_id));
+      const wmsOrd = linkedOrdersMap[rl.wms_order_id];
+      if (wmsOrd) {
+        linkedBars.push(renderSopLinkedOrderBarHtml(wmsOrd, {
+          roleLabel: isCambio ? 'Orden WMS de Cambio' : 'Orden WMS de Devolución',
+          isOrigin: false,
+          isAdmin,
+          copyBtn
+        }));
+      } else {
+        linkedBars.push(`
+          <div class="sop-rl-linked-order">
+            <div class="sop-rl-linked-order-main">
+              <span style="font-size: 0.72rem; font-weight: 800; color: #6d28d9;"><i class="ri-links-line"></i> Orden WMS vinculada:</span>
+              <span style="font-family: monospace; font-weight: 800; font-size: 0.82rem;">#${escapeHtmlSafe(String(rl.wms_order_id).slice(0, 8))}</span>
+            </div>
+            <button type="button" class="sop-btn sop-btn-indigo" onclick="window.openOrderInNewTab('${rl.wms_order_id}', ${isAdmin})" style="padding: 0.24rem 0.58rem; font-size: 0.72rem;">
+              <i class="ri-external-link-line"></i> Abrir Orden
+            </button>
+          </div>
+        `);
+      }
+    }
+
+    if (rl.replacement_order_id && !shownLinkedIds.has(String(rl.replacement_order_id))) {
+      shownLinkedIds.add(String(rl.replacement_order_id));
+      const repOrd = linkedOrdersMap[rl.replacement_order_id];
+      if (repOrd) {
+        linkedBars.push(renderSopLinkedOrderBarHtml(repOrd, {
+          roleLabel: 'Orden de Reemplazo',
+          isOrigin: false,
+          isAdmin,
+          copyBtn
+        }));
+      }
+    }
+
+    if (linkedBars.length === 0 && !isSelfRecord && !hasLinkedWmsOrder) {
+      linkedBars.push(`
+        <div style="font-size: 0.75rem; color: var(--color-text-muted); background: var(--color-surface); border: 1px dashed var(--color-border); border-radius: 8px; padding: 0.45rem 0.75rem; display: flex; align-items: center; gap: 0.4rem;">
+          <i class="ri-information-line" style="color: #7c3aed;"></i>
+          <span>Movimiento registrado en Logística Inversa (sin orden WMS de despacho asociada).</span>
+        </div>
+      `);
+    }
+
+    // Metadatos logísticos
+    const modoLabel = rl.modo_entrega === 'sucursal' || rl.logistics_option === 'sucursal_nunoa'
+      ? 'Sucursal Ñuñoa'
+      : (rl.modo_entrega === 'domicilio_rm'
+          ? 'Domicilio RM'
+          : (rl.modo_entrega === 'regiones' ? 'Envío Regiones' : (rl.sucursal || '')));
+    const transportName = rl.inbound_courier || rl.transporte || '';
+    const transportTrk = (rl.inbound_tracking_number || (rl.referencia_transporte && rl.referencia_transporte !== 'N/A' ? rl.referencia_transporte : '')) || '';
+    const transportUrl = rl.inbound_tracking_url || '';
+    const costoEnvio = Number(rl.costo_envio) || 0;
+    const responsableLabel = rl.responsable_pago === 'comercio'
+      ? 'Comercio'
+      : (rl.responsable_pago === 'usuario_final' ? 'Usuario final' : '');
+
+    // Productos normalizados
+    const { incoming, outgoing } = parseRlProductsNormalized(rl);
+    const prodLines = [];
+    incoming.forEach(item => {
+      const stockChip = item.returnToStock
+        ? `<span style="font-size: 0.66rem; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: rgba(16, 185, 129, 0.14); color: #047857;">Retorna a Stock</span>`
+        : `<span style="font-size: 0.66rem; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: rgba(239, 68, 68, 0.13); color: #b91c1c;">Merma / No retorna</span>`;
+      prodLines.push(`
+        <div class="sop-rl-prod-line">
+          <span class="sop-rl-dir-pill is-in"><i class="ri-arrow-left-down-line"></i> Ingresa ${item.qty}x</span>
+          <span style="font-weight: 600;">${escapeHtmlSafe(item.label)}</span>
+          ${stockChip}
+          ${item.comment ? `<span style="font-size: 0.72rem; color: var(--color-text-muted); font-style: italic;">(${escapeHtmlSafe(item.comment)})</span>` : ''}
+        </div>
+      `);
+    });
+    outgoing.forEach(item => {
+      prodLines.push(`
+        <div class="sop-rl-prod-line">
+          <span class="sop-rl-dir-pill is-out"><i class="ri-arrow-right-up-line"></i> Sale ${item.qty}x</span>
+          <span style="font-weight: 600;">${escapeHtmlSafe(item.label)}</span>
+        </div>
+      `);
+    });
+
+    let productsHtml = '';
+    if (prodLines.length > 0) {
+      const visibleLines = prodLines.slice(0, 4).join('');
+      const hiddenLines = prodLines.slice(4);
+      productsHtml = `
+        <div class="sop-rl-products-box">
+          ${visibleLines}
+          ${hiddenLines.length > 0 ? `
+            <details style="margin-top: 0.15rem;">
+              <summary style="cursor: pointer; font-size: 0.73rem; font-weight: 700; color: var(--color-primary);">
+                Ver ${hiddenLines.length} movimiento(s) de producto más...
+              </summary>
+              <div style="display: flex; flex-direction: column; gap: 0.35rem; margin-top: 0.35rem;">
+                ${hiddenLines.join('')}
+              </div>
+            </details>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    // Observaciones / Notas
+    const noteParts = [];
+    const cleanComment = String(rl.comentarios || '').replace(/^\[Concretado en Bodega\]\s*/i, '').trim();
+    if (cleanComment) noteParts.push(cleanComment);
+    if (rl.qc_notes && String(rl.qc_notes).trim()) noteParts.push(`QC: ${String(rl.qc_notes).trim()}`);
+    if (rl.seller_notes && String(rl.seller_notes).trim()) noteParts.push(`Comercio: ${String(rl.seller_notes).trim()}`);
+    if (rl.rejection_reason && String(rl.rejection_reason).trim()) noteParts.push(`Motivo rechazo: ${String(rl.rejection_reason).trim()}`);
+    const noteText = noteParts.join(' · ');
+
+    // Botones de gestión rápida
+    const wfVal = String(rl.workflow_status || '').toLowerCase();
+    const statusVal = String(rl.status || 'pendiente').toLowerCase();
+    const isPortalRma = typeof window.isPortalRmaRecord === 'function'
+      ? window.isPortalRmaRecord(rl)
+      : Boolean(rl.rma_number || ['seller_portal', 'stocka_global_portal', 'stocka_global'].includes(String(rl.portal_origin || '').toLowerCase()));
+    const hasPortalWorkflow = isPortalRma || ['solicitado', 'esperando_pago', 'aprobado_esperando_retorno', 'en_transito_retorno', 'recibido_en_revision', 'reemplazo_en_preparacion', 'cambio_en_preparacion'].includes(wfVal);
+    const canManageRma = hasPortalWorkflow && typeof window.openRmaManagementModal === 'function' && (isAdmin || window.STOCKA_RETURNS_PORTAL_SELLER_ENABLED);
+    const canConfirmPending = isAdmin && !hasPortalWorkflow && statusVal === 'pendiente' && typeof window.openConfirmReturnModal === 'function' && Boolean(document.getElementById('confirm-rl-id'));
+
+    return `
+      <div class="sop-rl-item-card">
+        <div class="sop-rl-item-top">
+          <div class="sop-rl-item-badges">
+            ${typeBadgeHtml}
+            ${statusBadgeHtml}
+            ${rl.referencia_pedido ? `<span class="sop-rl-ref-chip" title="Referencia de pedido registrada en Logística Inversa"><i class="ri-hashtag" style="color: var(--color-text-muted);"></i>${escapeHtmlSafe(rl.referencia_pedido)}</span>` : ''}
+            ${rl.rma_number ? `<span class="sop-rl-rma-chip">${escapeHtmlSafe(rl.rma_number)}</span>` : ''}
+            ${roleChipHtml}
+          </div>
+          <div style="font-size: 0.74rem; color: var(--color-text-muted); display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap;">
+            <span><i class="ri-calendar-event-line"></i> <strong>${escapeHtmlSafe(createdDateStr)}</strong>${relTime ? ` (${escapeHtmlSafe(relTime)})` : ''}</span>
+            ${rl.creado_por ? `<span title="Registrado por"><i class="ri-user-star-line"></i> ${escapeHtmlSafe(rl.creado_por)}</span>` : ''}
+          </div>
+        </div>
+
+        ${linkedBars.length > 0 ? `<div class="sop-rl-linked-orders-stack">${linkedBars.join('')}</div>` : ''}
+
+        <div class="sop-rl-meta-row">
+          ${modoLabel ? `<span><i class="ri-map-pin-2-line" style="color: #7c3aed;"></i> Modalidad: <strong>${escapeHtmlSafe(modoLabel)}</strong></span>` : ''}
+          ${transportName ? `<span><i class="ri-truck-line" style="color: #7c3aed;"></i> Transporte: <strong>${escapeHtmlSafe(transportName)}</strong></span>` : ''}
+          ${transportTrk ? `<span><i class="ri-barcode-line" style="color: #7c3aed;"></i> Guía retorno: ${transportUrl ? `<a href="${escapeHtmlSafe(transportUrl)}" target="_blank" rel="noopener" style="font-family: monospace; font-weight: 700; color: var(--color-primary);">${escapeHtmlSafe(transportTrk)} <i class="ri-external-link-line"></i></a>` : `<strong style="font-family: monospace;">${escapeHtmlSafe(transportTrk)}</strong>`}</span>` : ''}
+          <span><i class="ri-stack-line" style="color: #7c3aed;"></i> Unidades: <strong>${Number(rl.cantidad_total) || (incoming.reduce((s, i) => s + i.qty, 0) + outgoing.reduce((s, i) => s + i.qty, 0)) || 0}</strong></span>
+          ${responsableLabel ? `<span><i class="ri-wallet-3-line" style="color: #7c3aed;"></i> Envío costeado por: <strong>${escapeHtmlSafe(responsableLabel)}</strong>${costoEnvio > 0 ? ` (${formatClpSafe(Math.round(costoEnvio * 1.19))} c/IVA)` : ''}</span>` : ''}
+        </div>
+
+        ${productsHtml}
+
+        ${noteText ? `
+          <div class="sop-rl-note-box">
+            <i class="ri-chat-3-line" style="color: #d97706; margin-right: 0.25rem;"></i>
+            <strong>Observaciones:</strong> ${escapeHtmlSafe(noteText)}
+          </div>
+        ` : ''}
+
+        <div class="sop-rl-actions-row">
+          ${canManageRma ? `
+            <button type="button" class="sop-btn sop-btn-primary" onclick="window.openSopReverseLogisticsAction('rma', '${rl.id}')" style="background: #5c24ff; border-color: #5c24ff;">
+              <i class="ri-shield-check-line"></i> Gestionar RMA
+            </button>
+          ` : ''}
+          ${canConfirmPending ? `
+            <button type="button" class="sop-btn sop-btn-primary" onclick="window.openSopReverseLogisticsAction('confirm', '${rl.id}')">
+              <i class="ri-checkbox-circle-line"></i> Confirmar Recepción
+            </button>
+          ` : ''}
+          ${typeof window.openReturnsDetail === 'function' ? `
+            <button type="button" class="sop-btn sop-btn-indigo" onclick="window.openSopReverseLogisticsAction('detail', '${rl.id}')">
+              <i class="ri-search-eye-line"></i> Ver Detalle
+            </button>
+          ` : ''}
+          ${typeof window.openEditReverseLogisticsModal === 'function' ? `
+            <button type="button" class="sop-btn sop-btn-amber" onclick="window.openSopReverseLogisticsAction('edit', '${rl.id}')">
+              <i class="ri-edit-line"></i> Editar
+            </button>
+          ` : ''}
+          ${typeof window.openQuickBranchExchangeReceiptModal === 'function' ? `
+            <button type="button" class="sop-btn sop-btn-purple" onclick="window.openSopReverseLogisticsAction('receipt', '${rl.id}')">
+              <i class="ri-file-list-3-line"></i> Comprobante
+            </button>
+          ` : ''}
+          ${isCambio && typeof window.printSingleExchangeLabel === 'function' ? `
+            <button type="button" class="sop-btn sop-btn-emerald" onclick="window.openSopReverseLogisticsAction('label', '${rl.id}')">
+              <i class="ri-printer-line"></i> Etiqueta Cambio
+            </button>
+          ` : ''}
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  // Renderizar posibles órdenes WMS LI-... huérfanas (si existieran sin fila en reverse_logistics)
+  const orphanCardsHtml = orphanOrders.map(ord => {
+    const rlType = String(ord.raw_shopify_data?.rl_type || '').toUpperCase();
+    const isCambio = rlType === 'CAMBIO';
+    return `
+      <div class="sop-rl-item-card">
+        <div class="sop-rl-item-top">
+          <div class="sop-rl-item-badges">
+            <span class="badge" style="background: rgba(124, 58, 237, 0.14); color: #6d28d9; border: 1px solid rgba(124, 58, 237, 0.34); font-size: 0.74rem; font-weight: 800; padding: 0.18rem 0.56rem; border-radius: 999px; display: inline-flex; align-items: center; gap: 0.25rem;">
+              <i class="${isCambio ? 'ri-repeat-2-line' : 'ri-arrow-go-back-line'}"></i> ${rlType ? `Orden LI · ${escapeHtmlSafe(rlType)}` : 'Orden Logística Inversa'}
+            </span>
+            ${ord.raw_shopify_data?.rl_reference ? `<span class="sop-rl-ref-chip"><i class="ri-hashtag"></i>${escapeHtmlSafe(ord.raw_shopify_data.rl_reference)}</span>` : ''}
+          </div>
+          <span style="font-size: 0.74rem; color: var(--color-text-muted);">
+            <i class="ri-calendar-event-line"></i> ${ord.created_at ? escapeHtmlSafe(new Date(ord.created_at).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })) : '-'}
+          </span>
+        </div>
+        ${renderSopLinkedOrderBarHtml(ord, {
+          roleLabel: 'Orden WMS Logística Inversa',
+          isOrigin: false,
+          isAdmin,
+          copyBtn
+        })}
+        ${(ord.sku || ord.item) ? `
+          <div class="sop-rl-meta-row">
+            <span><i class="ri-box-3-line" style="color: #7c3aed;"></i> Ítems (${Number(ord.cantidad) || 1} unid.): <strong>${escapeHtmlSafe(ord.item || ord.sku)}</strong></span>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }).join('');
+
+  return `
+    <div id="sop-reverse-logistics-section" class="sop-section-card sop-rl-section-card">
+      <div class="sop-section-header">
+        <h4 class="sop-section-title">
+          <span class="sop-section-icon" style="background: rgba(124, 58, 237, 0.12); color: #7c3aed;">
+            <i class="ri-arrow-go-back-line"></i>
+          </span>
+          <span>${escapeHtmlSafe(sectionTitle)}</span>
+        </h4>
+        <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+          ${summaryChips.join('')}
+        </div>
+      </div>
+      <div class="sop-rl-list">
+        ${rlCardsHtml}
+        ${orphanCardsHtml}
+      </div>
+    </div>
+  `;
+}
+
 function renderSellerOrderPageHtml(ctx) {
   const {
     orderData,
@@ -3549,7 +4710,8 @@ function renderSellerOrderPageHtml(ctx) {
     copyBtn,
     escJsAttr,
     mapContainerId,
-    suppressEnterAnim
+    suppressEnterAnim,
+    reverseLogisticsInfo
   } = ctx;
 
   const isSellerOnHold = Boolean(orderData.wms_on_hold || (typeof window.isOrderWmsOnHold === 'function' && window.isOrderWmsOnHold(orderData)));
@@ -3772,6 +4934,7 @@ function renderSellerOrderPageHtml(ctx) {
               <span style="font-size: 0.76rem; font-weight: 800; padding: 0.22rem 0.68rem; border-radius: 999px; background: ${stStyle.bg}; color: ${stStyle.color}; border: 1px solid ${stStyle.border}; display: inline-flex; align-items: center; gap: 0.3rem;">
                 <i class="${visual.icon}"></i> ${escapeHtmlSafe(visual.badgeLabel)}
               </span>
+              ${renderReverseLogisticsHeroPillHtml(reverseLogisticsInfo)}
               ${categoriaBadgeHtml}
               ${paymentBadgeHtml}
             </div>
@@ -3876,6 +5039,9 @@ function renderSellerOrderPageHtml(ctx) {
           </div>
         </div>
       </div>
+
+      <!-- 3B. ÓRDENES DE LOGÍSTICA INVERSA ASOCIADAS (SOLO SI EXISTEN) -->
+      ${renderAssociatedReverseLogisticsSectionHtml(orderData, reverseLogisticsInfo, { isAdmin: false, copyBtn })}
 
       <!-- 4. LÍNEA DE TIEMPO DEL PEDIDO -->
       <div class="sop-stepper-card">
@@ -4536,6 +5702,21 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
         window._originalApplyWmsFiltersAndRender = window.applyWmsFiltersAndRender;
       }
 
+      if (!window._originalFetchAndRenderAdminReturnsData && typeof window.fetchAndRenderAdminReturnsData === 'function') {
+        window._originalFetchAndRenderAdminReturnsData = window.fetchAndRenderAdminReturnsData;
+      }
+      if (typeof window._originalFetchAndRenderAdminReturnsData === 'function') {
+        window.fetchAndRenderAdminReturnsData = async function(...args) {
+          if (window._activeSingleOrderPageId && !document.getElementById('admin-returns-tbody')) {
+            if (!_sopIsHydrating) {
+              window.renderSingleOrderPage(window._activeSingleOrderPageId, { isAdmin: true, silentRefresh: true });
+            }
+            return;
+          }
+          return window._originalFetchAndRenderAdminReturnsData.apply(this, args);
+        };
+      }
+
       window.applyWmsFiltersAndRender = function(...args) {
         if (window._activeSingleOrderPageId) {
           // Evitar bucles re-entrantes si alguna tarea de hidratación interna dispara applyWmsFiltersAndRender
@@ -4570,6 +5751,21 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
       const existingIdx = window.clientLoadedOrders.findIndex(o => String(o.id) === String(orderData.id));
       if (existingIdx !== -1) window.clientLoadedOrders[existingIdx] = orderData;
       else window.clientLoadedOrders.unshift(orderData);
+
+      if (!window._originalFetchAndRenderReturnsData && typeof window.fetchAndRenderReturnsData === 'function') {
+        window._originalFetchAndRenderReturnsData = window.fetchAndRenderReturnsData;
+      }
+      if (typeof window._originalFetchAndRenderReturnsData === 'function') {
+        window.fetchAndRenderReturnsData = async function(...args) {
+          if (window._activeSingleOrderPageId && !document.getElementById('returns-tbody')) {
+            if (!_sopIsHydrating) {
+              window.renderSingleOrderPage(window._activeSingleOrderPageId, { isAdmin: false, silentRefresh: true });
+            }
+            return;
+          }
+          return window._originalFetchAndRenderReturnsData.apply(this, args);
+        };
+      }
     }
 
     const isOrderDeliveredClosed = String(orderData.estado_wms || '').trim() === 'Entregado';
@@ -4688,6 +5884,23 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
       })()
     ] : [];
 
+    // Tarea ligera local en BD Stocka: detectar órdenes/movimientos de Logística Inversa asociados (siempre activa, incluso en ENTREGADO/sellado)
+    let reverseLogisticsInfo = {
+      records: [],
+      orphanOrders: [],
+      linkedOrdersMap: {},
+      resolvedOriginByRlId: {},
+      isCurrentOrderLi: isOrderReverseLogisticsOrder(orderData),
+      totalCount: 0
+    };
+    const reverseLogisticsTask = (async () => {
+      try {
+        reverseLogisticsInfo = await fetchAssociatedReverseLogisticsForOrder(orderData, isAdmin);
+      } catch (e) {
+        console.warn('[SingleOrderPage] Aviso consultando Logística Inversa asociada:', e);
+      }
+    })();
+
     if (isSealedClosed) {
       const snap = orderData.closed_snapshot || {};
       const snapPick = snap.picking || orderData.picker_history_snapshot || {};
@@ -4700,12 +5913,14 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
       pickerData.sucursal = snapPick.warehouse || snapPick.sucursal || snapLogs[0]?.sucursal || orderData.sucursal_pickeo || null;
       pickerData.observation = snapPick.observation || snapLogs[0]?.comentarios || null;
       pickerData.isCompleted = true;
-      if (adminBaseHydrationTasks.length > 0) {
-        await Promise.all(adminBaseHydrationTasks);
-      }
+      await Promise.all([
+        ...adminBaseHydrationTasks,
+        reverseLogisticsTask
+      ]);
     } else {
       await Promise.all([
         ...adminBaseHydrationTasks,
+        reverseLogisticsTask,
         // Rutas activas de Optiroute (para badge "asignado optiroute" + ruta)
         // IMPORTANTE: consultar solo si no se consultó en los últimos 3 min (sin depender de .size === 0,
         // ya que 0 rutas activas es un estado válido) y con skipRender: true para no disparar re-renders recursivos.
@@ -5560,7 +6775,8 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
         copyBtn,
         escJsAttr,
         mapContainerId,
-        suppressEnterAnim
+        suppressEnterAnim,
+        reverseLogisticsInfo
       });
     } else {
       appContent.innerHTML = `
@@ -5615,6 +6831,7 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
                   <span style="font-size: 0.76rem; font-weight: 750; padding: 0.2rem 0.62rem; border-radius: 999px; background: ${stStyle.bg}; color: ${stStyle.color}; border: 1px solid ${stStyle.border}; display: inline-flex; align-items: center; gap: 0.3rem;">
                     <i class="${stStyle.icon}"></i> ${escapeHtmlSafe(stStyle.label)}
                   </span>
+                  ${renderReverseLogisticsHeroPillHtml(reverseLogisticsInfo)}
                   <span class="sop-hero-meta-pills">
                     ${sealedSnapshotBadgeHtml}
                     ${heroCourierBadgeHtml}
@@ -6072,6 +7289,9 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
             </div>
           </div>
         </div>
+
+        <!-- 2B. ÓRDENES DE LOGÍSTICA INVERSA ASOCIADAS (SOLO SI EXISTEN) -->
+        ${renderAssociatedReverseLogisticsSectionHtml(orderData, reverseLogisticsInfo, { isAdmin, copyBtn })}
 
         <!-- 3. SECCIÓN TIMELINE DE ETAPAS DEL PEDIDO (STEPPER HORIZONTAL) -->
         <div class="sop-stepper-card">
@@ -6795,10 +8015,17 @@ function initOrderSearchAndPageModule() {
       window._activeSingleOrderPageId = null;
       window._activeSingleOrderPageData = null;
       window._lastRenderedOrderPageHtml = null;
+      window._sopReverseLogisticsMap = {};
       _sopIsHydrating = false;
       _sopRenderSeq++;
       if (typeof window._originalApplyWmsFiltersAndRender === 'function') {
         window.applyWmsFiltersAndRender = window._originalApplyWmsFiltersAndRender;
+      }
+      if (typeof window._originalFetchAndRenderAdminReturnsData === 'function') {
+        window.fetchAndRenderAdminReturnsData = window._originalFetchAndRenderAdminReturnsData;
+      }
+      if (typeof window._originalFetchAndRenderReturnsData === 'function') {
+        window.fetchAndRenderReturnsData = window._originalFetchAndRenderReturnsData;
       }
       if (window._orderPageGuardObserver) {
         window._orderPageGuardObserver.disconnect();
