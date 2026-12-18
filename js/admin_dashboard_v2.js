@@ -21,6 +21,12 @@
  */
 
 import supabase from './supabase.js';
+import {
+  loadAndRenderMonthlyTab,
+  drawAllMonthlyCharts,
+  destroyMonthlyCharts,
+  clearMonthlyCache
+} from './admin_dashboard_monthly.js?v=1.0.0';
 
 const AD2_FINANCE_ALLOWED_EMAILS = new Set([
   'stockachile@gmail.com',
@@ -1203,6 +1209,7 @@ function ad2DestroyCharts() {
     } catch (e) {}
     delete ad2Charts[k];
   });
+  destroyMonthlyCharts();
 }
 
 function ad2GetChartTheme() {
@@ -1220,7 +1227,10 @@ function ad2GetChartTheme() {
 function ad2EnsureThemeObserver() {
   if (ad2ThemeObserver) return;
   ad2ThemeObserver = new MutationObserver(() => {
-    if (document.getElementById('ad2-tab-content') && ad2State.data) {
+    if (!document.getElementById('ad2-tab-content')) return;
+    if (ad2State.activeTab === 'monthly') {
+      drawAllMonthlyCharts();
+    } else if (ad2State.data) {
       ad2RenderChartsForActiveTab();
     }
   });
@@ -1248,7 +1258,22 @@ window.ad2SetTab = function(tabKey) {
   document.querySelectorAll('.ad2-tab-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.ad2Tab === tabKey);
   });
+  const periodSel = document.getElementById('ad2-period-select');
+  if (periodSel) {
+    periodSel.style.opacity = tabKey === 'monthly' ? '0.5' : '1';
+    periodSel.disabled = tabKey === 'monthly';
+  }
   ad2RenderActiveTabBody();
+};
+
+window.ad2MonthlyReload = function(force = false) {
+  const contentEl = document.getElementById('ad2-tab-content');
+  if (!contentEl) return;
+  return loadAndRenderMonthlyTab(contentEl, {
+    branch: ad2State.branch,
+    comercio: ad2State.comercio,
+    force
+  });
 };
 
 window.ad2SetFinancePeriod = function(periodId) {
@@ -1328,7 +1353,7 @@ function ad2RenderShell(container) {
           </div>
 
           <div class="ad2-controls">
-            <select id="ad2-period-select" class="ad2-select" title="Rango temporal">
+            <select id="ad2-period-select" class="ad2-select" title="Rango temporal" ${ad2State.activeTab === 'monthly' ? 'disabled style="opacity:0.5;"' : ''}>
               ${[1, 7, 30, 90].map(d => `<option value="${d}" ${ad2State.days === d ? 'selected' : ''}>${periodLabelMap[d]}</option>`).join('')}
             </select>
 
@@ -1364,6 +1389,9 @@ function ad2RenderShell(container) {
             <button type="button" class="ad2-tab-btn ${ad2State.activeTab === 'ops' ? 'active' : ''}" data-ad2-tab="ops" onclick="window.ad2SetTab('ops')">
               <i class="ri-pulse-line"></i> Operación &amp; SLA
               <span id="ad2-badge-ops" class="ad2-tab-badge" style="display:none;">0</span>
+            </button>
+            <button type="button" class="ad2-tab-btn ${ad2State.activeTab === 'monthly' ? 'active' : ''}" data-ad2-tab="monthly" onclick="window.ad2SetTab('monthly')">
+              <i class="ri-calendar-2-line"></i> Comparativa Mensual
             </button>
             ${ad2State.isFinanceAuthorized ? `
               <button type="button" class="ad2-tab-btn ${ad2State.activeTab === 'finance' ? 'active' : ''}" data-ad2-tab="finance" onclick="window.ad2SetTab('finance')">
@@ -1403,18 +1431,34 @@ function ad2RenderShell(container) {
   });
   document.getElementById('ad2-branch-select')?.addEventListener('change', e => {
     ad2State.branch = e.target.value || 'ALL';
-    ad2LoadAndRender(false);
+    if (ad2State.activeTab === 'monthly') {
+      ad2State.data = null;
+      window.ad2MonthlyReload(false);
+    } else {
+      ad2LoadAndRender(false);
+    }
   });
   document.getElementById('admin-dashboard-commerce-select')?.addEventListener('change', e => {
     ad2State.comercio = e.target.value || '';
-    ad2LoadAndRender(false);
+    if (ad2State.activeTab === 'monthly') {
+      ad2State.data = null;
+      window.ad2MonthlyReload(false);
+    } else {
+      ad2LoadAndRender(false);
+    }
   });
   document.getElementById('ad2-refresh-btn')?.addEventListener('click', () => {
     ad2MemCache.clear();
+    clearMonthlyCache();
     if (typeof window.clearDashboardCache === 'function') {
       window.clearDashboardCache('admin_comercios_v1');
     }
-    ad2LoadAndRender(true);
+    if (ad2State.activeTab === 'monthly') {
+      ad2State.data = null;
+      window.ad2MonthlyReload(true);
+    } else {
+      ad2LoadAndRender(true);
+    }
   });
 }
 
@@ -1548,7 +1592,21 @@ function ad2UpdateHeaderIndicators() {
 
 function ad2RenderActiveTabBody() {
   const contentEl = document.getElementById('ad2-tab-content');
-  if (!contentEl || !ad2State.data) return;
+  if (!contentEl) return;
+
+  if (ad2State.activeTab === 'monthly') {
+    ad2DestroyCharts();
+    return loadAndRenderMonthlyTab(contentEl, {
+      branch: ad2State.branch,
+      comercio: ad2State.comercio,
+      force: false
+    });
+  }
+
+  if (!ad2State.data) {
+    ad2LoadAndRender(false);
+    return;
+  }
 
   ad2DestroyCharts();
   const d = ad2State.data;
@@ -3089,9 +3147,16 @@ window.refreshAdminDashboardV2 = function(force = true, selectedCommerce) {
     const sel = document.getElementById('admin-dashboard-commerce-select');
     if (sel) sel.value = selectedCommerce;
   }
-  if (force) ad2MemCache.clear();
+  if (force) {
+    ad2MemCache.clear();
+    clearMonthlyCache();
+  }
   if (!document.getElementById('ad2-tab-content')) {
     return renderAdminDashboardV2(force);
+  }
+  if (ad2State.activeTab === 'monthly') {
+    ad2State.data = null;
+    return window.ad2MonthlyReload(force);
   }
   return ad2LoadAndRender(force);
 };

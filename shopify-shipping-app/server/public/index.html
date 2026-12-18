@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="shopify-api-key" content="__SHOPIFY_CLIENT_ID__" />
+  <title>Stocka Tarifas de Envío Chile — Sin CCS</title>
+  <script src="https://cdn.shopify.com/shopifycloud/app-bridge.js"></script>
+  <style>
+    :root {
+      --bg: #f1f2f4;
+      --card: #ffffff;
+      --border: #e1e3e5;
+      --text: #202223;
+      --muted: #6d7175;
+      --primary: #5e17eb;
+      --primary-hover: #4c11c4;
+      --success-bg: #eefcf1;
+      --success-border: #95e3b0;
+      --success-text: #065f46;
+      --warn-bg: #fff8e6;
+      --warn-border: #f5c542;
+      --warn-text: #7c4a03;
+      --danger-bg: #fef2f2;
+      --danger-text: #991b1b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "San Francisco", "Segoe UI", Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .container { max-width: 1060px; margin: 0 auto; }
+    .header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+      margin-bottom: 18px;
+    }
+    .header h1 { margin: 0; font-size: 20px; font-weight: 700; }
+    .badge {
+      display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: #ede9fe; color: var(--primary);
+    }
+    .badge.ok { background: var(--success-bg); color: var(--success-text); }
+    .banner {
+      border-radius: 12px; padding: 14px 18px; margin-bottom: 18px; display: flex; flex-wrap: wrap;
+      justify-content: space-between; align-items: center; gap: 12px;
+    }
+    .banner.warn { background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn-text); }
+    .banner.ok { background: var(--success-bg); border: 1px solid var(--success-border); color: var(--success-text); }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 18px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+    }
+    .card h2 { margin: 0 0 6px; font-size: 16px; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .profiles-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-top: 12px;
+    }
+    .profile-card {
+      border: 2px solid var(--border); border-radius: 10px; padding: 14px; cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .profile-card:hover { border-color: #a78bfa; }
+    .profile-card.selected { border-color: var(--primary); background: #faf8ff; }
+    .profile-card h3 { margin: 0 0 6px; font-size: 14.5px; }
+    .form-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-top: 12px;
+    }
+    label { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 4px; color: #374151; }
+    input[type="text"], input[type="number"], select {
+      width: 100%; padding: 8px 10px; border: 1px solid #c9cccf; border-radius: 8px;
+      font-size: 13.5px; background: #fff;
+    }
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px; padding: 9px 15px; border-radius: 8px;
+      border: 1px solid #c9cccf; background: #fff; color: var(--text); font-weight: 600;
+      font-size: 13.5px; cursor: pointer; text-decoration: none;
+    }
+    .btn:hover { background: #f6f6f7; }
+    .btn.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .btn.primary:hover { background: var(--primary-hover); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
+    .stats-row {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 10px;
+    }
+    .stat-box { background: #f9fafb; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+    .stat-box .num { font-size: 18px; font-weight: 700; color: var(--text); }
+    .sim-result {
+      margin-top: 12px; padding: 12px; border-radius: 8px; background: #f8fafc; border: 1px solid var(--border);
+    }
+    .rate-pill {
+      display: flex; justify-content: space-between; align-items: center; padding: 10px 12px;
+      background: #fff; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px;
+    }
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; background: #111827; color: #fff;
+      padding: 10px 16px; border-radius: 8px; font-size: 13px; display: none; z-index: 999;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div>
+        <h1>Stocka Tarifas de Envío Chile</h1>
+        <div class="muted" id="shopSubtitle">Cargando configuración de tienda...</div>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <span class="badge">Sin CCS · Compatible Shopify Basic</span>
+        <span class="badge ok" id="versionBadge">Tarifario —</span>
+      </div>
+    </div>
+
+    <div id="pendingBanner" class="banner warn" style="display:none;">
+      <div>
+        <strong>Actualización de tarifas disponible</strong>
+        <div id="pendingDetail" style="font-size:13px; margin-top:2px;"></div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn" id="btnBannerExcel">Descargar planilla (.xlsx)</button>
+        <button class="btn primary" id="btnBannerSync">Actualizar tarifas en Shopify</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>1. Elige tu Perfil de Tarifas</h2>
+      <div class="muted">Cada perfil define qué couriers se muestran en RM y en las demás regiones de Chile.</div>
+      <div class="profiles-grid" id="profilesGrid"></div>
+    </div>
+
+    <div class="card">
+      <h2>2. Política de Precios, IVA y Envío Gratis</h2>
+      <div class="muted">Los costos base son netos. Por defecto aplicamos IVA incluido (× 1,19) y puedes ajustar redondeo o margen.</div>
+      <div class="form-grid">
+        <div>
+          <label for="taxMode">Impuesto (IVA)</label>
+          <select id="taxMode">
+            <option value="iva_included">IVA incluido (× 1,19)</option>
+            <option value="net">Valores netos (sin IVA)</option>
+          </select>
+        </div>
+        <div>
+          <label for="roundingStep">Redondeo comercial</label>
+          <select id="roundingStep">
+            <option value="1">Exacto al peso CLP</option>
+            <option value="10">Al $10 superior</option>
+            <option value="100">Al $100 superior</option>
+            <option value="500">Al $500 superior</option>
+          </select>
+        </div>
+        <div>
+          <label for="marginType">Margen o subsidio</label>
+          <select id="marginType">
+            <option value="none">Sin ajuste (tarifa real)</option>
+            <option value="percent">Porcentaje (%)</option>
+            <option value="fixed_clp">Monto fijo (CLP)</option>
+          </select>
+        </div>
+        <div>
+          <label for="marginValue">Valor margen / subsidio (negativo = subsidio)</label>
+          <input type="number" id="marginValue" value="0" step="1" />
+        </div>
+        <div>
+          <label for="freeEnabled">Envío gratis condicional</label>
+          <select id="freeEnabled">
+            <option value="false">Desactivado</option>
+            <option value="true">Activado</option>
+          </select>
+        </div>
+        <div>
+          <label for="freeMin">Monto mínimo envío gratis (CLP)</label>
+          <input type="number" id="freeMin" value="50000" step="1000" />
+        </div>
+        <div>
+          <label for="freeScope">Cobertura envío gratis</label>
+          <select id="freeScope">
+            <option value="rm_stocka_only">Solo comunas cobertura Stocka RM</option>
+            <option value="rm_only">Toda la Región Metropolitana</option>
+            <option value="all">Todo Chile</option>
+          </select>
+        </div>
+        <div>
+          <label for="showDays">Mostrar días hábiles en Checkout</label>
+          <select id="showDays">
+            <option value="true">Sí (ej. 3 días hábiles)</option>
+            <option value="false">No (solo nombre del courier)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="btn" id="btnSaveConfig">Guardar configuración</button>
+        <button class="btn primary" id="btnSyncShopify">Actualizar tarifas en Shopify</button>
+        <button class="btn" id="btnDownloadExcel">Descargar Planilla (.xlsx)</button>
+        <button class="btn" id="btnDownloadCsv">Descargar CSV</button>
+      </div>
+
+      <div class="stats-row" id="statsRow"></div>
+    </div>
+
+    <div class="card">
+      <h2>3. Simulador de Checkout en Vivo</h2>
+      <div class="muted">Ejecuta exactamente la misma Shopify Function que corre en tu checkout para verificar qué verá tu comprador.</div>
+      <div class="form-grid">
+        <div>
+          <label for="simRegion">Región</label>
+          <select id="simRegion">
+            <option value="CL-RM">CL-RM — Metropolitana</option>
+            <option value="CL-VS">CL-VS — Valparaíso</option>
+            <option value="CL-BI">CL-BI — Biobío</option>
+            <option value="CL-AN">CL-AN — Antofagasta</option>
+            <option value="CL-CO">CL-CO — Coquimbo</option>
+            <option value="CL-LL">CL-LL — Los Lagos</option>
+            <option value="CL-AR">CL-AR — La Araucanía</option>
+            <option value="CL-MA">CL-MA — Magallanes</option>
+          </select>
+        </div>
+        <div>
+          <label for="simCity">Comuna (prueba incluso con errores de tipeo)</label>
+          <input type="text" id="simCity" value="Providencia" placeholder="Ej: Ñuñoa, Algarrobo, Buin..." />
+        </div>
+        <div>
+          <label for="simWeight">Peso del carrito (kg)</label>
+          <input type="number" id="simWeight" value="1.5" step="0.5" min="0" />
+        </div>
+        <div>
+          <label for="simSubtotal">Subtotal carrito (CLP)</label>
+          <input type="number" id="simSubtotal" value="25000" step="1000" min="0" />
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn" id="btnSimulate">Simular Checkout</button>
+      </div>
+      <div id="simOutput" class="sim-result" style="display:none;"></div>
+    </div>
+
+    <div class="card">
+      <h2>4. Historial de Actualizaciones</h2>
+      <table>
+        <thead>
+          <tr><th>Fecha</th><th>Perfil</th><th>Estado</th><th>Zonas</th><th>Tarifas</th><th>Duración</th></tr>
+        </thead>
+        <tbody id="logsBody">
+          <tr><td colspan="6" class="muted">Aún no hay sincronizaciones registradas.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    let appState = null;
+    let selectedProfileCode = 'stocka_rm_plus_couriers';
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.display = 'block';
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.style.display = 'none'; }, 3500);
+    }
+
+    async function getAuthHeaders() {
+      const headers = { 'Content-Type': 'application/json' };
+      try {
+        if (window.shopify && typeof window.shopify.idToken === 'function') {
+          const token = await window.shopify.idToken();
+          if (token) headers['Authorization'] = 'Bearer ' + token;
+        }
+      } catch (e) {}
+      return headers;
+    }
+
+    function getShopQuery() {
+      const p = new URLSearchParams(window.location.search);
+      const shop = p.get('shop');
+      return shop ? '?shop=' + encodeURIComponent(shop) : '';
+    }
+
+    async function apiFetch(path, options = {}) {
+      const headers = await getAuthHeaders();
+      const res = await fetch(path + getShopQuery(), {
+        ...options,
+        headers: { ...headers, ...(options.headers || {}) }
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Error en servidor');
+      return data;
+    }
+
+    function fmtClp(n) {
+      return '$' + Number(n || 0).toLocaleString('es-CL');
+    }
+
+    function renderState(data) {
+      appState = data;
+      selectedProfileCode = data.config.profile_code;
+
+      document.getElementById('shopSubtitle').textContent =
+        `${data.shop.shop_name} (${data.shop.shop_domain}) · Plan: ${data.shop.shop_plan_name || 'Standard'}`;
+      document.getElementById('versionBadge').textContent =
+        `${data.masterVersion.label || 'Tarifario v1'}`;
+
+      // Pending update banner
+      const banner = document.getElementById('pendingBanner');
+      if (data.config.has_pending_update) {
+        banner.style.display = 'flex';
+        const diff = data.config.pending_diff_summary || {};
+        const detail = diff.note ||
+          (diff.changedCouriers?.length
+            ? `Cambios detectados en: ${diff.changedCouriers.join(', ').toUpperCase()}. Revisa o descarga la planilla antes de aplicar.`
+            : 'Tienes cambios sin sincronizar en tu tienda Shopify.');
+        document.getElementById('pendingDetail').textContent = detail;
+      } else {
+        banner.style.display = 'none';
+      }
+
+      // Profile cards
+      const grid = document.getElementById('profilesGrid');
+      grid.innerHTML = '';
+      for (const p of data.profiles) {
+        const div = document.createElement('div');
+        div.className = 'profile-card' + (p.code === selectedProfileCode ? ' selected' : '');
+        div.innerHTML = `<h3>${p.name}</h3><div class="muted">${p.description}</div>`;
+        div.onclick = () => {
+          selectedProfileCode = p.code;
+          document.querySelectorAll('.profile-card').forEach((c) => c.classList.remove('selected'));
+          div.classList.add('selected');
+        };
+        grid.appendChild(div);
+      }
+
+      // Populate form fields
+      const pr = data.config.effective_config.pricing;
+      const dp = data.config.effective_config.display;
+      document.getElementById('taxMode').value = pr.tax_mode || 'iva_included';
+      document.getElementById('roundingStep').value = String(pr.rounding_step || 10);
+      document.getElementById('marginType').value = pr.margin_type || 'none';
+      document.getElementById('marginValue').value = String(pr.margin_value || 0);
+      document.getElementById('freeEnabled').value = String(Boolean(pr.free_shipping?.enabled));
+      document.getElementById('freeMin').value = String(pr.free_shipping?.min_subtotal_clp || 50000);
+      document.getElementById('freeScope').value = pr.free_shipping?.scope || 'rm_stocka_only';
+      document.getElementById('showDays').value = String(dp.show_transit_days !== false);
+
+      // Stats
+      const st = data.compiledStats;
+      document.getElementById('statsRow').innerHTML = `
+        <div class="stat-box"><div class="muted">Comunas cubiertas</div><div class="num">${st.coveredComunas} / ${st.totalComunas}</div></div>
+        <div class="stat-box"><div class="muted">Zonas regionales</div><div class="num">${st.totalZones}</div></div>
+        <div class="stat-box"><div class="muted">Máx. opciones/checkout</div><div class="num">${st.maxRatesPerZoneBracket}</div></div>
+        <div class="stat-box"><div class="muted">Metafields Function</div><div class="num">${(st.metafieldBytes.total / 1024).toFixed(1)} KB</div></div>
+      `;
+
+      // Logs
+      const tbody = document.getElementById('logsBody');
+      if (!data.logs || data.logs.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="muted">Aún no hay sincronizaciones registradas.</td></tr>';
+      } else {
+        tbody.innerHTML = data.logs.map((l) => `
+          <tr>
+            <td>${new Date(l.created_at).toLocaleString('es-CL')}</td>
+            <td>${l.profile_code}</td>
+            <td>${l.status === 'success' ? '✓ Sincronizado' : '✗ Error'}</td>
+            <td>${l.zones_synced ?? '-'}</td>
+            <td>${l.rates_synced ?? '-'}</td>
+            <td>${l.duration_ms ? l.duration_ms + ' ms' : '-'}</td>
+          </tr>
+        `).join('');
+      }
+    }
+
+    function readFormOverrides() {
+      return {
+        pricing: {
+          tax_mode: document.getElementById('taxMode').value,
+          rounding_step: Number(document.getElementById('roundingStep').value),
+          margin_type: document.getElementById('marginType').value,
+          margin_value: Number(document.getElementById('marginValue').value || 0),
+          free_shipping: {
+            enabled: document.getElementById('freeEnabled').value === 'true',
+            min_subtotal_clp: Number(document.getElementById('freeMin').value || 0),
+            scope: document.getElementById('freeScope').value
+          }
+        },
+        display: {
+          show_transit_days: document.getElementById('showDays').value === 'true'
+        }
+      };
+    }
+
+    async function saveConfig() {
+      const res = await apiFetch('/api/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          profile_code: selectedProfileCode,
+          custom_overrides: readFormOverrides()
+        })
+      });
+      showToast('Configuración guardada. Presiona "Actualizar tarifas en Shopify" para aplicar.');
+      await loadState();
+      return res;
+    }
+
+    async function syncShopify() {
+      const btns = [document.getElementById('btnSyncShopify'), document.getElementById('btnBannerSync')];
+      btns.forEach((b) => { b.disabled = true; b.textContent = 'Sincronizando...'; });
+      try {
+        await apiFetch('/api/config', {
+          method: 'POST',
+          body: JSON.stringify({
+            profile_code: selectedProfileCode,
+            custom_overrides: readFormOverrides()
+          })
+        });
+        const res = await apiFetch('/api/sync', { method: 'POST', body: '{}' });
+        showToast(`¡Listo! ${res.zonesSynced} zonas y ${res.ratesSynced} tarifas sincronizadas.`);
+        await loadState();
+      } catch (err) {
+        showToast('Error: ' + err.message);
+      } finally {
+        btns.forEach((b) => { b.disabled = false; b.textContent = 'Actualizar tarifas en Shopify'; });
+      }
+    }
+
+    async function downloadFile(endpoint, fallbackName) {
+      const headers = await getAuthHeaders();
+      delete headers['Content-Type'];
+      const res = await fetch(endpoint + getShopQuery(), { headers });
+      if (!res.ok) return showToast('Error descargando archivo');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const cd = res.headers.get('Content-Disposition') || '';
+      const m = cd.match(/filename="([^"]+)"/);
+      a.download = m ? m[1] : fallbackName;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    async function runSimulation() {
+      const out = document.getElementById('simOutput');
+      out.style.display = 'block';
+      out.innerHTML = '<div class="muted">Simulando checkout...</div>';
+      try {
+        const res = await apiFetch('/api/simulate', {
+          method: 'POST',
+          body: JSON.stringify({
+            provinceCode: document.getElementById('simRegion').value,
+            city: document.getElementById('simCity').value,
+            weightKg: Number(document.getElementById('simWeight').value || 0),
+            subtotalClp: Number(document.getElementById('simSubtotal').value || 0)
+          })
+        });
+        let html = `<div class="muted" style="margin-bottom:8px;">Tarifas nativas evaluadas por la Function: <strong>${res.nativeOptionsConsidered}</strong> → Mostradas al cliente: <strong>${res.visibleOptions.length}</strong></div>`;
+        if (res.visibleOptions.length === 0) {
+          html += `<div style="padding:10px; background:var(--danger-bg); color:var(--danger-text); border-radius:8px;">Sin opciones de despacho visibles para esta comuna bajo el perfil activo.</div>`;
+        } else {
+          html += res.visibleOptions.map((o, idx) => `
+            <div class="rate-pill">
+              <div><strong>${idx === 0 ? '★ ' : ''}${o.title}</strong></div>
+              <div style="font-weight:700;">${o.priceClp === 0 ? 'GRATIS' : fmtClp(o.priceClp)}</div>
+            </div>
+          `).join('');
+        }
+        if (res.validationErrors && res.validationErrors.length > 0) {
+          html += `<div style="margin-top:8px; padding:10px; background:var(--danger-bg); color:var(--danger-text); border-radius:8px;"><strong>Bloqueo Checkout Validation:</strong> ${res.validationErrors.map((e) => e.localizedMessage).join(' | ')}</div>`;
+        }
+        out.innerHTML = html;
+      } catch (err) {
+        out.innerHTML = `<div style="color:var(--danger-text);">Error: ${err.message}</div>`;
+      }
+    }
+
+    async function loadState() {
+      const data = await apiFetch('/api/state');
+      renderState(data);
+    }
+
+    document.getElementById('btnSaveConfig').onclick = saveConfig;
+    document.getElementById('btnSyncShopify').onclick = syncShopify;
+    document.getElementById('btnBannerSync').onclick = syncShopify;
+    document.getElementById('btnDownloadExcel').onclick = () => downloadFile('/api/export/excel', 'tarifas_stocka.xlsx');
+    document.getElementById('btnBannerExcel').onclick = () => downloadFile('/api/export/excel', 'tarifas_stocka.xlsx');
+    document.getElementById('btnDownloadCsv').onclick = () => downloadFile('/api/export/csv', 'tarifas_stocka.csv');
+    document.getElementById('btnSimulate').onclick = runSimulation;
+
+    loadState().catch((e) => {
+      document.getElementById('shopSubtitle').textContent = 'Error cargando estado: ' + e.message;
+    });
+  </script>
+</body>
+</html>

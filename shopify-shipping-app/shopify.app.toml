@@ -1,0 +1,41 @@
+# Stocka Tarifas de Envío Chile — Public Listed Shopify App (Sin CCS / Compatible Shopify Basic)
+# Reemplazar client_id y URLs al crear la app en Shopify Partners Dashboard (https://partners.shopify.com)
+
+client_id = "REPLACE_WITH_SHOPIFY_PARTNER_CLIENT_ID"
+name = "Stocka Tarifas de Envío Chile"
+handle = "stocka-tarifas-envio-chile"
+application_url = "https://shipping.stocka.cl"
+embedded = true
+
+[build]
+automatically_update_urls_on_dev = true
+include_config_on_deploy = true
+
+[access_scopes]
+# Principio de mínimo privilegio: solo envíos, delivery customizations y validaciones de checkout
+scopes = "read_shipping,write_shipping,read_delivery_customizations,write_delivery_customizations,read_validations,write_validations"
+
+[auth]
+redirect_urls = [
+  "https://shipping.stocka.cl/auth/callback",
+  "https://shipping.stocka.cl/auth/shopify/callback"
+]
+
+[webhooks]
+api_version = "2026-07"
+
+  # Obligatorios para Shopify App Store Public Review (GDPR / Privacidad)
+  [[webhooks.subscriptions]]
+  compliance_topics = [
+    "customers/data_request",
+    "customers/redact",
+    "shop/redact"
+  ]
+  uri = "/webhooks/compliance"
+
+  [[webhooks.subscriptions]]
+  topics = [ "app/uninstalled" ]
+  uri = "/webhooks/app-uninstalled"
+
+[pos]
+embedded = false

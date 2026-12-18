@@ -191,7 +191,7 @@ window.openEditOrderItemsModal = async function(orderId) {
     }
 
     const needWarehouses = !Array.isArray(window.tempWarehouses) || window.tempWarehouses.length === 0;
-    const [orderRes, itemsRes, whRes] = await Promise.all([
+    const [orderRes, freshStateRes, itemsRes, whRes] = await Promise.all([
       cachedOrderInMemory
         ? Promise.resolve({ data: cachedOrderInMemory, error: null })
         : supabase
@@ -199,6 +199,13 @@ window.openEditOrderItemsModal = async function(orderId) {
             .select('id, external_order_number, comercio, sucursal_pickeo, estado_wms, status, stock_descontado, picker_alert_active, picker_alert_status, picker_alert_type, picker_alert_summary, picker_alert_skus, picker_alert_notes, picker_alert_by, picker_alert_at, picker_alert_id, raw_shopify_data, raw_woocommerce_data, raw_falabella_data, raw_paris_data, raw_ripley_data, raw_jumpseller_data, raw_tiendanube_data, raw_meli_data, raw_walmart_data')
             .eq('id', orderId)
             .single(),
+      cachedOrderInMemory
+        ? supabase
+            .from('orders')
+            .select('estado_wms, status, stock_descontado, sucursal_pickeo')
+            .eq('id', orderId)
+            .single()
+        : Promise.resolve({ data: null, error: null }),
       supabase
         .from('order_items')
         .select('*, products(id, sku, name, price, is_virtual, image_url, barcode, barcode_wms, send_barcode_to_picker, send_barcode_wms_to_picker, picking_match_strict, inventory(warehouse_id, quantity, committed_quantity, reserved_quantity))')
@@ -212,7 +219,12 @@ window.openEditOrderItemsModal = async function(orderId) {
     if (itemsRes.error) throw itemsRes.error;
     if (whRes.error) throw whRes.error;
 
-    const order = orderRes.data;
+    const order = freshStateRes?.data
+      ? { ...orderRes.data, ...freshStateRes.data }
+      : orderRes.data;
+    if (cachedOrderInMemory && freshStateRes?.data) {
+      Object.assign(cachedOrderInMemory, freshStateRes.data);
+    }
     const orderItems = itemsRes.data || [];
     window.tempWarehouses = whRes.data || [];
 
@@ -1083,13 +1095,24 @@ window.renderEditOrderItemsModal = function(orderId, commerce, existingComment =
   const isDispatched = !!(window.tempEditOrderData && window.tempEditOrderData.isDispatched);
   const isChecked = !!window.tempEditAdjustDispatchedStock;
   const orderNumberDisplay = window.tempEditOrderData?.external_order_number || orderId;
+  const currentWmsStatusLabel = window.tempEditOrderData?.estado_wms || window.tempEditOrderData?.status || 'Despachado';
+  const isReopenedWithStockDeducted = isDispatched && !['Despachado', 'Listo para retiro'].includes(currentWmsStatusLabel);
 
-  const dispatchedTopBannerHtml = (isDispatched && isAdmin) ? `
-    <div style="display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; margin-bottom: 0.75rem; border-radius: var(--radius-sm); background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.35); color: #065f46; font-size: 0.8rem; font-weight: 600;">
-      <i class="ri-truck-line" style="font-size: 1.05rem; color: #059669;"></i>
-      <span>Pedido <strong>#${escapeFn(orderNumberDisplay)}</strong> en estado WMS <strong>Despachado</strong> (stock físico ya rebajado).</span>
-    </div>
-  ` : '';
+  const dispatchedTopBannerHtml = (isDispatched && isAdmin) ? (
+    isReopenedWithStockDeducted
+      ? `
+        <div style="display: flex; align-items: flex-start; gap: 0.55rem; padding: 0.6rem 0.8rem; margin-bottom: 0.75rem; border-radius: var(--radius-sm); background: rgba(245, 158, 11, 0.14); border: 1.5px solid rgba(217, 119, 6, 0.45); color: #92400e; font-size: 0.8rem; font-weight: 600; line-height: 1.4;">
+          <i class="ri-alert-fill" style="font-size: 1.1rem; color: #d97706; margin-top: 0.05rem; flex-shrink: 0;"></i>
+          <span>Pedido <strong>#${escapeFn(orderNumberDisplay)}</strong> en estado WMS <strong>${escapeFn(currentWmsStatusLabel)}</strong> con <strong>stock físico YA descontado previamente</strong>. Si agregas o quitas productos que salieron físicamente, activa la opción de Kardex abajo (o confírmalo al guardar).</span>
+        </div>
+      `
+      : `
+        <div style="display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; margin-bottom: 0.75rem; border-radius: var(--radius-sm); background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.35); color: #065f46; font-size: 0.8rem; font-weight: 600;">
+          <i class="ri-truck-line" style="font-size: 1.05rem; color: #059669;"></i>
+          <span>Pedido <strong>#${escapeFn(orderNumberDisplay)}</strong> en estado WMS <strong>${escapeFn(currentWmsStatusLabel)}</strong> (stock físico ya rebajado).</span>
+        </div>
+      `
+  ) : '';
 
   const dispatchedStockControlHtml = (isDispatched && isAdmin) ? `
     <div id="swal-dispatched-stock-card" style="padding: 0.8rem 0.9rem; border-radius: var(--radius-md); border: 2px solid ${isChecked ? '#dc2626' : '#f59e0b'}; background: ${isChecked ? 'rgba(254, 242, 242, 0.55)' : 'rgba(255, 251, 235, 0.6)'}; margin-bottom: 1.1rem; transition: all 0.2s;">
@@ -1101,7 +1124,7 @@ window.renderEditOrderItemsModal = function(orderId, commerce, existingComment =
             Impactar Inventario Físico y Kardex con esta edición
           </span>
           <span style="font-size: 0.76rem; color: var(--color-text-muted); display: block; margin-top: 0.15rem; line-height: 1.35;">
-            Activa esta opción si deseas que al añadir o quitar productos en este pedido <strong>Despachado</strong> se descuente o reponga el stock físico real en bodega y se actualice su salida en el Kardex.
+            Activa esta opción si deseas que al añadir, modificar o quitar productos en este pedido (<strong>${escapeFn(currentWmsStatusLabel)}</strong> · stock ya descontado) se descuente o reponga el stock físico real en bodega y se registre su salida en el Kardex.
           </span>
         </div>
       </label>
@@ -1457,9 +1480,39 @@ window.saveEditOrderItems = async function(orderId, comment, adjustDispatchedSto
 
     const orderData = window.tempEditOrderData || {};
     const isAdmin = !!orderData.isAdmin;
-    const isDispatched = !!orderData.isDispatched;
     const commerceName = orderData.comercio || '';
     const orderNumDisplay = orderData.external_order_number || orderId;
+
+    // Verificar estado actual en BD antes de guardar para evitar edición parcial si el pedido volvió a cerrarse en segundo plano
+    const { data: liveOrderRow, error: liveOrderErr } = await supabase
+      .from('orders')
+      .select('estado_wms, status, stock_descontado')
+      .eq('id', orderId)
+      .maybeSingle();
+
+    if (!liveOrderErr && liveOrderRow) {
+      orderData.estado_wms = liveOrderRow.estado_wms;
+      orderData.status = liveOrderRow.status;
+      orderData.stock_descontado = liveOrderRow.stock_descontado;
+      orderData.isDispatched = (liveOrderRow.estado_wms === 'Despachado') || (liveOrderRow.estado_wms === 'Listo para retiro') || (liveOrderRow.stock_descontado === true);
+    }
+
+    const isDispatched = !!orderData.isDispatched;
+    const liveEstadoWmsLower = String(orderData.estado_wms || orderData.status || '').toLowerCase().trim();
+    if (liveEstadoWmsLower === 'entregado') {
+      Swal.fire({
+        icon: 'warning',
+        title: 'El pedido volvió a estado ENTREGADO',
+        html: `
+          <div style="text-align: left; font-size: 0.88rem; line-height: 1.45;">
+            <p style="margin-bottom: 0.5rem;">El pedido <strong>#${(window.escapeHtml || (s => s))(orderNumDisplay)}</strong> se encuentra actualmente cerrado en estado <strong>ENTREGADO</strong> en base de datos.</p>
+            <p style="margin: 0; color: var(--color-text-muted);">Por seguridad, no se guardaron cambios parciales. Ejecuta una <strong>Reapertura Administrativa</strong> antes de guardar la edición.</p>
+          </div>
+        `,
+        confirmButtonColor: '#d97706'
+      });
+      return;
+    }
 
     // Validación de seguridad para clientes / observadores
     const userRoleLower = String(window.currentUserProfile?.role || window.userRole || '').toLowerCase().trim();
@@ -1474,7 +1527,7 @@ window.saveEditOrderItems = async function(orderId, comment, adjustDispatchedSto
         return;
       }
     }
-    const estadoWmsLower = String(orderData.estado_wms || orderData.status || '').toLowerCase().trim();
+    const estadoWmsLower = liveEstadoWmsLower;
     const isEditableByFieldAlert = typeof window.isOrderEditableByClientForFieldAlert === 'function'
       && window.isOrderEditableByClientForFieldAlert(orderData);
     if (!isAdmin && estadoWmsLower !== 'en procesamiento' && !isEditableByFieldAlert) {
@@ -1483,41 +1536,84 @@ window.saveEditOrderItems = async function(orderId, comment, adjustDispatchedSto
     }
 
     const dispatchedDiffs = (isDispatched && isAdmin) ? window.computeDispatchedOrderStockDiffs() : { operations: [], virtualNotes: [] };
+    const effectiveStatusLabel = orderData.estado_wms || orderData.status || 'Despachado';
 
-    // Confirmación de seguridad si se impacta kardex en despacho (solo admin)
-    if (isAdmin && isDispatched && adjustDispatchedStock && dispatchedDiffs.operations.length > 0) {
-      const confirmResult = await Swal.fire({
-        icon: 'warning',
-        title: '⚠️ Confirmar Impacto en Inventario y Kardex',
-        width: '620px',
-        html: `
-          <div style="text-align: left; font-size: 0.88rem; line-height: 1.45;">
-            <p style="margin-bottom: 0.65rem; color: var(--color-text-main);">
-              Estás editando el pedido <strong>#${ (window.escapeHtml || (s => s))(orderNumDisplay) }</strong> que ya se encuentra <strong>Despachado</strong>, con la opción de <strong>ajuste de inventario y Kardex activada</strong>.
-            </p>
-            <div style="padding: 0.75rem 0.85rem; background: rgba(220, 38, 38, 0.08); border: 1.5px solid rgba(220, 38, 38, 0.4); border-radius: 6px; margin-bottom: 0.75rem;">
-              <strong style="color: #b91c1c; display: block; margin-bottom: 0.35rem; font-size: 0.84rem;">
-                Efectos inmediatos que se aplicarán al confirmar:
-              </strong>
-              <ul style="margin: 0 0 0 1.15rem; padding: 0; font-size: 0.82rem; display: flex; flex-direction: column; gap: 0.3rem;">
-                ${dispatchedDiffs.operations.map(op => `<li>${op.stock_summary_html}</li>`).join('')}
-              </ul>
+    // Confirmación / decisión explícita de impacto en Inventario y Kardex cuando el pedido ya rebajó stock previamente
+    if (isAdmin && isDispatched && dispatchedDiffs.operations.length > 0) {
+      if (!adjustDispatchedStock) {
+        const decisionResult = await Swal.fire({
+          icon: 'question',
+          title: '¿Impactar Inventario Físico y Kardex?',
+          width: '640px',
+          html: `
+            <div style="text-align: left; font-size: 0.87rem; line-height: 1.45;">
+              <p style="margin-bottom: 0.6rem; color: var(--color-text-main);">
+                El pedido <strong>#${(window.escapeHtml || (s => s))(orderNumDisplay)}</strong> (estado <strong>${(window.escapeHtml || (s => s))(effectiveStatusLabel)}</strong>) <strong>ya descontó stock físico previamente</strong>, y dejaste desactivada la opción de Kardex.
+              </p>
+              <div style="padding: 0.7rem 0.85rem; background: rgba(245, 158, 11, 0.1); border: 1.5px solid rgba(217, 119, 6, 0.45); border-radius: 6px; margin-bottom: 0.7rem;">
+                <strong style="color: #92400e; display: block; margin-bottom: 0.35rem; font-size: 0.83rem;">
+                  Si eliges impactar Inventario y Kardex, se aplicarán estos movimientos reales:
+                </strong>
+                <ul style="margin: 0 0 0 1.15rem; padding: 0; font-size: 0.81rem; display: flex; flex-direction: column; gap: 0.25rem;">
+                  ${dispatchedDiffs.operations.map(op => `<li>${op.stock_summary_html}</li>`).join('')}
+                </ul>
+              </div>
+              <p style="margin: 0; font-size: 0.79rem; color: var(--color-text-muted);">
+                Si guardas <strong>solo en el pedido</strong>, estos productos <strong>NO se descontarán ni aparecerán como salida en el Kardex</strong>.
+              </p>
             </div>
-            <p style="margin: 0; font-size: 0.8rem; color: var(--color-text-muted);">
-              <strong>Motivo registrado:</strong> "${ (window.escapeHtml || (s => s))(comment) }"
-            </p>
-          </div>
-        `,
-        showCancelButton: true,
-        confirmButtonColor: '#dc2626',
-        confirmButtonText: '<i class="ri-check-double-line"></i> Sí, aplicar en Inventario y Kardex',
-        cancelButtonText: 'Volver a edición',
-        allowOutsideClick: false
-      });
+          `,
+          showDenyButton: true,
+          showCancelButton: true,
+          confirmButtonColor: '#dc2626',
+          denyButtonColor: '#64748b',
+          confirmButtonText: '<i class="ri-exchange-box-line"></i> Sí, ajustar Stock y Kardex',
+          denyButtonText: 'Solo guardar en pedido (sin Kardex)',
+          cancelButtonText: 'Volver a edición',
+          allowOutsideClick: false
+        });
 
-      if (!confirmResult.isConfirmed) {
-        window.renderEditOrderItemsModal(orderId, commerceName, comment);
-        return;
+        if (decisionResult.isConfirmed) {
+          adjustDispatchedStock = true;
+          window.tempEditAdjustDispatchedStock = true;
+        } else if (!decisionResult.isDenied) {
+          window.renderEditOrderItemsModal(orderId, commerceName, comment);
+          return;
+        }
+      } else {
+        const confirmResult = await Swal.fire({
+          icon: 'warning',
+          title: '⚠️ Confirmar Impacto en Inventario y Kardex',
+          width: '620px',
+          html: `
+            <div style="text-align: left; font-size: 0.88rem; line-height: 1.45;">
+              <p style="margin-bottom: 0.65rem; color: var(--color-text-main);">
+                Estás editando el pedido <strong>#${(window.escapeHtml || (s => s))(orderNumDisplay)}</strong> (<strong>${(window.escapeHtml || (s => s))(effectiveStatusLabel)}</strong> · stock ya descontado) con la opción de <strong>ajuste de inventario y Kardex activada</strong>.
+              </p>
+              <div style="padding: 0.75rem 0.85rem; background: rgba(220, 38, 38, 0.08); border: 1.5px solid rgba(220, 38, 38, 0.4); border-radius: 6px; margin-bottom: 0.75rem;">
+                <strong style="color: #b91c1c; display: block; margin-bottom: 0.35rem; font-size: 0.84rem;">
+                  Efectos inmediatos que se aplicarán al confirmar:
+                </strong>
+                <ul style="margin: 0 0 0 1.15rem; padding: 0; font-size: 0.82rem; display: flex; flex-direction: column; gap: 0.3rem;">
+                  ${dispatchedDiffs.operations.map(op => `<li>${op.stock_summary_html}</li>`).join('')}
+                </ul>
+              </div>
+              <p style="margin: 0; font-size: 0.8rem; color: var(--color-text-muted);">
+                <strong>Motivo registrado:</strong> "${(window.escapeHtml || (s => s))(comment)}"
+              </p>
+            </div>
+          `,
+          showCancelButton: true,
+          confirmButtonColor: '#dc2626',
+          confirmButtonText: '<i class="ri-check-double-line"></i> Sí, aplicar en Inventario y Kardex',
+          cancelButtonText: 'Volver a edición',
+          allowOutsideClick: false
+        });
+
+        if (!confirmResult.isConfirmed) {
+          window.renderEditOrderItemsModal(orderId, commerceName, comment);
+          return;
+        }
       }
     }
 
@@ -1600,6 +1696,19 @@ window.saveEditOrderItems = async function(orderId, comment, adjustDispatchedSto
 
       const adjustPhysicalStockDelta = async (productId, warehouseId, deltaQty) => {
         if (!productId || !warehouseId || !deltaQty) return;
+        const { error: rpcErr } = await supabase.rpc('admin_apply_order_edit_stock_delta', {
+          p_product_id: productId,
+          p_warehouse_id: warehouseId,
+          p_delta: deltaQty
+        });
+        if (!rpcErr) return;
+
+        // Fallback seguro si el RPC aún no está desplegado en caché
+        const rpcMsg = String(rpcErr.message || '');
+        if (!rpcMsg.includes('admin_apply_order_edit_stock_delta') && rpcErr.code !== 'PGRST202') {
+          throw rpcErr;
+        }
+
         const { data: invRec } = await supabase
           .from('inventory')
           .select('id, quantity')
@@ -1636,6 +1745,7 @@ window.saveEditOrderItems = async function(orderId, comment, adjustDispatchedSto
           .eq('order_id', orderId)
           .eq('product_id', productId)
           .eq('type', 'out')
+          .is('reversed_at', null)
           .limit(1)
           .maybeSingle();
 
@@ -1648,6 +1758,7 @@ window.saveEditOrderItems = async function(orderId, comment, adjustDispatchedSto
             .is('order_id', null)
             .eq('product_id', productId)
             .eq('type', 'out')
+            .is('reversed_at', null)
             .or(`reference_doc.eq.Pedido ${extNum},reference_doc.eq.Pedido #${extNum},reference_doc.eq.Pedido ${orderId}`)
             .limit(1)
             .maybeSingle();
@@ -1679,7 +1790,8 @@ window.saveEditOrderItems = async function(orderId, comment, adjustDispatchedSto
               quantity: newQuantity,
               date: new Date().toISOString(),
               reference_doc: refDocOfficial,
-              order_id: orderId
+              order_id: orderId,
+              created_by_name: userEmail
             }]);
           if (insMovErr) throw insMovErr;
         }

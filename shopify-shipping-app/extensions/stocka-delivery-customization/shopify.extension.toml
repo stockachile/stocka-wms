@@ -1,0 +1,16 @@
+api_version = "2026-07"
+
+[[extensions]]
+name = "Stocka Tarifas por Comuna y Perfil"
+handle = "stocka-delivery-customization"
+type = "function"
+description = "Filtra, renombra y ordena tarifas de envío chilenas por comuna, región y perfil sin requerir CCS (compatible con Shopify Basic)."
+
+  [[extensions.targeting]]
+  target = "cart.delivery-options.transform.run"
+  input_query = "src/cart_delivery_options_transform_run.graphql"
+  export = "cartDeliveryOptionsTransformRun"
+
+  [extensions.build]
+  command = ""
+  path = "dist/function.wasm"

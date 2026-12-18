@@ -1630,8 +1630,10 @@ export function isPosSaleOrder(order) {
   const ag = String(order.agenda || '').trim().toUpperCase();
   if (ag === 'COMPRA EN BODEGA' || ag === 'PUNTO DE VENTA' || ag === 'POS') return true;
   if (order.raw_shopify_data?.is_pos_sale) return true;
+  if (cat === 'RETIRO' || cat === 'DISTRIBUCIÓN' || cat === 'DISTRIBUCION' || cat === 'LOGÍSTICA INVERSA' || cat === 'LOGISTICA INVERSA') return false;
   const shipMethod = String(order.shipping_method || order.shippingMethod || '').trim().toUpperCase();
-  if (shipMethod.includes('PUNTO DE VENTA') || shipMethod.includes('COMPRA EN BODEGA') || shipMethod.includes('VENTA PRESENCIAL')) return true;
+  const isRetiroShipMethod = shipMethod.includes('RETIRO') || shipMethod.includes('PICKUP') || shipMethod.includes('RECOGIDA');
+  if (!isRetiroShipMethod && (shipMethod.includes('PUNTO DE VENTA') || shipMethod.includes('COMPRA EN BODEGA') || shipMethod.includes('VENTA PRESENCIAL'))) return true;
   return false;
 }
 window.isPosSaleOrder = isPosSaleOrder;

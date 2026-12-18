@@ -1,0 +1,45 @@
+# Lean GraphQL input query (~20 complexity pts, well under Shopify's 30-pt limit).
+# Does NOT query cart.lines because Shopify natively filters deliveryOptions by cart weight!
+query CartDeliveryOptionsTransformRunInput {
+  cart {
+    cost {
+      subtotalAmount {
+        amount
+      }
+    }
+    comunaAttr: attribute(key: "_stocka_comuna") {
+      value
+    }
+    regionAttr: attribute(key: "_stocka_region") {
+      value
+    }
+    deliveryGroups {
+      deliveryAddress {
+        countryCode
+        provinceCode
+        city
+      }
+      deliveryOptions {
+        handle
+        title
+        cost {
+          amount
+        }
+      }
+    }
+  }
+  deliveryCustomization {
+    cfg: metafield(namespace: "$app:stocka_shipping", key: "cfg") {
+      value
+    }
+    t: metafield(namespace: "$app:stocka_shipping", key: "t") {
+      value
+    }
+    m1: metafield(namespace: "$app:stocka_shipping", key: "m1") {
+      value
+    }
+    m2: metafield(namespace: "$app:stocka_shipping", key: "m2") {
+      value
+    }
+  }
+}

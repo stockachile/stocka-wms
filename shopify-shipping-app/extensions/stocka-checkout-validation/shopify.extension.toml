@@ -1,0 +1,16 @@
+api_version = "2026-07"
+
+[[extensions]]
+name = "Stocka Validación de Comuna y Cobertura"
+handle = "stocka-checkout-validation"
+type = "function"
+description = "Valida al finalizar el pago que la comuna chilena ingresada sea válida y cuente con cobertura según el perfil Stocka activo."
+
+  [[extensions.targeting]]
+  target = "cart.validations.generate.run"
+  input_query = "src/cart_validations_generate_run.graphql"
+  export = "cartValidationsGenerateRun"
+
+  [extensions.build]
+  command = ""
+  path = "dist/function.wasm"

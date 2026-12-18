@@ -3,6 +3,11 @@ const fs = require('fs');
 const path = require('path');
 const xlsx = require('xlsx');
 const { createClient } = require('@supabase/supabase-js');
+const {
+  arePickerCommercesCompatible,
+  buildSearchNumbers,
+  createLightDataPickerSync
+} = require('./services/lightdata_picker_sync');
 
 // Cargar archivo .env localmente de forma manual si existe
 const envPath = path.join(__dirname, '.env');
@@ -44,10 +49,11 @@ if (!SUPABASE_SERVICE_ROLE_KEY) {
 // Inicializar cliente de Supabase WMS
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-// Inicializar cliente de Supabase Picker para autorrecuperación de trackings
+// Inicializar cliente de Supabase Picker para autorrecuperación de trackings y respaldo de inyección
 const PICKER_URL = 'https://hpomymtecmxujbjxqawu.supabase.co';
 const PICKER_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhwb215bXRlY214dWpianhxYXd1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk5OTE1NzAsImV4cCI6MjA5NTU2NzU3MH0.HD7Fbt7k95N9lB6NBGM87k3eFeZFDGLJK_Tp3EHT6JQ';
 const pickerClient = createClient(PICKER_URL, PICKER_KEY);
+const { syncOrHealAlphaOrderInPicker } = createLightDataPickerSync({ supabase, pickerSupabase: pickerClient });
 
 /**
  * Mapea los estados de envío de LightData a los estados internos del WMS STOCKA
@@ -400,17 +406,32 @@ async function syncLightData() {
       }
     }
 
-    // 4.2 Sincronizar con orders SOLO para envíos nuevos/modificados o pedidos abiertos aún sin tracking Alpha vinculado
+    // 4.2 Sincronizar con orders SOLO para envíos nuevos/modificados, pedidos abiertos aún sin tracking Alpha vinculado
+    //     o pedidos Alpha 'En preparación' sin registro en Picker active_orders (auto-reparación).
     const openOrderRefsNeedingAlpha = new Set();
+    const missingPickerOrderIds = new Set();
+    let healedPickerCount = 0;
+
+    const addRefToNeedingSet = (extVal) => {
+      if (!extVal) return;
+      const ext = String(extVal).trim();
+      if (!ext) return;
+      openOrderRefsNeedingAlpha.add(ext);
+      openOrderRefsNeedingAlpha.add(ext.toUpperCase());
+      openOrderRefsNeedingAlpha.add(ext.replace(/^#/, ''));
+      openOrderRefsNeedingAlpha.add(ext.replace(/^#/, '').toUpperCase());
+    };
+
     try {
       const fourteenDaysAgo = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
       const { data: openOrders } = await supabase
         .from('orders')
-        .select('external_order_number, tracking_number, lightdata_status, estado_wms')
+        .select('id, external_order_number, comercio, tracking_number, lightdata_status, estado_wms, operador, courier, categoria_entrega, wms_on_hold, consolidated_into_order_id, picker_status, raw_lightdata_data')
         .in('estado_wms', ['En procesamiento', 'En preparación', 'Pickeado'])
         .gte('created_at', fourteenDaysAgo)
         .limit(2000);
 
+      const alphaPrepCandidates = [];
       (openOrders || []).forEach(o => {
         const trk = String(o.tracking_number || '').trim();
         const needsLink =
@@ -420,15 +441,66 @@ async function syncLightData() {
           /^46\d{7,}$/.test(trk) ||
           !o.lightdata_status;
         if (needsLink && o.external_order_number) {
-          const ext = String(o.external_order_number).trim();
-          openOrderRefsNeedingAlpha.add(ext);
-          openOrderRefsNeedingAlpha.add(ext.toUpperCase());
-          openOrderRefsNeedingAlpha.add(ext.replace(/^#/, ''));
-          openOrderRefsNeedingAlpha.add(ext.replace(/^#/, '').toUpperCase());
+          addRefToNeedingSet(o.external_order_number);
+        }
+
+        const opUp = String(o.operador || '').toUpperCase().trim();
+        const crUp = String(o.courier || '').toUpperCase().trim();
+        const isAlphaOrd = opUp === 'ALPHA' || crUp === 'CARRIER EXTERNO' || crUp === 'LIGHTDATA';
+        const isLabelOnlyOrd = o.raw_lightdata_data?.label_only === true || o.raw_lightdata_data?.last_mode === 'label_only';
+        const isRetiroOrd = String(o.categoria_entrega || '').toUpperCase().trim() === 'RETIRO';
+        if (
+          o.estado_wms === 'En preparación' &&
+          isAlphaOrd &&
+          !isRetiroOrd &&
+          !o.wms_on_hold &&
+          !o.consolidated_into_order_id &&
+          !isLabelOnlyOrd &&
+          !o.picker_status &&
+          o.external_order_number
+        ) {
+          alphaPrepCandidates.push(o);
         }
       });
+
+      // Detectar en masa qué pedidos Alpha 'En preparación' no figuran aún en Picker active_orders
+      if (alphaPrepCandidates.length > 0 && pickerClient) {
+        const searchKeysSet = new Set();
+        alphaPrepCandidates.forEach(o => {
+          buildSearchNumbers(o.external_order_number).forEach(k => searchKeysSet.add(k));
+        });
+        const allKeys = Array.from(searchKeysSet);
+        const activeRowsByNum = new Map();
+        for (let kIdx = 0; kIdx < allKeys.length; kIdx += 80) {
+          const keyChunk = allKeys.slice(kIdx, kIdx + 80);
+          const { data: actRows, error: actErr } = await pickerClient
+            .from('active_orders')
+            .select('order_number, comercio')
+            .in('order_number', keyChunk);
+          if (!actErr && Array.isArray(actRows)) {
+            actRows.forEach(r => {
+              const norm = String(r.order_number || '').replace(/^#/, '').trim().toUpperCase();
+              if (!norm) return;
+              if (!activeRowsByNum.has(norm)) activeRowsByNum.set(norm, []);
+              activeRowsByNum.get(norm).push(r.comercio || '');
+            });
+          }
+        }
+        alphaPrepCandidates.forEach(o => {
+          const norm = String(o.external_order_number || '').replace(/^#/, '').trim().toUpperCase();
+          const matchedComs = activeRowsByNum.get(norm) || [];
+          const hasInPicker = matchedComs.some(c => arePickerCommercesCompatible(o.comercio, c));
+          if (!hasInPicker) {
+            missingPickerOrderIds.add(o.id);
+            addRefToNeedingSet(o.external_order_number);
+          }
+        });
+        if (missingPickerOrderIds.size > 0) {
+          console.log(`🩺 Detectados ${missingPickerOrderIds.size} pedido(s) Alpha 'En preparación' sin registro en Picker; incluidos para conciliación/auto-reparación.`);
+        }
+      }
     } catch (openErr) {
-      console.warn('⚠️ Aviso consultando pedidos abiertos sin tracking Alpha:', openErr.message);
+      console.warn('⚠️ Aviso consultando pedidos abiertos sin tracking Alpha / Picker:', openErr.message);
     }
 
     const filteredOrderSyncTasks = orderSyncTasks.filter(task => {
@@ -447,7 +519,7 @@ async function syncLightData() {
         const candidateFilters = candidates.map(c => `"${c}"`).join(',');
         let orderQuery = supabase
           .from('orders')
-          .select('id, status, estado_wms, external_order_number, tracking_number, tracking_url, courier, operador, lightdata_status, raw_lightdata_data, comercio, categoria_entrega, agenda')
+          .select('id, status, estado_wms, created_at, external_order_number, tracking_number, tracking_url, courier, operador, lightdata_status, raw_lightdata_data, comercio, categoria_entrega, agenda, wms_on_hold, consolidated_into_order_id, picker_status')
           .or(`external_order_number.in.(${candidateFilters}),tracking_number.in.(${candidateFilters})`);
 
         // Solo filtrar por comercio en orders si resolvedComercio no es la cuenta genérica "Stocka 1" / "Stocka CL"
@@ -508,23 +580,28 @@ async function syncLightData() {
             const hasCourierChange = dbOrder.courier !== 'CARRIER EXTERNO' && dbOrder.courier !== 'LIGHTDATA';
             const hasTrackingChange = Boolean(updatePayload.tracking_number && updatePayload.tracking_number !== currentTrack);
             const needsUpdate = hasLightDataStatusChange || hasCourierChange || hasTrackingChange;
+            const needsPickerCheck = needsUpdate || missingPickerOrderIds.has(dbOrder.id);
 
             if (needsUpdate) {
               await supabase
                 .from('orders')
                 .update(updatePayload)
                 .eq('id', dbOrder.id);
+            }
 
-              if (pickerClient && extNum) {
-                const activeTrack = updatePayload.tracking_number || currentTrack || id;
-                if (activeTrack && !activeTrack.startsWith('460') && !/^46\d{7,}$/.test(activeTrack) && activeTrack !== extNum) {
-                  try {
-                    await pickerClient
-                      .from('active_orders')
-                      .update({ tracking: activeTrack, operator: 'ALPHA' })
-                      .in('order_number', [extNum, '#' + extNum.replace(/^#/, ''), extNum.replace(/^#/, '')]);
-                  } catch (pErr) {}
+            if (needsPickerCheck && pickerClient && extNum) {
+              const activeTrack = updatePayload.tracking_number || currentTrack || id;
+              const mergedOrderSummary = needsUpdate ? { ...dbOrder, ...updatePayload } : dbOrder;
+              try {
+                const pickerRes = await syncOrHealAlphaOrderInPicker(mergedOrderSummary, activeTrack, {
+                  allowAutoHeal: true,
+                  graceMs: 5 * 60 * 1000
+                });
+                if (pickerRes?.action === 'healed_inserted') {
+                  healedPickerCount++;
                 }
+              } catch (pErr) {
+                console.warn(`⚠️ Aviso sincronizando/reparando Picker para ${extNum}:`, pErr.message);
               }
             }
           }
@@ -542,6 +619,7 @@ async function syncLightData() {
     console.log(`Sincronización finalizada:`);
     console.log(`- Envíos upsertados en tabla dedicada (lightdata_envios): ${dbUpsertCount}`);
     console.log(`- Pedidos coincidentes actualizados en WMS (orders): ${matchingOrdersCount}`);
+    console.log(`- Pedidos Alpha auto-reparados en Picker: ${healedPickerCount}`);
     console.log(`========================================`);
 
   } catch (error) {

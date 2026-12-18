@@ -1,0 +1,36 @@
+# Lean GraphQL input query (~18 complexity pts, well under Shopify's 30-pt limit).
+query CartValidationsGenerateRunInput {
+  buyerJourney {
+    step
+  }
+  cart {
+    comunaAttr: attribute(key: "_stocka_comuna") {
+      value
+    }
+    regionAttr: attribute(key: "_stocka_region") {
+      value
+    }
+    deliveryGroups {
+      selectedDeliveryOption {
+        deliveryMethodType
+        title
+      }
+      deliveryAddress {
+        countryCode
+        provinceCode
+        city
+      }
+    }
+  }
+  validation {
+    cfg: metafield(namespace: "$app:stocka_shipping", key: "cfg") {
+      value
+    }
+    m1: metafield(namespace: "$app:stocka_shipping", key: "m1") {
+      value
+    }
+    m2: metafield(namespace: "$app:stocka_shipping", key: "m2") {
+      value
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "stocka-shopify-shipping-app",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Public Listed Shopify App for Chile Shipping Rates by Profile without CCS (Shopify Basic compatible)",
+  "scripts": {
+    "dev": "shopify app dev",
+    "build": "shopify app build",
+    "deploy": "shopify app deploy",
+    "start": "node server/index.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "build:theme-data": "node scripts/build_theme_comunas_asset.mjs",
+    "typegen": "shopify app function typegen"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.108.0",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@shopify/cli": "^3.78.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

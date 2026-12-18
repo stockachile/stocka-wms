@@ -87,6 +87,14 @@ function extractPickerRowTimestampMs(row) {
   if (!row) return 0;
   const createdMs = row.created_at ? new Date(row.created_at).getTime() : 0;
   const updatedMs = row.updated_at ? new Date(row.updated_at).getTime() : 0;
+  const rawFechaRetiro = String(row.fecha_retiro || '').trim();
+  let retiroMs = 0;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(rawFechaRetiro)) {
+    const rawHoraRetiro = String(row.hora_retiro || '').trim();
+    const horaRetPart = /^\d{2}:\d{2}(:\d{2})?$/.test(rawHoraRetiro) ? (rawHoraRetiro.length === 5 ? `${rawHoraRetiro}:00` : rawHoraRetiro) : '12:00:00';
+    const parsedRet = new Date(`${rawFechaRetiro}T${horaRetPart}-03:00`).getTime();
+    if (!isNaN(parsedRet)) retiroMs = parsedRet;
+  }
   const rawFecha = String(row.fecha || '').trim();
   let fechaMs = 0;
   if (/^\d{4}-\d{2}-\d{2}$/.test(rawFecha)) {
@@ -95,11 +103,24 @@ function extractPickerRowTimestampMs(row) {
     const parsed = new Date(`${rawFecha}T${horaPart}-03:00`).getTime();
     if (!isNaN(parsed)) fechaMs = parsed;
   }
+  if (retiroMs) {
+    return Math.max(retiroMs, updatedMs || 0);
+  }
   if (fechaMs && createdMs) {
     if (Math.abs(createdMs - fechaMs) > 2 * 24 * 60 * 60 * 1000) return fechaMs;
     return createdMs;
   }
   return updatedMs || createdMs || fechaMs || 0;
+}
+
+function isOrderAutoCloseBlockedByAdminReopen(wmsOrder, pickerRowOrMs) {
+  if (!wmsOrder || !wmsOrder.admin_reopened_at) return false;
+  const reopenedMs = new Date(wmsOrder.admin_reopened_at).getTime();
+  if (isNaN(reopenedMs) || reopenedMs <= 0) return false;
+  const evtMs = typeof pickerRowOrMs === 'number'
+    ? pickerRowOrMs
+    : extractPickerRowTimestampMs(pickerRowOrMs);
+  return !evtMs || evtMs <= (reopenedMs + 5000);
 }
 
 function isPickerRowAfterOrderCreation(wmsOrder, pickerRow) {
@@ -485,6 +506,7 @@ async function run() {
         tracking_number,
         categoria_entrega,
         estado_wms,
+        admin_reopened_at,
         agenda,
         sucursal_pickeo,
         operador,
@@ -570,7 +592,7 @@ async function run() {
             .select(`
               id, created_at, external_order_number, external_platform, origen, status, payment_status, total_value,
               comercio, customer_name, customer_email, customer_phone, shipping_address, shipping_city, shipping_complement,
-              shipping_method, courier, tracking_number, categoria_entrega, estado_wms, agenda, sucursal_pickeo, operador,
+              shipping_method, courier, tracking_number, categoria_entrega, estado_wms, admin_reopened_at, agenda, sucursal_pickeo, operador,
               has_picking_request, picking_request_status, is_consolidated, consolidated_into_order_id,
               preparation_priority, preparation_priority_reason, preparation_priority_at, preparation_priority_by,
               picker_alert_active, picker_alert_status, picker_alert_type, picker_alert_summary, picker_alert_skus,
@@ -1076,6 +1098,10 @@ async function run() {
           const finalStatus = (matchedLog && matchedLog.estado) || firstAct.sheet_status || 'Completado';
           const finalOp = (matchedLog && matchedLog.picker) || firstAct.operator || null;
           const isRetirado = String(finalStatus || '').trim().toUpperCase() === 'RETIRADO';
+          if (isRetirado && isOrderAutoCloseBlockedByAdminReopen(wmsOrder, matchedLog || firstAct)) {
+            console.log(`🛡️ [REAPERTURA ADMIN] Pedido ${orderNo} fue reabierto manualmente el ${wmsOrder.admin_reopened_at}; omitiendo auto-cierre por evento anterior (${finalStatus}).`);
+            continue;
+          }
           const targetWmsState = isRetirado ? 'Entregado' : (isRetiro ? 'Listo para retiro' : 'Pickeado');
           const targetInternalStatus = isRetirado ? 'retirado' : (isRetiro ? 'listo para retiro' : 'preparado');
           const scLabel = (matchedLog && matchedLog.scanned_label) || firstAct.scanned_label || null;
@@ -1576,7 +1602,7 @@ async function run() {
         try {
           const { data: pickupRows } = await pickerClient
             .from('sucursal_pickups')
-            .select('estado_pedido, comercio, created_at, updated_at')
+            .select('estado_pedido, comercio, fecha_retiro, hora_retiro, created_at, updated_at')
             .eq('pedido', orderNo)
             .order('created_at', { ascending: false })
             .limit(5);
@@ -1597,33 +1623,38 @@ async function run() {
               }
               isPickupHandled = true;
             } else if (st === 'ENTREGADO') {
-              console.log(`📦 Pedido ${orderNo} fue entregado en Punto de Retiro. Sincronizando WMS a 'Entregado'...`);
-              const nowIso = new Date().toISOString();
-              const orderHistoryLogs = (allLogsByOrderMap.get(cleanOrderNo) || []).filter(l => isPickerRowAfterOrderCreation(wmsOrder, l));
-              const retSnap = {
-                status: 'Retirado',
-                operator: orderHistoryLogs[0]?.picker || null,
-                sucursal: wmsOrder.sucursal_pickeo || 'Sucursal Ñuñoa',
-                scanned_label: orderHistoryLogs[0]?.scanned_label || null,
-                items_summary: orderHistoryLogs[0]?.items_summary || null,
-                observation: orderHistoryLogs[0]?.comentarios || null,
-                history_logs: orderHistoryLogs,
-                synced_at: nowIso
-              };
-              const { error: upEntErr } = await wmsClient.from('orders').update({
-                estado_wms: 'Entregado',
-                status: 'retirado',
-                stock_descontado: true,
-                delivered_at: nowIso,
-                closed_at: nowIso,
-                closed_by_automation: 'auto-pickup-retirado-to-entregado',
-                picker_history_snapshot: retSnap
-              }).in('id', targetGroupOrderIds);
-              if (upEntErr) {
-                await wmsClient.from('orders').update({ estado_wms: 'Entregado', status: 'retirado', stock_descontado: true }).in('id', targetGroupOrderIds);
+              if (isOrderAutoCloseBlockedByAdminReopen(wmsOrder, pickupCheck)) {
+                console.log(`🛡️ [REAPERTURA ADMIN] Pedido ${orderNo} fue reabierto manualmente el ${wmsOrder.admin_reopened_at}; omitiendo auto-cierre por retiro previo en sucursal_pickups.`);
+                isPickupHandled = true;
+              } else {
+                console.log(`📦 Pedido ${orderNo} fue entregado en Punto de Retiro. Sincronizando WMS a 'Entregado'...`);
+                const nowIso = new Date().toISOString();
+                const orderHistoryLogs = (allLogsByOrderMap.get(cleanOrderNo) || []).filter(l => isPickerRowAfterOrderCreation(wmsOrder, l));
+                const retSnap = {
+                  status: 'Retirado',
+                  operator: orderHistoryLogs[0]?.picker || null,
+                  sucursal: wmsOrder.sucursal_pickeo || 'Sucursal Ñuñoa',
+                  scanned_label: orderHistoryLogs[0]?.scanned_label || null,
+                  items_summary: orderHistoryLogs[0]?.items_summary || null,
+                  observation: orderHistoryLogs[0]?.comentarios || null,
+                  history_logs: orderHistoryLogs,
+                  synced_at: nowIso
+                };
+                const { error: upEntErr } = await wmsClient.from('orders').update({
+                  estado_wms: 'Entregado',
+                  status: 'retirado',
+                  stock_descontado: true,
+                  delivered_at: nowIso,
+                  closed_at: nowIso,
+                  closed_by_automation: 'auto-pickup-retirado-to-entregado',
+                  picker_history_snapshot: retSnap
+                }).in('id', targetGroupOrderIds);
+                if (upEntErr) {
+                  await wmsClient.from('orders').update({ estado_wms: 'Entregado', status: 'retirado', stock_descontado: true }).in('id', targetGroupOrderIds);
+                }
+                await wmsClient.from('store_pickups').update({ estado_pedido: 'ENTREGADO' }).in('pedido', [orderNo, '#' + orderNo.replace(/^#/, ''), orderNo.replace(/^#/, '')]);
+                isPickupHandled = true;
               }
-              await wmsClient.from('store_pickups').update({ estado_pedido: 'ENTREGADO' }).in('pedido', [orderNo, '#' + orderNo.replace(/^#/, ''), orderNo.replace(/^#/, '')]);
-              isPickupHandled = true;
             }
           }
         } catch (pickErr) {
@@ -1656,6 +1687,10 @@ async function run() {
         if (matchedCompletedLog) {
           const logs = [matchedCompletedLog];
           const isRetirado = String(logs[0].estado || '').trim().toUpperCase() === 'RETIRADO';
+          if (isRetirado && isOrderAutoCloseBlockedByAdminReopen(wmsOrder, matchedCompletedLog)) {
+            console.log(`🛡️ [REAPERTURA ADMIN] Pedido ${orderNo} fue reabierto manualmente el ${wmsOrder.admin_reopened_at}; omitiendo auto-cierre por log histórico anterior (${logs[0].estado}).`);
+            continue;
+          }
           const targetWmsState = isRetirado ? 'Entregado' : (isRetiro ? 'Listo para retiro' : 'Pickeado');
           const targetInternalStatus = isRetirado ? 'retirado' : (isRetiro ? 'listo para retiro' : 'preparado');
           const nowIso = new Date().toISOString();
@@ -1901,7 +1936,7 @@ async function syncPickedRetiroOrdersToEntregado() {
   try {
     const { data: pickedOrders, error: pErr } = await wmsClient
       .from('orders')
-      .select('id, created_at, external_order_number, comercio, sucursal_pickeo, agenda, categoria_entrega, estado_wms')
+      .select('id, created_at, external_order_number, comercio, sucursal_pickeo, agenda, categoria_entrega, estado_wms, admin_reopened_at')
       .in('estado_wms', ['Pickeado', 'Listo para retiro']);
 
     if (pErr || !pickedOrders || pickedOrders.length === 0) return;
@@ -1927,7 +1962,7 @@ async function syncPickedRetiroOrdersToEntregado() {
       const [pickRes, histRes] = await Promise.all([
         pickerClient
           .from('sucursal_pickups')
-          .select('pedido, comercio, estado_pedido, sucursal, created_at, updated_at')
+          .select('pedido, comercio, estado_pedido, sucursal, fecha_retiro, hora_retiro, created_at, updated_at')
           .in('pedido', chunk)
           .eq('estado_pedido', 'ENTREGADO'),
         pickerClient
@@ -1965,9 +2000,13 @@ async function syncPickedRetiroOrdersToEntregado() {
       const clean = String(o.external_order_number || o.id || '').replace(/^#/, '').trim().toUpperCase();
       const matchedPickup = (pickupsByClean.get(clean) || []).find(p =>
         arePickerCommercesCompatible(o.comercio, p.comercio) &&
-        isPickerRowAfterOrderCreation(o, p)
+        isPickerRowAfterOrderCreation(o, p) &&
+        !isOrderAutoCloseBlockedByAdminReopen(o, p)
       ) || null;
-      const matchedLog = (logsByClean.get(clean) || []).find(l => isPickerRowAfterOrderCreation(o, l)) || null;
+      const matchedLog = (logsByClean.get(clean) || []).find(l =>
+        isPickerRowAfterOrderCreation(o, l) &&
+        !isOrderAutoCloseBlockedByAdminReopen(o, l)
+      ) || null;
       if (matchedPickup || matchedLog) {
         toEntregado.push({ ord: o, pickup: matchedPickup, log: matchedLog });
       }

@@ -1,0 +1,217 @@
+{% comment %}
+  Stocka Tarifas de Envío Chile — Theme App Extension Block
+  Inserta un selector limpio de Región y Comuna (346 comunas oficiales de Chile) en la página de carrito
+  para guardar `_stocka_comuna` / `_stocka_region` en el carrito y pre-llenar el campo Ciudad en Checkout.
+  Compatible con Shopify Basic / Grow / Advanced / Plus (sin Checkout UI Extensions).
+{% endcomment %}
+
+<div
+  id="stocka-comuna-widget-{{ block.id }}"
+  class="stocka-comuna-box"
+  data-required="{{ block.settings.require_before_checkout }}"
+  style="margin: 16px 0; padding: 14px 16px; border: 1px solid {{ block.settings.border_color }}; border-radius: 10px; background: {{ block.settings.bg_color }}; font-family: inherit;"
+>
+  <div style="font-weight: 600; font-size: 14px; margin-bottom: 4px; color: #111827;">
+    {{ block.settings.heading }}
+  </div>
+  {% if block.settings.subheading != blank %}
+    <div style="font-size: 12.5px; color: #4b5563; margin-bottom: 10px;">
+      {{ block.settings.subheading }}
+    </div>
+  {% endif %}
+
+  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+    <div>
+      <label for="stocka-region-{{ block.id }}" style="display:block; font-size:12px; font-weight:500; margin-bottom:4px; color:#374151;">
+        Región
+      </label>
+      <select
+        id="stocka-region-{{ block.id }}"
+        data-stocka-region
+        style="width:100%; padding:9px 10px; border:1px solid #d1d5db; border-radius:8px; background:#fff; font-size:13.5px;"
+      >
+        <option value="">Selecciona región...</option>
+      </select>
+    </div>
+    <div>
+      <label for="stocka-comuna-{{ block.id }}" style="display:block; font-size:12px; font-weight:500; margin-bottom:4px; color:#374151;">
+        Comuna
+      </label>
+      <select
+        id="stocka-comuna-{{ block.id }}"
+        data-stocka-comuna
+        disabled
+        style="width:100%; padding:9px 10px; border:1px solid #d1d5db; border-radius:8px; background:#fff; font-size:13.5px;"
+      >
+        <option value="">Primero elige región...</option>
+      </select>
+    </div>
+  </div>
+
+  <div
+    data-stocka-status
+    style="margin-top:8px; font-size:12px; color:#047857; min-height:16px;"
+  ></div>
+</div>
+
+<script src="{{ 'stocka-comunas-cl.js' | asset_url }}" defer></script>
+<script>
+  (function () {
+    function initStockaComunaWidget() {
+      var root = document.getElementById("stocka-comuna-widget-{{ block.id }}");
+      if (!root || !window.STOCKA_CHILE_COMUNAS) return;
+
+      var regionSel = root.querySelector("[data-stocka-region]");
+      var comunaSel = root.querySelector("[data-stocka-comuna]");
+      var statusEl = root.querySelector("[data-stocka-status]");
+      var requireSel = root.getAttribute("data-required") === "true";
+      var regions = window.STOCKA_CHILE_COMUNAS;
+
+      var savedRegion = {{ cart.attributes._stocka_region | default: '' | json }};
+      var savedComuna = {{ cart.attributes._stocka_comuna | default: '' | json }};
+
+      regions.forEach(function (r) {
+        var opt = document.createElement("option");
+        opt.value = r.provinceCode;
+        opt.textContent = r.name;
+        if (savedRegion && savedRegion === r.provinceCode) opt.selected = true;
+        regionSel.appendChild(opt);
+      });
+
+      function populateComunas(provinceCode, selectedComuna) {
+        comunaSel.innerHTML = '<option value="">Selecciona comuna...</option>';
+        var found = regions.find(function (r) { return r.provinceCode === provinceCode; });
+        if (!found) {
+          comunaSel.disabled = true;
+          return;
+        }
+        found.comunas.forEach(function (c) {
+          var opt = document.createElement("option");
+          opt.value = c;
+          opt.textContent = c;
+          if (selectedComuna && selectedComuna.toLowerCase() === c.toLowerCase()) opt.selected = true;
+          comunaSel.appendChild(opt);
+        });
+        comunaSel.disabled = false;
+      }
+
+      if (savedRegion) {
+        populateComunas(savedRegion, savedComuna);
+      }
+
+      function persistCartAttributes(regionCode, comunaName) {
+        statusEl.style.color = "#4b5563";
+        statusEl.textContent = "Guardando comuna...";
+        return fetch("/cart/update.js", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Accept": "application/json" },
+          body: JSON.stringify({
+            attributes: {
+              _stocka_region: regionCode || "",
+              _stocka_comuna: comunaName || ""
+            }
+          })
+        })
+          .then(function () {
+            if (comunaName) {
+              statusEl.style.color = "#047857";
+              statusEl.textContent = "Comuna seleccionada: " + comunaName + ". Tu tarifa exacta aparecerá en el checkout.";
+            } else {
+              statusEl.textContent = "";
+            }
+          })
+          .catch(function () {
+            statusEl.style.color = "#b91c1c";
+            statusEl.textContent = "No se pudo guardar la comuna. Intenta nuevamente.";
+          });
+      }
+
+      regionSel.addEventListener("change", function () {
+        populateComunas(regionSel.value, "");
+        persistCartAttributes(regionSel.value, "");
+      });
+
+      comunaSel.addEventListener("change", function () {
+        persistCartAttributes(regionSel.value, comunaSel.value);
+      });
+
+      // Intercept checkout form submission to prefill Shopify Checkout address fields cleanly
+      document.addEventListener("submit", function (ev) {
+        var form = ev.target;
+        if (!form || !form.action || form.action.indexOf("/cart") === -1) return;
+        var submitter = ev.submitter;
+        if (submitter && submitter.name && submitter.name !== "checkout") return;
+
+        var reg = regionSel.value;
+        var com = comunaSel.value;
+        if (requireSel && (!reg || !com)) {
+          ev.preventDefault();
+          statusEl.style.color = "#b91c1c";
+          statusEl.textContent = "Selecciona tu región y comuna antes de continuar al pago.";
+          comunaSel.focus();
+          return;
+        }
+        if (reg && com) {
+          var ensureHidden = function (name, val) {
+            var input = form.querySelector('input[name="' + name + '"]');
+            if (!input) {
+              input = document.createElement("input");
+              input.type = "hidden";
+              input.name = name;
+              form.appendChild(input);
+            }
+            input.value = val;
+          };
+          ensureHidden("checkout[shipping_address][country]", "Chile");
+          ensureHidden("checkout[shipping_address][province]", reg);
+          ensureHidden("checkout[shipping_address][city]", com);
+        }
+      });
+    }
+
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", initStockaComunaWidget);
+    } else {
+      initStockaComunaWidget();
+    }
+  })();
+</script>
+
+{% schema %}
+{
+  "name": "Selector Comuna Stocka",
+  "target": "section",
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading",
+      "label": "Título",
+      "default": "Calcula tu despacho seleccionando tu comuna"
+    },
+    {
+      "type": "text",
+      "id": "subheading",
+      "label": "Subtítulo",
+      "default": "Pre-rellena tu comuna para ver la tarifa exacta al pagar."
+    },
+    {
+      "type": "checkbox",
+      "id": "require_before_checkout",
+      "label": "Exigir selección de comuna antes de ir al checkout",
+      "default": false
+    },
+    {
+      "type": "color",
+      "id": "bg_color",
+      "label": "Color de fondo",
+      "default": "#f9fafb"
+    },
+    {
+      "type": "color",
+      "id": "border_color",
+      "label": "Color de borde",
+      "default": "#e5e7eb"
+    }
+  ]
+}
+{% endschema %}

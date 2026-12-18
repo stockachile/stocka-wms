@@ -352,8 +352,12 @@ function resolveEffectiveCategoriaEntrega(order) {
   if (cat === 'RETIRO' || agendaUpper === 'RETIRO') {
     return 'RETIRO';
   }
+  if (cat === 'DISTRIBUCIÓN' || cat === 'DISTRIBUCION') {
+    return 'DISTRIBUCIÓN';
+  }
   const shipLower = resolveCustomerShippingMethod(order).toLowerCase();
-  if (shipLower.includes('punto de venta') || shipLower.includes('compra en bodega') || shipLower.includes('venta presencial')) {
+  const isRetiroShip = shipLower.includes('retiro') || shipLower.includes('pickup') || shipLower.includes('recogida') || shipLower === 'store_pickup';
+  if (!isRetiroShip && (shipLower.includes('punto de venta') || shipLower.includes('compra en bodega') || shipLower.includes('venta presencial'))) {
     return 'SHOP POINT (POS)';
   }
   if (shipLower.includes('retiro en tienda') || shipLower.includes('retiro en sucursal') || shipLower.includes('retiro en punto') || shipLower === 'retiro' || shipLower === 'store_pickup') {

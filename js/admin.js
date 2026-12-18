@@ -13,7 +13,7 @@ import { renderReturnsWidgetCustomizer } from './returns_widget_customizer.js';
 import './reverse_rma_manager.js';
 import './rlo_product_picker.js?v=1.0.0';
 import './manual_order_number_validator.js?v=1.0.1';
-import { renderAdminDashboardV2 } from './admin_dashboard_v2.js?v=1.0.1';
+import { renderAdminDashboardV2 } from './admin_dashboard_v2.js?v=1.0.2';
 import {
   openAdminInventoryHealthModal,
   refreshAdminInventoryHealthBadge,
@@ -1041,11 +1041,19 @@ window.arePickerCommercesCompatible = function(comA, comB) {
   return false;
 };
 
-// Extrae la marca temporal real (ms) de un registro del Picker (respetando fecha/hora real en registros migrados en lote)
+// Extrae la marca temporal real (ms) de un registro del Picker (respetando fecha/hora real en registros migrados en lote y fecha_retiro en sucursal_pickups)
 window.extractPickerRowTimestampMs = function(row) {
   if (!row) return 0;
   const createdMs = row.created_at ? new Date(row.created_at).getTime() : 0;
   const updatedMs = row.updated_at ? new Date(row.updated_at).getTime() : 0;
+  const rawFechaRetiro = String(row.fecha_retiro || '').trim();
+  let retiroMs = 0;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(rawFechaRetiro)) {
+    const rawHoraRetiro = String(row.hora_retiro || '').trim();
+    const horaRetPart = /^\d{2}:\d{2}(:\d{2})?$/.test(rawHoraRetiro) ? (rawHoraRetiro.length === 5 ? `${rawHoraRetiro}:00` : rawHoraRetiro) : '12:00:00';
+    const parsedRet = new Date(`${rawFechaRetiro}T${horaRetPart}-03:00`).getTime();
+    if (!isNaN(parsedRet)) retiroMs = parsedRet;
+  }
   const rawFecha = String(row.fecha || '').trim();
   let fechaMs = 0;
   if (/^\d{4}-\d{2}-\d{2}$/.test(rawFecha)) {
@@ -1054,6 +1062,9 @@ window.extractPickerRowTimestampMs = function(row) {
     const parsed = new Date(`${rawFecha}T${horaPart}-03:00`).getTime();
     if (!isNaN(parsed)) fechaMs = parsed;
   }
+  if (retiroMs) {
+    return Math.max(retiroMs, updatedMs || 0);
+  }
   if (fechaMs && createdMs) {
     if (Math.abs(createdMs - fechaMs) > 2 * 24 * 60 * 60 * 1000) {
       return fechaMs;
@@ -1061,6 +1072,15 @@ window.extractPickerRowTimestampMs = function(row) {
     return createdMs;
   }
   return updatedMs || createdMs || fechaMs || 0;
+};
+
+// Evita que eventos antiguos del Picker / Punto de Retiro vuelvan a cerrar a 'Entregado' un pedido recién reabierto por un Admin
+window.isOrderAutoCloseBlockedByAdminReopen = function(order, eventTimeMs = 0) {
+  if (!order || !order.admin_reopened_at) return false;
+  const reopenedMs = new Date(order.admin_reopened_at).getTime();
+  if (isNaN(reopenedMs) || reopenedMs <= 0) return false;
+  const evtMs = Number(eventTimeMs) || 0;
+  return !evtMs || evtMs <= (reopenedMs + 5000);
 };
 
 // Extrae todos los SKUs y códigos de barra asociados a una orden del WMS
@@ -3403,7 +3423,7 @@ window.refreshSingleOrderPickerStatus = async function(orderId) {
     let pickupRow = null;
     const { data: pickupRows } = await client
       .from('sucursal_pickups')
-      .select('pedido, comercio, estado_pedido, sucursal, created_at, updated_at')
+      .select('pedido, comercio, estado_pedido, sucursal, fecha_retiro, hora_retiro, created_at, updated_at')
       .in('pedido', searchKeys)
       .order('created_at', { ascending: false })
       .limit(10);
@@ -3417,7 +3437,7 @@ window.refreshSingleOrderPickerStatus = async function(orderId) {
     if (!pickupRow && order?.comercio && digitsOnly.length >= 3) {
       const { data: fbPickups } = await client
         .from('sucursal_pickups')
-        .select('pedido, comercio, estado_pedido, sucursal, created_at, updated_at')
+        .select('pedido, comercio, estado_pedido, sucursal, fecha_retiro, hora_retiro, created_at, updated_at')
         .ilike('comercio', order.comercio.trim())
         .ilike('pedido', `%${digitsOnly}%`)
         .order('created_at', { ascending: false })
@@ -3529,7 +3549,13 @@ window.refreshSingleOrderPickerStatus = async function(orderId) {
       const isRetirado = ['RETIRADO', 'ENTREGADO'].includes(String(resolvedStatus.status || '').trim().toUpperCase());
 
       if (isRetirado && groupOrdersToSync.length > 0) {
-        const eligibleForEntregado = groupOrdersToSync.filter(gOrd => gOrd && gOrd.estado_wms !== 'Entregado' && gOrd.estado_wms !== 'Cancelado');
+        const resolvedEvtMs = Number(resolvedStatus.eventTimeMs || 0) || (resolvedStatus.updatedAt ? new Date(resolvedStatus.updatedAt).getTime() : 0);
+        const eligibleForEntregado = groupOrdersToSync.filter(gOrd =>
+          gOrd &&
+          gOrd.estado_wms !== 'Entregado' &&
+          gOrd.estado_wms !== 'Cancelado' &&
+          !window.isOrderAutoCloseBlockedByAdminReopen(gOrd, resolvedEvtMs)
+        );
         if (eligibleForEntregado.length > 0) {
           const targetIds = eligibleForEntregado.map(gOrd => gOrd.id);
           const nowIso = new Date().toISOString();
@@ -9271,12 +9297,23 @@ window.pollForLightDataTracking = function(orderIds, maxWaitSeconds = 180, optio
         return;
       }
 
-      const { data: updatedOrders, error } = await supabase
-        .from('orders')
-        .select('id, external_order_number, tracking_number, tracking_url, courier, operador, label_url, label_base64, lightdata_status, raw_lightdata_data, estado_wms')
-        .in('id', Array.from(pendingSet));
+      const pendingIds = Array.from(pendingSet);
+      let updatedOrders = [];
+      let error = null;
+      for (let pIdx = 0; pIdx < pendingIds.length; pIdx += 80) {
+        const idChunk = pendingIds.slice(pIdx, pIdx + 80);
+        const { data: chunkRows, error: chunkErr } = await supabase
+          .from('orders')
+          .select('id, external_order_number, tracking_number, tracking_url, courier, operador, label_url, label_base64, lightdata_status, raw_lightdata_data, estado_wms')
+          .in('id', idChunk);
+        if (chunkErr) {
+          error = chunkErr;
+          break;
+        }
+        if (Array.isArray(chunkRows)) updatedOrders.push(...chunkRows);
+      }
 
-      if (error || !updatedOrders) return;
+      if (error || !updatedOrders.length) return;
 
       // Reclamar todos los pedidos con tracking listo ANTES de ejecutar awaits para evitar reentradas
       const readyOrders = [];
@@ -9804,7 +9841,8 @@ window.bulkCreateLightDataLabels = async function(btn, options = {}) {
         setTimeout(() => window.updateWmsMonitorUI({ force: true }), 2500);
       }
 
-      window.pollForLightDataTracking(labelTargetOrderIds, 180, { skipPickerSync: true });
+      const labelOnlyPollSec = Math.min(600, Math.max(180, Math.ceil(labelTargetOrderIds.length / 40) * 140));
+      window.pollForLightDataTracking(labelTargetOrderIds, labelOnlyPollSec, { skipPickerSync: true });
 
       Swal.fire({
         icon: 'success',
@@ -10161,8 +10199,9 @@ window.bulkCreateLightDataLabels = async function(btn, options = {}) {
         setTimeout(() => window.updateWmsMonitorUI({ force: true }), 2500);
       }
       
-      // Iniciar sondeo activo para auto-refrescar pedidos masivos conforme se asignen etiquetas
-      window.pollForLightDataTracking(labelTargetOrderIds);
+      // Iniciar sondeo activo para auto-refrescar pedidos masivos conforme se asignen etiquetas (escalado por sub-lotes de 40)
+      const bulkPollMaxSec = Math.min(600, Math.max(180, Math.ceil(labelTargetOrderIds.length / 40) * 140));
+      window.pollForLightDataTracking(labelTargetOrderIds, bulkPollMaxSec);
     }
 
     Swal.fire({
@@ -14118,6 +14157,7 @@ window.fetchWmsOrdersData = async function(dateFrom, dateTo, options = {}) {
         delivered_at,
         closed_at,
         closed_by_automation,
+        admin_reopened_at,
         periodo_facturacion,
         stock_descontado,
         stock_descontado_at,
@@ -14228,6 +14268,10 @@ window.fetchWmsOrdersData = async function(dateFrom, dateTo, options = {}) {
             }
             if (errMsg.includes('ready_for_pickup_at')) {
               selectStr = selectStr.replace(/,?\s*ready_for_pickup_at/g, '');
+              continue;
+            }
+            if (errMsg.includes('admin_reopened_at')) {
+              selectStr = selectStr.replace(/,?\s*admin_reopened_at/g, '');
               continue;
             }
             if (errMsg.includes('closed_snapshot') || errMsg.includes('picker_history_snapshot') || errMsg.includes('tracking_history') || errMsg.includes('transport_status_normalized') || errMsg.includes('delivered_at') || errMsg.includes('closed_at') || errMsg.includes('closed_by_automation') || errMsg.includes('dispatched_at')) {
@@ -17145,20 +17189,23 @@ async function renderAdminOrders() {
           (order.external_order_number && String(order.external_order_number).startsWith('LI-')) ||
           order.raw_shopify_data?.is_reverse_logistics) {
         res = 'LOGÍSTICA INVERSA';
+      } else if (cat === 'RETIRO') {
+        res = 'RETIRO';
       } else {
         const rawTags = String(order.raw_shopify_data?.tags || order.tags || '').toLowerCase();
         if (rawTags.includes('pos-sale') || rawTags.includes('punto de venta') || rawTags.includes('shop-point')) {
           res = 'SHOP POINT (POS)';
         } else if (rawTags.includes('logistica-inversa') || rawTags.includes('logistica inversa') || rawTags.includes('logística inversa') || rawTags.includes('reverse-logistics')) {
           res = 'LOGÍSTICA INVERSA';
+        } else if (cat === 'DISTRIBUCIÓN' || cat === 'DISTRIBUCION') {
+          res = 'DISTRIBUCIÓN';
         } else {
           const shipMethod = String(order.shipping_method || order.raw_shopify_data?.shipping_lines?.[0]?.title || '').toLowerCase();
-          if (shipMethod.includes('punto de venta') || shipMethod.includes('compra en bodega') || shipMethod.includes('venta presencial')) {
+          const isRetiroShipMethod = shipMethod.includes('retiro') || shipMethod.includes('pickup') || shipMethod.includes('recogida') || shipMethod === 'store_pickup';
+          if (!isRetiroShipMethod && (shipMethod.includes('punto de venta') || shipMethod.includes('compra en bodega') || shipMethod.includes('venta presencial'))) {
             res = 'SHOP POINT (POS)';
           } else if (shipMethod.includes('logistica inversa') || shipMethod.includes('logística inversa')) {
             res = 'LOGÍSTICA INVERSA';
-          } else if (cat === 'RETIRO') {
-            res = 'RETIRO';
           } else {
             res = 'DISTRIBUCIÓN';
           }
@@ -17720,14 +17767,22 @@ async function renderAdminOrders() {
       }
       // 8.5 SHOP POINT (POS) / COMPRA EN BODEGA
       else if (
-        methodUpper.includes('PUNTO DE VENTA') || 
-        methodUpper.includes('COMPRA EN BODEGA') || 
-        methodUpper.includes('SHOP POINT') ||
-        agendaUpper.includes('COMPRA EN BODEGA') ||
-        agendaUpper === 'POS' ||
         String(order.categoria_entrega || '').toUpperCase() === 'SHOP POINT (POS)' ||
         String(order.categoria_entrega || '').toUpperCase() === 'SHOP POINT' ||
-        String(order.categoria_entrega || '').toUpperCase() === 'POS'
+        String(order.categoria_entrega || '').toUpperCase() === 'POS' ||
+        agendaUpper.includes('COMPRA EN BODEGA') ||
+        agendaUpper === 'POS' ||
+        (
+          !methodUpper.includes('RETIRO') &&
+          !methodUpper.includes('PICKUP') &&
+          !methodUpper.includes('RECOGIDA') &&
+          (
+            methodUpper.includes('PUNTO DE VENTA') || 
+            methodUpper.includes('COMPRA EN BODEGA') || 
+            methodUpper.includes('SHOP POINT') ||
+            methodUpper.includes('VENTA PRESENCIAL')
+          )
+        )
       ) {
         key = 'SHOP_POINT';
         label = 'SHOP POINT';
@@ -23900,6 +23955,7 @@ window.refreshWmsOrders = async function(btn, mode = 'filtered') {
     delivered_at,
     closed_at,
     closed_by_automation,
+    admin_reopened_at,
     periodo_facturacion,
     stock_descontado,
     stock_descontado_at,
@@ -23921,6 +23977,7 @@ window.refreshWmsOrders = async function(btn, mode = 'filtered') {
     .replace(/,?\s*delivered_at/g, '')
     .replace(/,?\s*closed_at/g, '')
     .replace(/,?\s*closed_by_automation/g, '')
+    .replace(/,?\s*admin_reopened_at/g, '')
     .replace(/,?\s*address_validation_status/g, '')
     .replace(/,?\s*address_validation_issues/g, '')
     .replace(/,?\s*address_validation_suggestion/g, '')
@@ -29214,7 +29271,9 @@ window.showStockShortageSlidesModal = async function({
   actionButtonText = null,
   totalSelectedCount = 0,
   allSelectedOrderIds = [],
-  allowReassignment = true
+  allowReassignment = true,
+  allowForcePickeadoDeficit = false,
+  targetStatusLabel = 'Despachado'
 }) {
   if (!failuresByOrder || failuresByOrder.length === 0) return { isConfirmed: false };
 
@@ -29253,11 +29312,15 @@ window.showStockShortageSlidesModal = async function({
         <div><strong>SKU:</strong> <span style="font-family: monospace; font-weight: 700;">${item.sku}</span> ${item.name ? `(${item.name})` : ''}</div>
         <div style="display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 0.25rem;">
           <div><strong>Requerido:</strong> ${item.requested} un.</div>
-          <div><strong>Disponible en ${whName}:</strong> <span style="color: #ef4444; font-weight: 700;">${item.available} un.</span></div>
+          <div><strong>Disponible en ${whName}:</strong> <span style="color: #ef4444; font-weight: 700;">${item.available} un.</span>${item.reservedQty > 0 && !orderFail.isPickeado ? ` <span style="font-size: 0.75rem; color: var(--color-text-muted);">(Físico: ${item.physQty ?? item.available} · Reservado en mesa: ${item.reservedQty})</span>` : ''}</div>
         </div>
         ${item.stockBreakdownHtml || ''}
       </div>
     `).join('');
+
+    const pickeadoBadgeHtml = orderFail.isPickeado
+      ? `<span style="font-size: 0.72rem; background: rgba(245, 158, 11, 0.14); color: #b45309; padding: 0.15rem 0.45rem; border-radius: 4px; border: 1px solid rgba(217, 119, 6, 0.35); font-weight: 700;"><i class="ri-box-3-line"></i> Ya Pickeado</span>`
+      : '';
 
     return `
       <div class="stock-shortage-slide" id="stock-slide-${idx}" style="display: ${isFirst ? 'block' : 'none'}; text-align: left;">
@@ -29265,6 +29328,7 @@ window.showStockShortageSlidesModal = async function({
           <div>
             <span style="color: var(--color-text-muted); font-size: 0.75rem; text-transform: uppercase; font-weight: 600;">Pedido:</span>
             <span style="background: rgba(113, 23, 235, 0.1); color: var(--color-primary); padding: 0.15rem 0.45rem; border-radius: 4px; font-weight: 700; font-family: monospace; font-size: 0.9rem; margin-left: 0.25rem;">${orderNum}</span>
+            ${pickeadoBadgeHtml}
           </div>
           ${comercio ? `<span style="font-size: 0.75rem; background: var(--color-bg); padding: 0.15rem 0.45rem; border-radius: 4px; border: 1px solid var(--color-border); font-weight: 600;">${comercio}</span>` : ''}
           ${customer ? `<div style="width: 100%; font-size: 0.8rem; color: var(--color-text-muted); margin-top: 0.1rem;"><strong>Cliente:</strong> ${customer}</div>` : ''}
@@ -29357,6 +29421,26 @@ window.showStockShortageSlidesModal = async function({
     </div>
   ` : '';
 
+  const pickeadoFailures = allowForcePickeadoDeficit
+    ? failuresByOrder.filter(f => f.isPickeado || (f.order?.estado_wms || '') === 'Pickeado')
+    : [];
+  const forcePickeadoBoxHtml = pickeadoFailures.length > 0 ? `
+    <div id="shortage-force-pickeado-container" style="background: rgba(245, 158, 11, 0.08); border: 1.5px solid rgba(217, 119, 6, 0.45); border-radius: 8px; padding: 0.8rem 1rem; margin-top: 0.85rem; text-align: left;">
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.4rem; flex-wrap: wrap;">
+        <span style="font-weight: 700; color: #b45309; font-size: 0.88rem; display: flex; align-items: center; gap: 0.35rem;">
+          <i class="ri-box-3-line" style="font-size: 1.15rem;"></i> Pedido(s) ya Pickeado(s) / Armado(s) (${pickeadoFailures.length})
+        </span>
+        <span style="font-size: 0.74rem; color: var(--color-text-muted);">Bulto preparado físicamente en bodega</span>
+      </div>
+      <p style="font-size: 0.78rem; color: var(--color-text-muted); margin: 0 0 0.6rem 0; line-height: 1.35;">
+        Puedes avanzar ${pickeadoFailures.length === 1 ? 'este pedido ya armado' : `estos ${pickeadoFailures.length} pedidos ya armados`} a <strong>${targetStatusLabel}</strong> rebajando el stock disponible, dejando el faltante contable como déficit <strong>0 (-N)</strong> y registrando una alerta interna en <strong>Salud de Inventario</strong> para cuadratura posterior.
+      </p>
+      <button type="button" id="btn-force-pickeado-deficit" class="btn" style="background: #d97706; color: #fff; border: none; font-weight: 700; padding: 0.45rem 0.9rem; font-size: 0.82rem; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; box-shadow: 0 2px 4px rgba(217,119,6,0.25);">
+        <i class="ri-truck-line"></i> ${validOrdersCount > 0 ? `Continuar con ${validOrdersCount + pickeadoFailures.length} pedidos (${pickeadoFailures.length} Pickeado con déficit 0 (-N))` : `Despachar ${pickeadoFailures.length === 1 ? 'pedido Pickeado' : `${pickeadoFailures.length} pedidos Pickeado`} con déficit 0 (-N)`}
+      </button>
+    </div>
+  ` : '';
+
   const modalHtml = `
     <style>
       .clickable-wh-row:hover {
@@ -29371,6 +29455,7 @@ window.showStockShortageSlidesModal = async function({
       <div id="stock-slides-container" style="max-height: 380px; overflow-y: auto; padding-right: 0.25rem;">
         ${slidesHtml}
       </div>
+      ${forcePickeadoBoxHtml}
       ${reassignBoxHtml}
     </div>
   `;
@@ -29393,6 +29478,21 @@ window.showStockShortageSlidesModal = async function({
     cancelButtonColor: '#64748b',
     reverseButtons: true,
     didOpen: () => {
+      // Botón para despachar pedidos ya Pickeados con déficit 0 (-N)
+      document.getElementById('btn-force-pickeado-deficit')?.addEventListener('click', (e) => {
+        const btn = e.currentTarget;
+        if (btn) {
+          btn.disabled = true;
+          btn.innerHTML = `<i class="ri-loader-4-line spin"></i> Procesando...`;
+        }
+        const forcedIds = pickeadoFailures.map(f => f.order?.id || f.orderId).filter(Boolean);
+        reassignAction = {
+          isForcePickeadoDeficit: true,
+          forcedOrderIds: forcedIds
+        };
+        Swal.close();
+      });
+
       // Reasignación masiva / individual listeners
       document.getElementById('btn-reassign-shortage-failed')?.addEventListener('click', (e) => {
         const btn = e.currentTarget;
@@ -30002,7 +30102,7 @@ async function validateOrderStockForDispatch(ordersList, opts = {}) {
   const productIds = Array.from(new Set(itemsToCheck.map(i => i.productId)));
   const { data: invData, error: invErr } = await supabase
     .from('inventory')
-    .select('product_id, warehouse_id, quantity')
+    .select('product_id, warehouse_id, quantity, reserved_quantity')
     .in('product_id', productIds);
 
   if (invErr) {
@@ -30012,17 +30112,29 @@ async function validateOrderStockForDispatch(ordersList, opts = {}) {
 
   const invMap = {};
   (invData || []).forEach(inv => {
-    invMap[`${inv.product_id}_${inv.warehouse_id}`] = inv.quantity || 0;
+    invMap[`${inv.product_id}_${inv.warehouse_id}`] = {
+      quantity: inv.quantity || 0,
+      reserved: inv.reserved_quantity || 0
+    };
   });
 
   const failuresByOrderMap = new Map();
-  const requiredMap = {};
+  const consumedTotalMap = {};
+  const consumedFreeMap = {};
   for (const check of itemsToCheck) {
     const key = `${check.productId}_${check.warehouseId}`;
-    requiredMap[key] = (requiredMap[key] || 0) + check.quantity;
-    
-    const available = invMap[key] || 0;
-    if (available < requiredMap[key]) {
+    const invRow = invMap[key] || { quantity: 0, reserved: 0 };
+    const physQty = invRow.quantity || 0;
+    const resQty = invRow.reserved || 0;
+    const orderWmsStatus = String(check.order.estado_wms || 'En procesamiento').trim();
+    const isInPrepOrPickeado = orderWmsStatus === 'En preparación' || orderWmsStatus === 'Pickeado';
+    const isPickeado = orderWmsStatus === 'Pickeado';
+
+    const availableForOrder = isInPrepOrPickeado
+      ? Math.max(0, physQty - (consumedTotalMap[key] || 0))
+      : Math.max(0, Math.max(0, physQty - resQty) - (consumedFreeMap[key] || 0));
+
+    if (availableForOrder < check.quantity) {
       // Verificar si este pedido YA cuenta con un movimiento de salida previo registrado en el inventario/Kardex
       const checkMov = await window.checkOrderExistingStockMovement(check.order);
       if (checkMov && checkMov.hasMovement) {
@@ -30042,6 +30154,7 @@ async function validateOrderStockForDispatch(ordersList, opts = {}) {
           comercio: check.order.comercio,
           customer: check.order.customer_name,
           warehouseName: whDisplayName,
+          isPickeado,
           items: []
         });
       }
@@ -30052,8 +30165,15 @@ async function validateOrderStockForDispatch(ordersList, opts = {}) {
         productId: check.productId,
         warehouseId: check.warehouseId,
         requested: check.quantity,
-        available: available
+        available: availableForOrder,
+        physQty,
+        reservedQty: resQty
       });
+    } else {
+      consumedTotalMap[key] = (consumedTotalMap[key] || 0) + check.quantity;
+      if (!isInPrepOrPickeado) {
+        consumedFreeMap[key] = (consumedFreeMap[key] || 0) + check.quantity;
+      }
     }
   }
 
@@ -30074,8 +30194,24 @@ async function validateOrderStockForDispatch(ordersList, opts = {}) {
       actionButtonText: `<i class="ri-truck-line"></i> Continuar con los ${validOrders.length} pedidos restantes`,
       totalSelectedCount: ordersList.length,
       allSelectedOrderIds: allSelectedIds,
-      allowReassignment: true
+      allowReassignment: true,
+      allowForcePickeadoDeficit: true,
+      targetStatusLabel
     });
+
+    if (swalRes && swalRes.isForcePickeadoDeficit) {
+      const forcedIdsSet = new Set(swalRes.forcedOrderIds || []);
+      const combinedValidOrders = ordersList.filter(o => !failedOrderIds.has(o.id) || forcedIdsSet.has(o.id));
+      const remainingFailed = failuresByOrder.filter(f => !forcedIdsSet.has(f.order?.id || f.orderId));
+      return {
+        isValid: combinedValidOrders.length > 0,
+        proceedWithValidOnly: remainingFailed.length > 0,
+        validOrders: combinedValidOrders,
+        failedOrders: remainingFailed,
+        ordersWithPriorMovement: Array.from(ordersWithPriorMovement),
+        forcedPickeadoDeficitIds: Array.from(forcedIdsSet)
+      };
+    }
 
     if (swalRes && swalRes.isReassigned) {
       Swal.fire({
@@ -32203,6 +32339,7 @@ window.updateWmsOrderStatus = async function(orderId, newWmsStatus) {
         }
         
         order.estado_wms = newWmsStatus;
+        if (isTargetEntregado) order.admin_reopened_at = null;
         if (updateData.status) {
           order.status = updateData.status;
         }
@@ -32318,6 +32455,7 @@ window.updateWmsOrderStatus = async function(orderId, newWmsStatus) {
         } catch (_) {}
       }
       order.estado_wms = newWmsStatus;
+      if (newWmsStatus === 'Entregado') order.admin_reopened_at = null;
       if (updateData.status) {
         order.status = updateData.status;
       }
@@ -32428,6 +32566,7 @@ window.openReopenDeliveredOrderModal = async function(orderId) {
       if (data?.new_status) order.status = data.new_status;
       order.closed_at = null;
       order.closed_by_automation = null;
+      order.admin_reopened_at = data?.reopened_at || new Date().toISOString();
       if (typeof window.clearSingleOrderWmsCache === 'function') {
         window.clearSingleOrderWmsCache(order);
       }
@@ -120841,7 +120980,7 @@ window.syncPickerStatusToWms = async function(targetOrders = null) {
           .in('order_number', chunk),
         pickerSupabase
           .from('sucursal_pickups')
-          .select('pedido, estado_pedido, comercio, created_at, updated_at')
+          .select('pedido, estado_pedido, comercio, fecha_retiro, hora_retiro, created_at, updated_at')
           .in('pedido', chunk)
           .eq('estado_pedido', 'ENTREGADO')
       ]);
@@ -121016,8 +121155,10 @@ window.syncPickerStatusToWms = async function(targetOrders = null) {
         const isRetiroOrder = effCat === 'RETIRO' || String(targetOrd.agenda || '').toUpperCase().trim() === 'RETIRO';
 
         if (isDeliveredPickerStatus(meta.status) && targetOrd.estado_wms !== 'Entregado') {
-          queuedOrderIds.add(String(targetOrd.id));
-          ordersToDespachado.push({ order: targetOrd, meta });
+          if (!window.isOrderAutoCloseBlockedByAdminReopen(targetOrd, meta.eventTimeMs)) {
+            queuedOrderIds.add(String(targetOrd.id));
+            ordersToDespachado.push({ order: targetOrd, meta });
+          }
         } else if (!isDeliveredPickerStatus(meta.status) && targetOrd.estado_wms === 'En preparación') {
           queuedOrderIds.add(String(targetOrd.id));
           if (isRetiroOrder) {
@@ -140127,7 +140268,11 @@ function openDirectBulkStockAdjustModal(commerce, selectedProducts, onComplete) 
 
   let adjustMode = 'delta'; // 'delta' (Por Movimiento +/-) | 'set' (Nivel Fijo)
   const currentStockByProd = {};
-  selectedProducts.forEach(p => { currentStockByProd[String(p.id)] = 0; });
+  const reservedStockByProd = {};
+  selectedProducts.forEach(p => {
+    currentStockByProd[String(p.id)] = 0;
+    reservedStockByProd[String(p.id)] = 0;
+  });
 
   const trs = selectedProducts.map(p => `
     <tr style="border-bottom: 1px solid var(--color-border);" data-prod-id="${p.id}">
@@ -140268,6 +140413,7 @@ function openDirectBulkStockAdjustModal(commerce, selectedProducts, onComplete) 
   const updateRowPreview = (prodId) => {
     const key = String(prodId);
     const currentStock = currentStockByProd[key] || 0;
+    const reservedStock = reservedStockByProd[key] || 0;
     const input = modal.querySelector(`.direct-stock-input[data-prod-id="${prodId}"]`);
     const preview = modal.querySelector(`.direct-stock-preview[data-prod-id="${prodId}"]`);
     if (!input || !preview) return;
@@ -140275,10 +140421,16 @@ function openDirectBulkStockAdjustModal(commerce, selectedProducts, onComplete) 
     const rawVal = parseInt(input.value, 10);
     const val = Number.isNaN(rawVal) ? 0 : rawVal;
 
+    const buildResWarnBadge = (finalQty) => (
+      reservedStock > 0 && finalQty >= 0 && finalQty < reservedStock
+        ? `<div style="margin-top: 2px; font-size: 0.68rem; color: #b45309; font-weight: 700;" title="Hay ${reservedStock} un. reservadas en pedidos En preparación / Pickeado en esta bodega">⚠ Bajo reserva (${reservedStock})</div>`
+        : ''
+    );
+
     if (adjustMode === 'delta') {
       const resulting = currentStock + val;
       if (val === 0) {
-        preview.innerHTML = `<span style="color: var(--color-text-muted);">${currentStock}</span>`;
+        preview.innerHTML = `<span style="color: var(--color-text-muted);">${currentStock}</span>${buildResWarnBadge(currentStock)}`;
         input.style.borderColor = 'var(--color-border)';
         input.style.color = 'var(--color-text-main)';
       } else if (resulting < 0) {
@@ -140286,11 +140438,11 @@ function openDirectBulkStockAdjustModal(commerce, selectedProducts, onComplete) 
         input.style.borderColor = '#dc2626';
         input.style.color = '#dc2626';
       } else if (val > 0) {
-        preview.innerHTML = `<span style="color: #059669; background: rgba(5, 150, 105, 0.12); padding: 0.15rem 0.45rem; border-radius: 6px;">${resulting} (+${val})</span>`;
+        preview.innerHTML = `<span style="color: #059669; background: rgba(5, 150, 105, 0.12); padding: 0.15rem 0.45rem; border-radius: 6px;">${resulting} (+${val})</span>${buildResWarnBadge(resulting)}`;
         input.style.borderColor = '#059669';
         input.style.color = '#059669';
       } else {
-        preview.innerHTML = `<span style="color: #d97706; background: rgba(217, 119, 6, 0.12); padding: 0.15rem 0.45rem; border-radius: 6px;">${resulting} (${val})</span>`;
+        preview.innerHTML = `<span style="color: #d97706; background: rgba(217, 119, 6, 0.12); padding: 0.15rem 0.45rem; border-radius: 6px;">${resulting} (${val})</span>${buildResWarnBadge(resulting)}`;
         input.style.borderColor = '#d97706';
         input.style.color = '#d97706';
       }
@@ -140301,15 +140453,15 @@ function openDirectBulkStockAdjustModal(commerce, selectedProducts, onComplete) 
         input.style.borderColor = '#dc2626';
         input.style.color = '#dc2626';
       } else if (diff === 0) {
-        preview.innerHTML = `<span style="color: var(--color-text-muted);">Sin cambio</span>`;
+        preview.innerHTML = `<span style="color: var(--color-text-muted);">Sin cambio</span>${buildResWarnBadge(val)}`;
         input.style.borderColor = 'var(--color-border)';
         input.style.color = 'var(--color-text-main)';
       } else if (diff > 0) {
-        preview.innerHTML = `<span style="color: #059669; background: rgba(5, 150, 105, 0.12); padding: 0.15rem 0.45rem; border-radius: 6px;">+${diff}</span>`;
+        preview.innerHTML = `<span style="color: #059669; background: rgba(5, 150, 105, 0.12); padding: 0.15rem 0.45rem; border-radius: 6px;">+${diff}</span>${buildResWarnBadge(val)}`;
         input.style.borderColor = '#059669';
         input.style.color = '#059669';
       } else {
-        preview.innerHTML = `<span style="color: #d97706; background: rgba(217, 119, 6, 0.12); padding: 0.15rem 0.45rem; border-radius: 6px;">${diff}</span>`;
+        preview.innerHTML = `<span style="color: #d97706; background: rgba(217, 119, 6, 0.12); padding: 0.15rem 0.45rem; border-radius: 6px;">${diff}</span>${buildResWarnBadge(val)}`;
         input.style.borderColor = '#d97706';
         input.style.color = '#d97706';
       }
@@ -140377,13 +140529,19 @@ function openDirectBulkStockAdjustModal(commerce, selectedProducts, onComplete) 
     });
   });
 
-  const setProductStocksInModal = (stockMap, isInitialLoad) => {
+  const setProductStocksInModal = (stockMap, isInitialLoad, reservedMap = null) => {
     selectedProducts.forEach(p => {
       const currentStock = stockMap[String(p.id)] ?? 0;
+      const reservedStock = reservedMap ? (reservedMap[String(p.id)] ?? 0) : (reservedStockByProd[String(p.id)] || 0);
       currentStockByProd[String(p.id)] = currentStock;
+      reservedStockByProd[String(p.id)] = reservedStock;
 
       const label = modal.querySelector(`.direct-current-stock-label[data-prod-id="${p.id}"]`);
-      if (label) label.textContent = currentStock;
+      if (label) {
+        label.innerHTML = reservedStock > 0
+          ? `${currentStock}<div style="font-size: 0.68rem; color: #b45309; font-weight: 600;" title="Unidades reservadas en pedidos En preparación / Pickeado">Res: ${reservedStock}</div>`
+          : `${currentStock}`;
+      }
 
       const input = modal.querySelector(`.direct-stock-input[data-prod-id="${p.id}"]`);
       if (input && (isInitialLoad || input.getAttribute('data-edited') !== '1')) {
@@ -140421,6 +140579,7 @@ function openDirectBulkStockAdjustModal(commerce, selectedProducts, onComplete) 
 
     // 1. Instant 0ms population from cached products in memory
     const cachedMap = {};
+    const cachedResMap = {};
     selectedProducts.forEach(p => {
       const cachedProd = Array.isArray(window.cachedAdminInventoryProducts)
         ? window.cachedAdminInventoryProducts.find(cp => String(cp.id) === String(p.id))
@@ -140428,27 +140587,33 @@ function openDirectBulkStockAdjustModal(commerce, selectedProducts, onComplete) 
       const invArr = cachedProd && Array.isArray(cachedProd.inventory) ? cachedProd.inventory : null;
       const whInv = invArr ? invArr.find(inv => String(inv.warehouse_id) === String(warehouseId)) : null;
       cachedMap[String(p.id)] = whInv ? (whInv.quantity || 0) : 0;
+      cachedResMap[String(p.id)] = whInv ? (whInv.reserved_quantity || 0) : 0;
     });
-    setProductStocksInModal(cachedMap, true);
+    setProductStocksInModal(cachedMap, true, cachedResMap);
 
     // 2. Always sync live DB stock in background to avoid showing stale stock
     const productIds = selectedProducts.map(p => p.id);
     const { data: dbInvs } = await supabase
       .from('inventory')
-      .select('product_id, quantity')
+      .select('product_id, quantity, reserved_quantity')
       .eq('warehouse_id', warehouseId)
       .in('product_id', productIds);
 
     if (reqSeq !== warehouseLoadSeq || !document.getElementById('modal-direct-stock-adjust')) return;
 
     const liveMap = {};
-    selectedProducts.forEach(p => { liveMap[String(p.id)] = 0; });
+    const liveResMap = {};
+    selectedProducts.forEach(p => {
+      liveMap[String(p.id)] = 0;
+      liveResMap[String(p.id)] = 0;
+    });
     if (dbInvs) {
       dbInvs.forEach(inv => {
         liveMap[String(inv.product_id)] = inv.quantity || 0;
+        liveResMap[String(inv.product_id)] = inv.reserved_quantity || 0;
       });
     }
-    setProductStocksInModal(liveMap, false);
+    setProductStocksInModal(liveMap, false, liveResMap);
   });
 
   if (Array.isArray(window.allWarehousesList) && window.allWarehousesList.length > 0) {
@@ -140512,6 +140677,40 @@ function openDirectBulkStockAdjustModal(commerce, selectedProducts, onComplete) 
         ? 'No hay variaciones para guardar. Ingresa al menos un ajuste distinto de 0 (ej: +2 o -1).'
         : 'No hay cambios de stock para guardar.');
       return;
+    }
+
+    // Advertir si el ajuste deja algún SKU por debajo de su stock reservado en mesa (En preparación / Pickeado)
+    const belowReservedList = [];
+    for (const item of rpcItems) {
+      const key = String(item.product_id);
+      const cur = currentStockByProd[key] || 0;
+      const res = reservedStockByProd[key] || 0;
+      const finalQty = adjustMode === 'delta' ? (cur + (item.delta || 0)) : (item.target_quantity ?? cur);
+      if (res > 0 && finalQty < res) {
+        const prod = selectedProducts.find(sp => String(sp.id) === key);
+        belowReservedList.push(`SKU ${prod?.sku || key}: quedará en ${finalQty} un. (hay ${res} un. reservadas en mesa)`);
+      }
+    }
+    if (belowReservedList.length > 0) {
+      const warnMsg = `⚠️ Atención: Este ajuste dejará stock por debajo de las unidades actualmente reservadas en pedidos En preparación / Pickeado:\n\n• ${belowReservedList.join('\n• ')}\n\nRecuerda que el conteo físico en estantería excluye bultos ya armados en mesa sin despachar. ¿Deseas guardar el ajuste de todas formas?`;
+      if (typeof Swal !== 'undefined' && typeof Swal.fire === 'function') {
+        const conf = await Swal.fire({
+          icon: 'warning',
+          title: 'Stock por debajo de reservas en mesa',
+          html: `<div style="text-align:left; font-size:0.86rem; line-height:1.45;">
+            <p style="margin-bottom:0.55rem;">Este ajuste dejará los siguientes SKUs por debajo de las unidades actualmente reservadas en pedidos <strong>En preparación / Pickeado</strong>:</p>
+            <ul style="margin:0 0 0.7rem 1.1rem; padding:0;">${belowReservedList.map(x => `<li><strong>${window.escapeHtml ? window.escapeHtml(x) : x}</strong></li>`).join('')}</ul>
+            <p style="margin:0; color:var(--color-text-muted); font-size:0.8rem;">Si esos pedidos ya fueron armados en mesa y aún no pasan a <strong>Despachado</strong>, este ajuste puede generar déficit al despacharlos.</p>
+          </div>`,
+          showCancelButton: true,
+          confirmButtonText: 'Sí, guardar ajuste',
+          cancelButtonText: 'Cancelar y revisar',
+          confirmButtonColor: '#d97706'
+        });
+        if (!conf.isConfirmed) return;
+      } else if (!window.confirm(warnMsg)) {
+        return;
+      }
     }
 
     let movementDateIso = null;

@@ -363,6 +363,7 @@ async function handleOrderCreate(merchantId, comercio, order) {
   // Detección y categorización de pedidos POS (Punto de Venta / Shop Point)
   const rawTags = String(order.tags || "").toLowerCase();
   const rawShipMethod = String(order.shipping_lines && order.shipping_lines.length > 0 ? order.shipping_lines[0].title : "").toLowerCase();
+  const isRetiroShipMethod = rawShipMethod.includes("retiro") || rawShipMethod.includes("pickup") || rawShipMethod.includes("recogida");
   const rawSourceName = String(order.source_name || "").toLowerCase();
   const rawName = String(order.name || "").toUpperCase();
 
@@ -372,7 +373,7 @@ async function handleOrderCreate(merchantId, comercio, order) {
                 rawTags.includes("pos-sale") ||
                 rawTags.includes("punto de venta") ||
                 rawTags.includes("shop-point") ||
-                rawShipMethod.includes("punto de venta") ||
+                (!isRetiroShipMethod && rawShipMethod.includes("punto de venta")) ||
                 rawShipMethod.includes("compra en bodega") ||
                 rawShipMethod.includes("venta presencial") ||
                 rawName.startsWith("POS-") ||
@@ -842,6 +843,7 @@ async function handleOrderUpdate(merchantId, comercio, order, topic, webhookId =
   // Si el pedido es detectado como POS y no tiene categoría asignada en WMS
   const rawTags = String(order.tags || "").toLowerCase();
   const rawShipMethod = String(order.shipping_lines && order.shipping_lines.length > 0 ? order.shipping_lines[0].title : "").toLowerCase();
+  const isRetiroShipMethod = rawShipMethod.includes("retiro") || rawShipMethod.includes("pickup") || rawShipMethod.includes("recogida");
   const rawSourceName = String(order.source_name || "").toLowerCase();
   const rawName = String(order.name || "").toUpperCase();
 
@@ -851,7 +853,7 @@ async function handleOrderUpdate(merchantId, comercio, order, topic, webhookId =
                 rawTags.includes("pos-sale") ||
                 rawTags.includes("punto de venta") ||
                 rawTags.includes("shop-point") ||
-                rawShipMethod.includes("punto de venta") ||
+                (!isRetiroShipMethod && rawShipMethod.includes("punto de venta")) ||
                 rawShipMethod.includes("compra en bodega") ||
                 rawShipMethod.includes("venta presencial") ||
                 rawName.startsWith("POS-") ||

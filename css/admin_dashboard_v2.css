@@ -652,3 +652,96 @@
   0% { transform: translateX(-100%); }
   100% { transform: translateX(100%); }
 }
+
+/* --- Comparativa Mensual (Matriz sticky + controles) --- */
+.ad2-monthly-controls {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 11px;
+  padding: 0.65rem 0.9rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.ad2-monthly-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.ad2-mini-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.76rem;
+}
+
+.ad2-mini-table th {
+  text-align: left;
+  padding: 0.4rem 0.5rem;
+  font-size: 0.67rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--color-text-muted);
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+
+.ad2-mini-table td {
+  padding: 0.42rem 0.5rem;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-main);
+  vertical-align: middle;
+}
+
+.ad2-mini-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.ad2-mini-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ad2-matrix-table th.sticky-col,
+.ad2-matrix-table td.sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--color-surface);
+  border-right: 1px solid var(--color-border);
+  max-width: 210px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ad2-matrix-table th.sticky-col {
+  background: var(--color-bg);
+  z-index: 3;
+}
+
+.ad2-matrix-table tbody tr:hover td.sticky-col {
+  background: var(--color-surface-hover);
+}
+
+.ad2-search-input {
+  height: 32px;
+  padding: 0.25rem 0.65rem 0.25rem 1.8rem;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text-main);
+  font-size: 0.78rem;
+  outline: none;
+  width: 190px;
+}
+
+.ad2-search-input:focus {
+  border-color: var(--color-primary);
+}

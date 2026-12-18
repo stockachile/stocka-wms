@@ -1,0 +1,11 @@
+{
+  "name": "stocka-delivery-customization",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "shopify app function build",
+    "typegen": "shopify app function typegen"
+  }
+}
