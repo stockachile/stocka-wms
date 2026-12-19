@@ -9850,7 +9850,7 @@ window.bulkCreateLightDataLabels = async function(btn, options = {}) {
         setTimeout(() => window.updateWmsMonitorUI({ force: true }), 2500);
       }
 
-      const labelOnlyPollSec = Math.min(600, Math.max(180, Math.ceil(labelTargetOrderIds.length / 40) * 140));
+      const labelOnlyPollSec = Math.min(720, Math.max(180, Math.ceil(labelTargetOrderIds.length / 15) * 85));
       window.pollForLightDataTracking(labelTargetOrderIds, labelOnlyPollSec, { skipPickerSync: true });
 
       Swal.fire({
@@ -10208,8 +10208,8 @@ window.bulkCreateLightDataLabels = async function(btn, options = {}) {
         setTimeout(() => window.updateWmsMonitorUI({ force: true }), 2500);
       }
       
-      // Iniciar sondeo activo para auto-refrescar pedidos masivos conforme se asignen etiquetas (escalado por sub-lotes de 40)
-      const bulkPollMaxSec = Math.min(600, Math.max(180, Math.ceil(labelTargetOrderIds.length / 40) * 140));
+      // Iniciar sondeo activo para auto-refrescar pedidos masivos conforme se asignen etiquetas (escalado por sub-lotes de 15)
+      const bulkPollMaxSec = Math.min(720, Math.max(180, Math.ceil(labelTargetOrderIds.length / 15) * 85));
       window.pollForLightDataTracking(labelTargetOrderIds, bulkPollMaxSec);
     }
 

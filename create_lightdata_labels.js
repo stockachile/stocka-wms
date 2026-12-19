@@ -42,9 +42,21 @@ const pickerSupabase = createClient(PICKER_SUPABASE_URL, PICKER_SUPABASE_ANON_KE
 const { sendSingleOrderToPicker } = createLightDataPickerSync({ supabase, pickerSupabase });
 
 // Límite máximo de filas por subida Excel NoFlex en LightData.
-// LightData divide internamente cargas > 50 filas en peticiones AJAX paralelas (51 + resto),
-// por lo que mantener cada archivo <= 40 pedidos garantiza una respuesta atómica y evita pérdidas.
-const MAX_BULK_UPLOAD_CHUNK_SIZE = 40;
+// LightData procesa todo el sub-lote en un solo POST síncrono a altaEnvio.php cuyo proxy corta
+// la conexión HTTP a los ~120s (dejando el PHP corriendo en background sin devolver didsProcesados).
+// Con 15 pedidos por archivo (~30–75s), cada POST responde muy por debajo del corte de 120s.
+const MAX_BULK_UPLOAD_CHUNK_SIZE = 15;
+const LIGHTDATA_ENVIO_UPSERT_BATCH_SIZE = 10;
+
+function sanitizeLightDataText(value, fallback = '') {
+  if (value == null) return fallback;
+  const cleaned = String(value)
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202F\u2060-\u206F\uFEFF]/g, '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return cleaned || fallback;
+}
 
 function getWarehouseIdFromSucursal(sucursalName) {
   const name = (sucursalName || '').toLowerCase().trim();
@@ -282,7 +294,7 @@ async function fetchLightDataTrackingInfo(did, maxAttempts = 2) {
   };
 }
 
-async function downloadLightDataLabelBase64(did, maxAttempts = 2) {
+async function downloadLightDataLabelBase64(did, maxAttempts = 3) {
   const didNum = parseInt(did, 10);
   if (Number.isNaN(didNum)) return null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -315,7 +327,7 @@ async function downloadLightDataLabelBase64(did, maxAttempts = 2) {
       console.warn(`⚠️ Excepción al descargar etiqueta del Print Server para DID ${did} (intento ${attempt}/${maxAttempts}): ${printErr.message}`);
     }
     if (attempt < maxAttempts) {
-      await new Promise(r => setTimeout(r, 900 * attempt));
+      await new Promise(r => setTimeout(r, 1000 * attempt));
     }
   }
   return null;
@@ -337,6 +349,76 @@ async function dismissInitialLightDataAlerts(page) {
   await page.waitForTimeout(800);
 }
 
+async function waitForLightDataPageState(page, timeoutMs = 35000) {
+  const handle = await page.waitForFunction(() => {
+    const userInput = document.querySelector('#username');
+    const loginVisible = Boolean(
+      userInput &&
+      (userInput.offsetParent !== null || window.getComputedStyle(userInput).display !== 'none')
+    );
+    if (loginVisible) return 'login';
+
+    const hasTableRow = document.querySelectorAll('table tbody tr').length > 0;
+    const hasAppModule =
+      (typeof window.appEnviosNoFlex !== 'undefined' || typeof window.appEnviosFlexIndividual !== 'undefined') &&
+      Boolean(document.querySelector('#enviosNoFlex_listado, table')) &&
+      document.readyState === 'complete';
+    if (hasTableRow || hasAppModule) return 'app';
+    return false;
+  }, { timeout: timeoutMs });
+  return await handle.jsonValue();
+}
+
+async function ensureLightDataAppReady(page, context, maxAttempts = 2) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      console.log(`Navegando a: ${TARGET_URL} (intento ${attempt}/${maxAttempts})`);
+      await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
+
+      console.log('⏳ Esperando carga de la app o formulario de login...');
+      let state = await waitForLightDataPageState(page, 35000);
+
+      if (state === 'login') {
+        console.log('🔐 Iniciando sesión en LightData...');
+        await page.fill('#username', LIGHTDATA_USERNAME);
+        await page.fill('#password', LIGHTDATA_PASSWORD);
+        await page.click('#btnlogin');
+        await page.waitForSelector('#username', { state: 'hidden', timeout: 35000 });
+        await context.storageState({ path: STATE_FILE });
+        console.log('💾 Sesión guardada.');
+        state = await waitForLightDataPageState(page, 35000);
+      }
+
+      if (state !== 'app') {
+        throw new Error(`Estado inesperado tras cargar LightData: ${state}`);
+      }
+
+      // Dar un margen breve para que DataTables pinte filas si aún está terminando, sin fallar si no hay filas hoy
+      await page.waitForSelector('table tbody tr', { timeout: 8000 }).catch(() => {});
+
+      // Verificar que no haya habido redirección tardía al login tras expirar cookie cacheada
+      const lateLoginVisible = await page.locator('#username').isVisible().catch(() => false);
+      if (lateLoginVisible) {
+        throw new Error('Sesión cacheada expirada detectada tras carga inicial; requiere re-login.');
+      }
+
+      console.log('🧹 Limpiando alertas iniciales de la app...');
+      await dismissInitialLightDataAlerts(page);
+      return;
+    } catch (err) {
+      lastErr = err;
+      console.warn(`⚠️ Fallo cargando LightData (intento ${attempt}/${maxAttempts}): ${err.message}`);
+      if (attempt < maxAttempts) {
+        console.log('🔄 Limpiando cookies de sesión potencialmente vencidas y reintentando...');
+        await context.clearCookies().catch(() => {});
+        await page.waitForTimeout(2000);
+      }
+    }
+  }
+  throw lastErr;
+}
+
 async function openNoFlexBulkUploader(page) {
   console.log('📂 Abriendo importador masivo (NoFlex)...');
   await page.evaluate(() => {
@@ -348,7 +430,30 @@ async function openNoFlexBulkUploader(page) {
     $("#enviosNoFlex_listado").css("display", "block");
     appEnviosNoFlex.open();
   });
-  await page.waitForTimeout(2000);
+
+  // Esperar explícitamente a que setCliente() (controlador2.php) pinte las columnas en #theadsubirpaquetes
+  await page.waitForFunction(() => {
+    const headerCells = document.querySelectorAll('#theadsubirpaquetes td, #theadsubirpaquetes th').length;
+    const fileInput = document.querySelector('#fileInputSubirEnviosNoflex');
+    return headerCells >= 5 && Boolean(fileInput);
+  }, { timeout: 20000 });
+  await page.waitForTimeout(500);
+}
+
+async function upsertLightDataEnviosInBatches(rows, labelTag = '') {
+  if (!Array.isArray(rows) || rows.length === 0) return { ok: true, count: 0 };
+  const batches = chunkArray(rows, LIGHTDATA_ENVIO_UPSERT_BATCH_SIZE);
+  let totalOk = 0;
+  for (let idx = 0; idx < batches.length; idx++) {
+    const batch = batches[idx];
+    const { error } = await supabase.from('lightdata_envios').upsert(batch, { onConflict: 'id' });
+    if (error) {
+      console.warn(`⚠️ Error al actualizar lightdata_envios (${labelTag} tanda ${idx + 1}/${batches.length}):`, error.message);
+    } else {
+      totalOk += batch.length;
+    }
+  }
+  return { ok: totalOk === rows.length, count: totalOk };
 }
 
 // Obtener argumentos de consola
@@ -513,41 +618,11 @@ async function handleIndividualMode(idPedido) {
   await setupPageResourceBlocking(page);
 
   try {
-    console.log(`Navegando a: ${TARGET_URL}`);
-    await page.goto(TARGET_URL);
-
-    const isLoginPage = await page.locator('#username').isVisible().catch(() => false);
-    if (isLoginPage) {
-      console.log('🔐 Iniciando sesión en LightData...');
-      await page.fill('#username', LIGHTDATA_USERNAME);
-      await page.fill('#password', LIGHTDATA_PASSWORD);
-      await page.click('#btnlogin');
-      await page.waitForSelector('#username', { state: 'hidden', timeout: 30000 });
-      await context.storageState({ path: STATE_FILE });
-      console.log('💾 Sesión guardada.');
-    }
-
-    console.log('⏳ Esperando carga de la app...');
-    await page.waitForSelector('table tbody tr', { timeout: 15000 });
-
-    console.log('🧹 Limpiando alertas iniciales de la app...');
-    await page.evaluate(() => {
-      try {
-        if (typeof Swal !== 'undefined' && typeof Swal.close === 'function') Swal.close();
-      } catch (e) {}
-      try {
-        const btn = document.querySelector('.swal-button, .swal2-confirm, .swal2-close');
-        if (btn) btn.click();
-      } catch (e) {}
-      try {
-        document.querySelectorAll('.swal-overlay, .swal2-container, .sweet-alert, .swal-modal').forEach(el => el.remove());
-      } catch (e) {}
-    });
-    await page.waitForTimeout(1000);
+    await ensureLightDataAppReady(page, context);
 
     console.log('📂 Abriendo formulario de Alta Individual...');
     await page.evaluate(() => appEnviosFlexIndividual.open());
-    await page.waitForSelector('#envio_altaIndividual_destinatario_nombre', { state: 'visible', timeout: 5000 });
+    await page.waitForSelector('#envio_altaIndividual_destinatario_nombre', { state: 'visible', timeout: 10000 });
 
     // Rellenar formulario
     console.log('✏️ Rellenando campos del formulario...');
@@ -559,7 +634,7 @@ async function handleIndividualMode(idPedido) {
     const year = dateObj.getFullYear();
     const dateVentaFormatted = `${day}/${month}/${year}`;
     
-    await page.fill('#envio_altaIndividual_idml', order.external_order_number || '');
+    await page.fill('#envio_altaIndividual_idml', sanitizeLightDataText(order.external_order_number, ''));
     await page.fill('#envio_altaIndividual_tracking', trackingCode);
     await page.fill('#envio_altaIndividual_fechaventa', dateVentaFormatted); // Campo obligatorio corregido
     let cleanPhone = String(order.customer_phone || '').replace(/[^\d+]/g, '');
@@ -567,14 +642,14 @@ async function handleIndividualMode(idPedido) {
       cleanPhone = '999999999';
     }
     
-    await page.fill('#envio_altaIndividual_destinatario_nombre', order.customer_name || 'Sin Nombre');
+    await page.fill('#envio_altaIndividual_destinatario_nombre', sanitizeLightDataText(order.customer_name, 'Sin Nombre'));
     await page.fill('#envio_altaIndividual_destinatario_telefono', cleanPhone);
-    await page.fill('#envio_altaIndividual_destinatario_email', order.customer_email || 'correo@temp.com');
+    await page.fill('#envio_altaIndividual_destinatario_email', sanitizeLightDataText(order.customer_email, 'correo@temp.com'));
     await page.fill('#envio_altaIndividual_referencia', 'CARRIER EXTERNO');
-    await page.fill('#envio_altaIndividual_observacion', order.shipping_complement || '');
+    await page.fill('#envio_altaIndividual_observacion', sanitizeLightDataText(order.shipping_complement, ''));
 
     // Procesar dirección
-    let address = order.shipping_address || '';
+    let address = sanitizeLightDataText(order.shipping_address, '');
     let street = address;
     let number = 'S/N'; // Fallback a S/N
     const numMatch = address.match(/^(.*?)\s+(\d+)\s*(.*)$/);
@@ -618,12 +693,22 @@ async function handleIndividualMode(idPedido) {
 
     // Interceptar la respuesta del API de altaEnvio para atrapar el did generado
     let createdDid = null;
+    let altaEnvioFailed = false;
+    let altaEnvioErrorMsg = null;
     page.on('response', async (response) => {
       if (response.url().includes('altaEnvio')) {
         try {
+          const status = response.status();
           const text = await response.text();
-          console.log(`🌐 Interceptada respuesta de altaEnvio. Status: ${response.status()}`);
-          console.log(`🌐 Contenido crudo de respuesta: ${text}`);
+          console.log(`🌐 Interceptada respuesta de altaEnvio. Status: ${status}`);
+          console.log(`🌐 Contenido crudo de respuesta: ${text.slice(0, 500)}`);
+
+          if (status >= 400) {
+            altaEnvioFailed = true;
+            altaEnvioErrorMsg = `HTTP ${status}: ${text.slice(0, 200)}`;
+            console.error(`❌ API altaEnvio devolvió error HTTP ${status}`);
+            return;
+          }
           
           let json;
           try {
@@ -645,6 +730,8 @@ async function handleIndividualMode(idPedido) {
               createdDid = json.didsProcesados || json.dids || json.did || innerJson.did || innerJson.idenvio || (json.detalle && json.detalle.dids);
               console.log(`🌐 API altaEnvio respondió con éxito. did/dids capturado: ${createdDid}`);
             } else {
+              altaEnvioFailed = true;
+              altaEnvioErrorMsg = String(json.mensaje || json.error || JSON.stringify(json));
               console.error(`❌ API altaEnvio reportó error interno en JSON:`, json.mensaje || json.error || json);
             }
           }
@@ -705,23 +792,24 @@ async function handleIndividualMode(idPedido) {
       await page.click('button.swal2-confirm, button.swal-button--confirm').catch(() => {});
     }
 
-    // Esperar respuesta de la creación (AJAX) de forma dinámica
-    console.log('⏳ Esperando respuesta de la creación (AJAX)...');
+    // Esperar respuesta de la creación (AJAX) de forma dinámica (hasta 60s para tolerar lentitud de LightData)
+    console.log('⏳ Esperando respuesta de la creación (AJAX, máx 60s)...');
     let retries = 0;
-    while (!createdDid && retries < 30) {
+    while (!createdDid && !altaEnvioFailed && retries < 120) {
       await page.waitForTimeout(500);
       retries++;
     }
 
     if (!createdDid) {
-      console.error('❌ ERROR: No se pudo capturar el ID de envío (did) desde la respuesta de red de altaEnvio.');
+      const reason = altaEnvioErrorMsg ? ` (${altaEnvioErrorMsg})` : '';
+      console.error(`❌ ERROR: No se pudo capturar el ID de envío (did) desde la respuesta de red de altaEnvio${reason}.`);
       // Imprimir el estado actual del DOM de SweetAlert por si cambió
       const postSwalTitle = await page.evaluate(() => {
         const el = document.querySelector('.swal2-title, .swal-title');
         return el ? el.innerText.trim() : null;
-      });
+      }).catch(() => null);
       console.log(`💬 Estado final de alerta SweetAlert: [${postSwalTitle}]`);
-      process.exit(1);
+      throw new Error(`No se pudo capturar el ID de envío (did) desde altaEnvio${reason}`);
     }
 
     // Descargar etiqueta usando el did capturado (fetch directo en el navegador)
@@ -901,6 +989,7 @@ async function handleIndividualMode(idPedido) {
 
   } catch (err) {
     console.error('❌ Excepción durante handleIndividualMode:', err.message);
+    throw err;
   } finally {
     await browser.close();
   }
@@ -1108,13 +1197,13 @@ async function handleBulkMode(limiteCarga) {
       const sigla = await getCommerceSigla(order.comercio);
       const trackingCode = generateTrackingCode(sigla, order.external_order_number, order.id);
 
-      const street = order.shipping_address || '';
-      const comuna = resolveExactLightDataComuna(order.shipping_city || '');
+      const street = sanitizeLightDataText(order.shipping_address, '');
+      const comuna = resolveExactLightDataComuna(sanitizeLightDataText(order.shipping_city, ''));
       let phone = String(order.customer_phone || '').replace(/[^\d+]/g, '');
       if (phone.length < 6) {
         phone = '999999999';
       }
-      const email = order.customer_email || 'correo@temp.com';
+      const email = sanitizeLightDataText(order.customer_email, 'correo@temp.com');
 
       const orderDate = new Date(order.created_at);
       const day = String(orderDate.getDate()).padStart(2, '0');
@@ -1127,11 +1216,11 @@ async function handleBulkMode(limiteCarga) {
         formattedDate,                               // Fecha de venta (DD/MM/YYYY)
         order.total_value || 0,                      // Valor declarado
         1,                                           // Peso declarado (por defecto 1 kg)
-        order.customer_name || 'Sin Nombre',         // Destinatario
+        sanitizeLightDataText(order.customer_name, 'Sin Nombre'), // Destinatario
         phone,                                       // Teléfono de contacto
         street,                                      // Dirección
         comuna,                                      // Comuna
-        order.shipping_complement || '-',            // Observaciones
+        sanitizeLightDataText(order.shipping_complement, '-'), // Observaciones
         email,                                       // Email
         'CARRIER EXTERNO',                           // Referencia
         '',                                          // 4 Total a cobrar
@@ -1150,8 +1239,8 @@ async function handleBulkMode(limiteCarga) {
     return excelPath;
   }
 
-  // Dividir en sub-lotes seguros (<= 40 pedidos por Excel) para evitar el particionamiento paralelo interno
-  // de LightData (> 50 filas -> 51 + resto) que provocaba pérdida silenciosa de bloques completos.
+  // Dividir en sub-lotes seguros (<= 15 pedidos por Excel) para mantener cada POST a altaEnvio.php
+  // muy por debajo del corte HTTP de ~120s de LightData y evitar statement timeouts en Supabase.
   const orderChunks = chunkArray(activeOrdersList, MAX_BULK_UPLOAD_CHUNK_SIZE);
   console.log(`📦 Procesamiento masivo estructurado en ${orderChunks.length} sub-lote(s) de máx. ${MAX_BULK_UPLOAD_CHUNK_SIZE} pedidos (${activeOrdersList.length} pedidos válidos totales).`);
 
@@ -1168,27 +1257,6 @@ async function handleBulkMode(limiteCarga) {
   const page = await context.newPage();
   await page.setViewportSize({ width: 1280, height: 800 });
   await setupPageResourceBlocking(page);
-
-  async function ensureLightDataAppReady() {
-    console.log(`Navegando a: ${TARGET_URL}`);
-    await page.goto(TARGET_URL);
-
-    const isLoginPage = await page.locator('#username').isVisible().catch(() => false);
-    if (isLoginPage) {
-      console.log('🔐 Iniciando sesión...');
-      await page.fill('#username', LIGHTDATA_USERNAME);
-      await page.fill('#password', LIGHTDATA_PASSWORD);
-      await page.click('#btnlogin');
-      await page.waitForSelector('#username', { state: 'hidden', timeout: 30000 });
-      await context.storageState({ path: STATE_FILE });
-    }
-
-    console.log('⏳ Esperando carga de la app...');
-    await page.waitForSelector('table tbody tr', { timeout: 15000 });
-
-    console.log('🧹 Limpiando alertas iniciales de la app...');
-    await dismissInitialLightDataAlerts(page);
-  }
 
   let grandTotalVerified = 0;
   let grandTotalUnmatched = 0;
@@ -1211,7 +1279,7 @@ async function handleBulkMode(limiteCarga) {
         excelPath = await buildExcelForOrders(chunkOrders, `c${chunkIdx + 1}`);
         console.log(`📄 Excel de importación creado (${chunkTag}): ${excelPath}`);
 
-        await ensureLightDataAppReady();
+        await ensureLightDataAppReady(page, context);
         await openNoFlexBulkUploader(page);
 
         // Cargar archivo Excel del sub-lote
@@ -1220,7 +1288,7 @@ async function handleBulkMode(limiteCarga) {
 
         // Esperar a que el Excel sea parseado y cargado en la tabla de pre-subida
         console.log('⏳ Esperando renderizado de la tabla de pre-subida...');
-        await page.waitForFunction(() => document.querySelectorAll('#listado_enviosNoflex_presubida tr').length > 0, { timeout: 15000 });
+        await page.waitForFunction(() => document.querySelectorAll('#listado_enviosNoflex_presubida tr').length > 0, { timeout: 25000 });
         const loadedRows = await page.locator('#listado_enviosNoflex_presubida tr').count();
         console.log(`📋 Filas cargadas en previsualización (${chunkTag}): ${loadedRows} (esperadas: ${chunkOrders.length})`);
 
@@ -1238,7 +1306,10 @@ async function handleBulkMode(limiteCarga) {
         const expectedRows = loadedRows > 0 ? loadedRows : chunkOrders.length;
         const createdDidsSet = new Set();
         const trackedRequests = new Set();
+        const uploadHttpErrors = [];
+        let hadUploadRequest = false;
         let inFlightUploadRequests = 0;
+        let allInFlightEndedAt = 0;
         let pendingResponseParses = 0;
         let lastDidAddedAt = 0;
 
@@ -1246,13 +1317,24 @@ async function handleBulkMode(limiteCarga) {
 
         onRequest = (req) => {
           if (isUploadEndpoint(req.url())) {
+            hadUploadRequest = true;
             trackedRequests.add(req);
             inFlightUploadRequests++;
+            allInFlightEndedAt = 0;
           }
         };
         onRequestDone = (req) => {
           if (trackedRequests.delete(req)) {
+            const failure = typeof req.failure === 'function' ? req.failure() : null;
+            if (failure && failure.errorText) {
+              const errMsg = `requestfailed (${req.url()}): ${failure.errorText}`;
+              uploadHttpErrors.push(errMsg);
+              console.warn(`⚠️ ${errMsg}`);
+            }
             inFlightUploadRequests = Math.max(0, inFlightUploadRequests - 1);
+            if (inFlightUploadRequests === 0) {
+              allInFlightEndedAt = Date.now();
+            }
           }
         };
         onResponse = async (response) => {
@@ -1260,7 +1342,14 @@ async function handleBulkMode(limiteCarga) {
           if (!isUploadEndpoint(url)) return;
           pendingResponseParses++;
           try {
+            const status = response.status();
             const text = await response.text();
+            if (status >= 400) {
+              const errMsg = `HTTP ${status} (${url}): ${text.slice(0, 200)}`;
+              uploadHttpErrors.push(errMsg);
+              console.warn(`⚠️ Respuesta de error en subida masiva: ${errMsg}`);
+              return;
+            }
             console.log(`🌐 Interceptada respuesta de subida masiva (${url}). Raw: ${text.slice(0, 300)}`);
             let json;
             try {
@@ -1282,6 +1371,10 @@ async function handleBulkMode(limiteCarga) {
                   lastDidAddedAt = Date.now();
                 }
                 console.log(`🌐 Controlador masivo respondió con ${items.length} did(s) (acumulados: ${createdDidsSet.size}/${expectedRows}): ${items.join(',')}`);
+              } else if (json.estado === false) {
+                const errMsg = `JSON estado=false (${url}): ${json.mensaje || json.error || text.slice(0, 200)}`;
+                uploadHttpErrors.push(errMsg);
+                console.warn(`⚠️ ${errMsg}`);
               }
             }
           } catch (e) {
@@ -1300,7 +1393,7 @@ async function handleBulkMode(limiteCarga) {
         await page.locator('a[onclick*="appEnviosNoFlex.subirmodelo"]').first().click();
 
         // Esperar a que el SweetAlert de confirmación aparezca
-        await page.waitForSelector('.swal2-container, .swal-overlay, .swal-modal, .sweet-alert', { state: 'visible', timeout: 10000 });
+        await page.waitForSelector('.swal2-container, .swal-overlay, .swal-modal, .sweet-alert', { state: 'visible', timeout: 15000 });
 
         // Confirmar diálogo Swal
         console.log('🤝 Confirmando alerta SweetAlert...');
@@ -1308,8 +1401,8 @@ async function handleBulkMode(limiteCarga) {
         await confirmButton.click({ timeout: 5000 });
 
         // Esperar TODAS las respuestas de inserción hasta reunir expectedRows DIDs
-        // (o agotar el silencio seguro sin peticiones en vuelo en caso de rechazo parcial de alguna fila).
-        const maxWaitMs = Math.min(240000, Math.max(90000, expectedRows * 3500));
+        // (margen mínimo de 135s para cubrir por completo la ventana de 120s del proxy de LightData).
+        const maxWaitMs = Math.min(210000, Math.max(135000, expectedRows * 9000));
         const deadlineMs = Date.now() + maxWaitMs;
         const partialQuietMs = 10000;
         const partialHardQuietMs = 25000;
@@ -1357,6 +1450,26 @@ async function handleBulkMode(limiteCarga) {
             }
           }
 
+          // Corte temprano si el POST ya terminó sin devolver DIDs y LightData mostró error o fallo HTTP
+          if (
+            collected === 0 &&
+            hadUploadRequest &&
+            inFlightUploadRequests === 0 &&
+            pendingResponseParses === 0 &&
+            allInFlightEndedAt > 0 &&
+            (Date.now() - allInFlightEndedAt) >= 6000
+          ) {
+            const errSwalTitle = await page.evaluate(() => {
+              const el = document.querySelector('.swal2-title, .swal-title, .sweet-alert h2');
+              return el ? el.innerText.trim() : '';
+            }).catch(() => '');
+            const isExplicitSwalFailure = /error|no se pudieron actualizar|no se puede/i.test(errSwalTitle);
+            if (isExplicitSwalFailure || uploadHttpErrors.length > 0) {
+              console.warn(`⚠️ Subida masiva finalizada sin DIDs (${chunkTag}) con error explícito [Swal: "${errSwalTitle || 'N/A'}" | HTTP errors: ${uploadHttpErrors.length}].`);
+              break;
+            }
+          }
+
           if (Date.now() - lastProgressLogAt >= 10000) {
             lastProgressLogAt = Date.now();
             console.log(`⏳ Esperando DIDs (${chunkTag}): ${collected}/${expectedRows} recibidos | en vuelo: ${inFlightUploadRequests} | parseando: ${pendingResponseParses}`);
@@ -1365,6 +1478,9 @@ async function handleBulkMode(limiteCarga) {
 
         if (createdDidsSet.size === 0) {
           console.error(`❌ ERROR (${chunkTag}): No se pudieron capturar los dids de la respuesta de subida.`);
+          if (uploadHttpErrors.length > 0) {
+            console.error(`🌐 Errores HTTP/AJAX capturados (${chunkTag}): ${uploadHttpErrors.join(' | ')}`);
+          }
           const postSwal = await page.evaluate(() => {
             const title = document.querySelector('.swal2-title, .swal-title, .sweet-alert h2')?.innerText;
             const text = document.querySelector('.swal2-html-container, .swal-text, .sweet-alert p')?.innerText;
@@ -1385,22 +1501,6 @@ async function handleBulkMode(limiteCarga) {
         // =========================================================================
         console.log(`🛡️ [BLINDAJE] Consultando información de seguimiento para ${listDids.length} DIDs (concurrencia controlada)...`);
         const ldTrackingList = await runWithConcurrency(listDids, 8, (did) => fetchLightDataTrackingInfo(did, 2));
-
-        // Sincronizar en background con la tabla lightdata_envios
-        const ldUpserts = ldTrackingList
-          .filter(item => item.destinatario)
-          .map(item => ({
-            id: item.did,
-            nombre_destinatario: item.destinatario,
-            direccion_destino: item.localidad,
-            tracking_url: item.trackingUrl,
-            updated_at: new Date().toISOString()
-          }));
-        if (ldUpserts.length > 0) {
-          supabase.from('lightdata_envios').upsert(ldUpserts, { onConflict: 'id' }).then(({ error: bgErr }) => {
-            if (bgErr) console.warn('⚠️ Aviso upsert preliminar lightdata_envios:', bgErr.message);
-          }).catch(() => {});
-        }
 
         // Generar candidatos de coincidencia orden-DID con puntaje mínimo >= 20
         const candidates = [];
@@ -1489,7 +1589,7 @@ async function handleBulkMode(limiteCarga) {
         // 2. Descargar etiqueta térmica individual para cada pedido verificado (con reintento controlado)
         console.log(`📥 Descargando etiquetas individuales para ${verifiedOrderMatches.length} pedidos verificados (${chunkTag})...`);
         await runWithConcurrency(verifiedOrderMatches, 6, async (matchItem) => {
-          const base64 = await downloadLightDataLabelBase64(matchItem.did, 2);
+          const base64 = await downloadLightDataLabelBase64(matchItem.did, 3);
           if (base64) {
             matchItem.labelBase64 = base64;
             console.log(`💾 Etiqueta descargada para pedido ${matchItem.order.external_order_number} (DID ${matchItem.did}, ${base64.length} chars)`);
@@ -1499,15 +1599,15 @@ async function handleBulkMode(limiteCarga) {
         // 3. Actualizar en Supabase y enviar al Picker únicamente los pedidos con DID verificado
         console.log(`📡 Actualizando ${verifiedOrderMatches.length} pedidos verificados en Supabase y sincronizando al Picker (${chunkTag})...`);
 
-        // Guardar en lightdata_envios con referencia de pedido completa para que envios_unificados funcione de inmediato
+        // Guardar en lightdata_envios en tandas pequeñas para evitar statement timeouts en Supabase
         const bulkLdUpserts = verifiedOrderMatches.map(m => {
-          const fullDest = [(m.order.shipping_address || '').trim(), (m.order.shipping_city || '').trim()].filter(Boolean).join(' - ');
+          const fullDest = [sanitizeLightDataText(m.order.shipping_address), sanitizeLightDataText(m.order.shipping_city)].filter(Boolean).join(' - ');
           return {
             id: String(m.did).trim(),
             tracking: m.order.external_order_number || String(m.order.id),
             comercio: m.order.comercio || null,
             courier: 'CARRIER EXTERNO',
-            nombre_destinatario: m.order.customer_name || null,
+            nombre_destinatario: sanitizeLightDataText(m.order.customer_name) || null,
             direccion_destino: fullDest || null,
             tracking_url: m.trackingUrl,
             status: 'A retirar',
@@ -1515,11 +1615,9 @@ async function handleBulkMode(limiteCarga) {
           };
         });
         if (bulkLdUpserts.length > 0) {
-          const { error: upsertErr } = await supabase.from('lightdata_envios').upsert(bulkLdUpserts, { onConflict: 'id' });
-          if (upsertErr) {
-            console.warn(`⚠️ Error al actualizar lightdata_envios (${chunkTag}):`, upsertErr.message);
-          } else {
-            console.log(`✅ ${bulkLdUpserts.length} envíos vinculados en lightdata_envios (${chunkTag}).`);
+          const upsertRes = await upsertLightDataEnviosInBatches(bulkLdUpserts, chunkTag);
+          if (upsertRes.count > 0) {
+            console.log(`✅ ${upsertRes.count}/${bulkLdUpserts.length} envíos vinculados en lightdata_envios (${chunkTag}).`);
           }
         }
 

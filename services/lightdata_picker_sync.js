@@ -2,6 +2,8 @@ const { buildPickerOrderMeta, resolveProductImageForPicker } = require('./picker
 
 const PICKER_DATE_TOLERANCE_MS = 18 * 60 * 60 * 1000;
 
+const PICKER_SKU_MAX_LEN = 100;
+
 function resolvePickerSku(prod, order, commerceStrict = false) {
   const codes = [];
   const seen = new Set();
@@ -29,7 +31,24 @@ function resolvePickerSku(prod, order, commerceStrict = false) {
   rawAlt.forEach(b => addCode(b));
 
   if (codes.length === 0) return 'SKU-TEMP';
-  return codes.join(' | ');
+
+  const joined = codes.join(' | ');
+  if (joined.length <= PICKER_SKU_MAX_LEN) return joined;
+
+  const fittingCodes = [];
+  let currentLen = 0;
+  for (const code of codes) {
+    const addedLen = fittingCodes.length === 0 ? code.length : (3 + code.length);
+    if (currentLen + addedLen <= PICKER_SKU_MAX_LEN) {
+      fittingCodes.push(code);
+      currentLen += addedLen;
+    } else {
+      break;
+    }
+  }
+  return fittingCodes.length > 0
+    ? fittingCodes.join(' | ')
+    : (codes[0] || 'SKU-TEMP').slice(0, PICKER_SKU_MAX_LEN);
 }
 
 function arePickerCommercesCompatible(comA, comB) {
@@ -304,9 +323,9 @@ function createLightDataPickerSync({ supabase, pickerSupabase }) {
     if (existingActive.length > 0 && !needsConsolidatedRebuild) {
       const orderMeta = buildPickerOrderMeta({ ...order, operador: 'ALPHA' });
       const updPayload = {
-        tracking: cleanDid,
+        tracking: String(cleanDid || '').slice(0, 255),
         operator: 'ALPHA',
-        sucursal: order.sucursal_pickeo || 'Sucursal Virtual (Hub)',
+        sucursal: String(order.sucursal_pickeo || 'Sucursal Virtual (Hub)').slice(0, 100),
         platform: orderMeta.platform,
         platform_logo: orderMeta.platform_logo,
         shipping_method: orderMeta.shipping_method,
@@ -399,32 +418,36 @@ function createLightDataPickerSync({ supabase, pickerSupabase }) {
         ? prod.alias.trim()
         : (prod.name || subOrd.item || order.item || 'Producto WMS');
 
+      const finalTrack = (order.agenda && order.agenda.trim().toUpperCase() === 'STK')
+        ? (String(orderNumber).replace(/[^a-zA-Z0-9]/g, '') || orderNumber)
+        : cleanDid;
+
       payloads.push({
-        sucursal: order.sucursal_pickeo || 'Sucursal Virtual (Hub)',
-        order_number: orderNumber,
-        agenda: order.agenda || 'STK',
+        sucursal: String(order.sucursal_pickeo || 'Sucursal Virtual (Hub)').slice(0, 100),
+        order_number: String(orderNumber).slice(0, 100),
+        agenda: String(order.agenda || 'STK').slice(0, 100),
         quantity: parseInt(item.quantity, 10) || 1,
-        sku: resolvePickerSku(prod, subOrd, commerceStrict),
-        name: `${entry.headerPrefix || ''}${baseProdName}`,
-        color: colorVal ? String(colorVal).trim() : null,
-        color_bg: opt.color_bg || null,
-        color_text: opt.color_text || null,
-        talla: tallaVal ? String(tallaVal).trim() : null,
-        manga: mangaVal ? String(mangaVal).trim() : null,
-        cuello: cuelloVal ? String(cuelloVal).trim() : null,
-        client_name: order.customer_name || 'Sin nombre',
-        tracking: (order.agenda && order.agenda.trim().toUpperCase() === 'STK') ? (String(orderNumber).replace(/[^a-zA-Z0-9]/g, '') || orderNumber) : cleanDid,
+        sku: (resolvePickerSku(prod, subOrd, commerceStrict) || 'SKU-TEMP').slice(0, 100),
+        name: `${entry.headerPrefix || ''}${baseProdName}`.slice(0, 255),
+        color: colorVal ? String(colorVal).trim().slice(0, 100) : null,
+        color_bg: opt.color_bg ? String(opt.color_bg).slice(0, 50) : null,
+        color_text: opt.color_text ? String(opt.color_text).slice(0, 50) : null,
+        talla: tallaVal ? String(tallaVal).trim().slice(0, 100) : null,
+        manga: mangaVal ? String(mangaVal).trim().slice(0, 100) : null,
+        cuello: cuelloVal ? String(cuelloVal).trim().slice(0, 100) : null,
+        client_name: String(order.customer_name || 'Sin nombre').slice(0, 255),
+        tracking: String(finalTrack || '').slice(0, 255),
         operator: 'ALPHA',
         totu: totu,
-        sheet_status: (hasPickingReq && !pickingReqConfirmed) ? 'Pendiente (Obs)' : 'EN PREPARACIÓN',
+        sheet_status: ((hasPickingReq && !pickingReqConfirmed) ? 'Pendiente (Obs)' : 'EN PREPARACIÓN').slice(0, 100),
         observation: finalObs.slice(0, 1000),
-        contact_data_q: order.customer_email || '',
-        contact_data_r: order.customer_phone || '',
-        contact_data_s: order.shipping_address || '',
-        contact_data_t: order.shipping_city || '',
-        contact_data_u: order.shipping_complement || '',
-        extra_col_v: resolvedImg || '',
-        comercio: order.comercio || 'MAGIC MAKEUP',
+        contact_data_q: String(order.customer_email || '').slice(0, 255),
+        contact_data_r: String(order.customer_phone || '').slice(0, 255),
+        contact_data_s: String(order.shipping_address || '').slice(0, 255),
+        contact_data_t: String(order.shipping_city || '').slice(0, 255),
+        contact_data_u: String(order.shipping_complement || '').slice(0, 255),
+        extra_col_v: String(resolvedImg || '').slice(0, 500),
+        comercio: String(order.comercio || 'MAGIC MAKEUP').slice(0, 100),
         created_by: 'Sistema WMS',
         picking_match_strict: commerceStrict || prod.picking_match_strict || false,
         has_picking_requests: hasPickingReq,

@@ -290,8 +290,9 @@ function buildPickerObservation(order, defaultObs, pickingReq) {
   return (res || '').slice(0, 1000);
 }
 
-// Helper para resolver el SKU que se envía al Picker en active_orders (concatenación SKU + todos los códigos de barra asociados)
+// Helper para resolver el SKU que se envía al Picker en active_orders (concatenación SKU + códigos de barra ajustados a máx. 100 caracteres)
 function resolvePickerSku(prod, order, commerceStrict) {
+  const MAX_LEN = 100;
   const codes = [];
   const seen = new Set();
   const addCode = (val) => {
@@ -318,7 +319,23 @@ function resolvePickerSku(prod, order, commerceStrict) {
   rawAlt.forEach(b => addCode(b));
 
   if (codes.length === 0) return 'SKU-TEMP';
-  return codes.join(' | ');
+  const joined = codes.join(' | ');
+  if (joined.length <= MAX_LEN) return joined;
+
+  const fittingCodes = [];
+  let currentLen = 0;
+  for (const code of codes) {
+    const addedLen = fittingCodes.length === 0 ? code.length : (3 + code.length);
+    if (currentLen + addedLen <= MAX_LEN) {
+      fittingCodes.push(code);
+      currentLen += addedLen;
+    } else {
+      break;
+    }
+  }
+  return fittingCodes.length > 0
+    ? fittingCodes.join(' | ')
+    : (codes[0] || 'SKU-TEMP').slice(0, MAX_LEN);
 }
 
 // Helper para resolver el código de seguimiento/etiqueta que se envía al Picker en active_orders
