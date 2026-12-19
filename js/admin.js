@@ -9152,10 +9152,14 @@ window.validateAndFixOrdersForLabeling = async function(orderIds) {
         }
         delete orderObj._addrValMemo;
         delete orderObj._wmsTags;
+        delete orderObj._wmsSearchIndex;
       }
     }
     
-    // Refrescar renderizado del listado
+    // Refrescar renderizado del listado y conteos de etiquetas
+    if (typeof window.updateOrderTagFilterOptions === 'function') {
+      window.updateOrderTagFilterOptions();
+    }
     window.applyWmsFiltersAndRender();
     Swal.close();
     return remainingIds; // Devolver solo los pedidos no descartados
@@ -18095,7 +18099,12 @@ async function renderAdminOrders() {
       // 22. Verificación de Dirección (Capa 1 + Fase 2 IA/Google Maps)
       if (typeof window.getOrderAddressValidationTag === 'function') {
         const addrValTag = window.getOrderAddressValidationTag(order);
-        if (addrValTag) tags.add(addrValTag);
+        if (addrValTag) {
+          tags.add(addrValTag);
+          if (addrValTag === 'DIR. INVÁLIDA' || addrValTag === 'REVISAR DIR.') {
+            tags.add('DIRECCIÓN A REVISAR');
+          }
+        }
       }
 
       order._wmsTags = Array.from(tags);
@@ -18142,6 +18151,7 @@ async function renderAdminOrders() {
         { key: 'ALERTA TERRENO (RESPONDIDA)', label: 'ALERTA TERRENO RESPONDIDA (Pendiente reanudar en Picker)', icon: '💬' },
         { key: 'PRIORIDAD PREPARACIÓN', label: 'PRIORIDAD PREPARACIÓN (Urgente en Picker)', icon: '🔥' },
         { key: 'EN ESPERA (BLOQUEADO)', label: 'EN ESPERA (No avanzar a preparación)', icon: '⏸️' },
+        { key: 'DIRECCIÓN A REVISAR', label: 'DIRECCIÓN A REVISAR (Todas: Inválida + Revisar)', icon: '🗺️' },
         { key: 'DIR. INVÁLIDA', label: 'DIR. INVÁLIDA (Sin número / Error crítico)', icon: '📍' },
         { key: 'REVISAR DIR.', label: 'REVISAR DIR. (Comuna / Sugerencia pendiente)', icon: '⚠️' },
         { key: 'DIR. VERIFICADA', label: 'DIR. VERIFICADA (IA / Mapa / Manual)', icon: '✅' },
@@ -18291,7 +18301,8 @@ async function renderAdminOrders() {
 
       select.innerHTML = html;
       if (currentVal) {
-        select.value = currentVal;
+        const hasCurrentOpt = Array.from(select.options).some(opt => opt.value === currentVal);
+        select.value = hasCurrentOpt ? currentVal : '';
       }
     };
 
@@ -20327,6 +20338,7 @@ window.getWmsFilteredOrders = function(excludeColKey = null, forTab = null, opti
   const orders = window.loadedOrders || [];
   const isOverdueMode = !!(options && options.overdueOnly);
   const isOlderReadyPickupsMode = !!(options && options.olderReadyPickupsOnly);
+  const ignoreTagFilter = !!(options && options.ignoreTagFilter);
 
   const searchInput = document.getElementById('search-orders');
   const merchantSelect = document.getElementById('filter-merchant');
@@ -20474,7 +20486,7 @@ window.getWmsFilteredOrders = function(excludeColKey = null, forTab = null, opti
 
     if (selectedWarehouse && !(order.order_items || []).some(oi => oi.warehouse_id === selectedWarehouse)) return false;
 
-    if (selectedTagUpper) {
+    if (selectedTagUpper && !ignoreTagFilter) {
       const orderTags = window.getOrderTags ? window.getOrderTags(order) : [];
       if (!orderTags.some(t => String(t).trim().toUpperCase() === selectedTagUpper)) return false;
     }
@@ -20966,7 +20978,57 @@ window.applyWmsFiltersAndRender = function() {
     });
   }
 
-  // Franja única ultra-compacta de alertas activas (Alerta Terreno / Prioridad / En Espera / Sin registro Picker)
+  // 2. Obtener lista de pedidos filtrada para la pestaña activa a partir de baseOrders
+  const estadoColFilter = (window.wmsColumnFilters && window.wmsColumnFilters['estado_wms']) || [];
+  const estadoColFilterSet = estadoColFilter.length > 0 ? new Set(estadoColFilter) : null;
+
+  let filtered;
+  if (window.wmsActiveTab === 'Todos') {
+    if (estadoColFilterSet) {
+      filtered = baseOrders.filter(o => estadoColFilterSet.has(o.estado_wms));
+    } else {
+      filtered = baseOrders;
+    }
+  } else {
+    if (estadoColFilterSet) {
+      filtered = baseOrders.filter(o => o.estado_wms === window.wmsActiveTab && estadoColFilterSet.has(o.estado_wms));
+    } else {
+      filtered = baseOrders.filter(o => o.estado_wms === window.wmsActiveTab);
+    }
+  }
+  window.wmsLastFilteredOrders = filtered;
+
+  // Conteo de direcciones con problemas / en revisión en la pestaña activa (para filtro rápido en 1 clic)
+  const isAddrAllReviewFilterActive = selectedTag === 'DIRECCIÓN A REVISAR';
+  const isAddrInvalidFilterActive = selectedTag === 'DIR. INVÁLIDA';
+  const isAddrWarningFilterActive = selectedTag === 'REVISAR DIR.';
+  const isAddrVerifiedFilterActive = selectedTag === 'DIR. VERIFICADA';
+  const isAnyAddrFilterActive = isAddrAllReviewFilterActive || isAddrInvalidFilterActive || isAddrWarningFilterActive || isAddrVerifiedFilterActive;
+
+  let addrInvalidCount = 0;
+  let addrWarningCount = 0;
+  let addrVerifiedCount = 0;
+  const showAddrAlertChipsOnTab = ['Todos', 'En procesamiento', 'En preparación', 'Pickeado', 'Incidencia'].includes(window.wmsActiveTab);
+
+  if (typeof window.getOrderAddressValidation === 'function' && (showAddrAlertChipsOnTab || isAnyAddrFilterActive)) {
+    let addrSourceOrders = filtered;
+    if (isAnyAddrFilterActive) {
+      const rawNoTag = window.getWmsFilteredOrders('estado_wms', window.wmsActiveTab, { ignoreTagFilter: true });
+      addrSourceOrders = estadoColFilterSet
+        ? rawNoTag.filter(o => estadoColFilterSet.has(o.estado_wms))
+        : rawNoTag;
+    }
+    for (let i = 0; i < addrSourceOrders.length; i++) {
+      const addrVal = window.getOrderAddressValidation(addrSourceOrders[i]);
+      if (!addrVal || addrVal.status === 'skipped') continue;
+      if (addrVal.status === 'invalid') addrInvalidCount++;
+      else if (addrVal.status === 'warning') addrWarningCount++;
+      else if (addrVal.status === 'verified_manual' || (addrVal.status === 'valid' && addrVal.source && addrVal.source !== 'rules')) addrVerifiedCount++;
+    }
+  }
+  const addrReviewTotalCount = addrInvalidCount + addrWarningCount;
+
+  // Franja única ultra-compacta de alertas activas (Alerta Terreno / Prioridad / En Espera / Direcciones / Sin registro Picker)
   const slimAlertChips = [];
   if (fieldAlertOpenCount > 0 || isFieldAlertOpenFilterActive) {
     slimAlertChips.push(`
@@ -20981,6 +21043,56 @@ window.applyWmsFiltersAndRender = function() {
       <button type="button" onclick="window.filterByOrderTag('ALERTA TERRENO (RESPONDIDA)', event)" class="wms-slim-alert-chip ${isFieldAlertRespFilterActive ? 'is-active' : ''}" style="background: ${isFieldAlertRespFilterActive ? '#1d4ed8' : '#eff6ff'}; color: ${isFieldAlertRespFilterActive ? '#ffffff' : '#1d4ed8'}; border-color: #93c5fd;" title="Alertas en terreno ya respondidas/modificadas por Seller o Admin, pendientes de resolver/reanudar en Picker. Clic para filtrarlos.">
         <i class="${isFieldAlertRespFilterActive ? 'ri-close-circle-line' : 'ri-chat-check-fill'}"></i>
         <span><strong>${fieldAlertRespondedCount}</strong> alerta${fieldAlertRespondedCount === 1 ? '' : 's'} respondida${fieldAlertRespondedCount === 1 ? '' : 's'}${isFieldAlertRespFilterActive ? ' (filtrado)' : ''}</span>
+      </button>
+    `);
+  }
+  if ((addrInvalidCount > 0 && addrWarningCount > 0) || isAddrAllReviewFilterActive) {
+    const allChipTone = addrInvalidCount > 0 ? 'wms-slim-alert-chip--danger' : 'wms-slim-alert-chip--warning';
+    slimAlertChips.push(`
+      <button type="button" onclick="window.filterByOrderTag('DIRECCIÓN A REVISAR', event)" class="wms-slim-alert-chip ${allChipTone} ${isAddrAllReviewFilterActive ? 'is-active' : ''}" title="Filtrar todos los pedidos con problemas de dirección (${addrInvalidCount} inválida(s) + ${addrWarningCount} por revisar). Clic para filtrar o quitar filtro.">
+        <i class="${isAddrAllReviewFilterActive ? 'ri-close-circle-line' : 'ri-map-pin-off-line'}"></i>
+        <span><strong>${addrReviewTotalCount}</strong> dir. a revisar${isAddrAllReviewFilterActive ? ' (filtrado)' : ''}</span>
+      </button>
+    `);
+    if (addrInvalidCount > 0 || isAddrInvalidFilterActive) {
+      slimAlertChips.push(`
+        <button type="button" onclick="window.filterByOrderTag('DIR. INVÁLIDA', event)" class="wms-slim-alert-chip wms-slim-alert-chip--danger ${isAddrInvalidFilterActive ? 'is-active' : ''}" title="Filtrar solo pedidos con error crítico de dirección (DIR. INVÁLIDA).">
+          <i class="${isAddrInvalidFilterActive ? 'ri-close-circle-line' : 'ri-error-warning-line'}"></i>
+          <span><strong>${addrInvalidCount}</strong> inválida${addrInvalidCount === 1 ? '' : 's'}${isAddrInvalidFilterActive ? ' (filtrado)' : ''}</span>
+        </button>
+      `);
+    }
+    if (addrWarningCount > 0 || isAddrWarningFilterActive) {
+      slimAlertChips.push(`
+        <button type="button" onclick="window.filterByOrderTag('REVISAR DIR.', event)" class="wms-slim-alert-chip wms-slim-alert-chip--warning ${isAddrWarningFilterActive ? 'is-active' : ''}" title="Filtrar solo pedidos con advertencia de dirección o comuna (REVISAR DIR.).">
+          <i class="${isAddrWarningFilterActive ? 'ri-close-circle-line' : 'ri-map-pin-time-line'}"></i>
+          <span><strong>${addrWarningCount}</strong> revisar dir.${isAddrWarningFilterActive ? ' (filtrado)' : ''}</span>
+        </button>
+      `);
+    }
+  } else {
+    if (addrInvalidCount > 0 || isAddrInvalidFilterActive) {
+      slimAlertChips.push(`
+        <button type="button" onclick="window.filterByOrderTag('DIR. INVÁLIDA', event)" class="wms-slim-alert-chip wms-slim-alert-chip--danger ${isAddrInvalidFilterActive ? 'is-active' : ''}" title="Pedidos con dirección inválida o incompleta (DIR. INVÁLIDA). Clic para filtrar.">
+          <i class="${isAddrInvalidFilterActive ? 'ri-close-circle-line' : 'ri-map-pin-off-line'}"></i>
+          <span><strong>${addrInvalidCount}</strong> dir. inválida${addrInvalidCount === 1 ? '' : 's'}${isAddrInvalidFilterActive ? ' (filtrado)' : ''}</span>
+        </button>
+      `);
+    }
+    if (addrWarningCount > 0 || isAddrWarningFilterActive) {
+      slimAlertChips.push(`
+        <button type="button" onclick="window.filterByOrderTag('REVISAR DIR.', event)" class="wms-slim-alert-chip wms-slim-alert-chip--warning ${isAddrWarningFilterActive ? 'is-active' : ''}" title="Pedidos con dirección o comuna por revisar (REVISAR DIR.). Clic para filtrar.">
+          <i class="${isAddrWarningFilterActive ? 'ri-close-circle-line' : 'ri-map-pin-time-line'}"></i>
+          <span><strong>${addrWarningCount}</strong> revisar dir.${isAddrWarningFilterActive ? ' (filtrado)' : ''}</span>
+        </button>
+      `);
+    }
+  }
+  if (isAddrVerifiedFilterActive) {
+    slimAlertChips.push(`
+      <button type="button" onclick="window.filterByOrderTag('DIR. VERIFICADA', event)" class="wms-slim-alert-chip wms-slim-alert-chip--success is-active" title="Filtro activo: pedidos con dirección verificada (IA / Mapa / Manual). Clic para quitar filtro.">
+        <i class="ri-close-circle-line"></i>
+        <span><strong>${addrVerifiedCount}</strong> dir. verificada (filtrado)</span>
       </button>
     `);
   }
@@ -21027,26 +21139,6 @@ window.applyWmsFiltersAndRender = function() {
       ${unifiedSlimAlertsHtml}
     `;
   }
-
-  // 2. Obtener lista de pedidos filtrada para la pestaña activa a partir de baseOrders
-  const estadoColFilter = (window.wmsColumnFilters && window.wmsColumnFilters['estado_wms']) || [];
-  const estadoColFilterSet = estadoColFilter.length > 0 ? new Set(estadoColFilter) : null;
-
-  let filtered;
-  if (window.wmsActiveTab === 'Todos') {
-    if (estadoColFilterSet) {
-      filtered = baseOrders.filter(o => estadoColFilterSet.has(o.estado_wms));
-    } else {
-      filtered = baseOrders;
-    }
-  } else {
-    if (estadoColFilterSet) {
-      filtered = baseOrders.filter(o => o.estado_wms === window.wmsActiveTab && estadoColFilterSet.has(o.estado_wms));
-    } else {
-      filtered = baseOrders.filter(o => o.estado_wms === window.wmsActiveTab);
-    }
-  }
-  window.wmsLastFilteredOrders = filtered;
 
   // 2b. Obtener pedidos rezagados/olvidados (anteriores a dateFrom, pagados, en estado operativo)
   const dateFromVal = document.getElementById('filter-date-from')?.value || '';
@@ -23245,7 +23337,7 @@ window.applyWmsFiltersAndRender = function() {
                   <i class="ri-map-pin-line" title="Dirección" style="color: var(--color-primary); font-size: 0.95rem; flex-shrink: 0;"></i>
                   <span>${order.shipping_address || 'No registrada'}${order.shipping_complement ? `, ${order.shipping_complement}` : ''}</span>${window.renderCopyFieldBtn(shippingFullAddress, 'Dirección')}${window.renderGoogleMapsOrderBtn(order.shipping_address, order.shipping_city || comuna_destino)}${(window.renderOrderAddressInlineActionHtml ? window.renderOrderAddressInlineActionHtml(order) : '')}
                 </p>
-                ${window.renderOrderAddressDetailAlertHtml ? window.renderOrderAddressDetailAlertHtml(order, { canEdit: true }) : ''}
+                ${window.renderOrderAddressDetailAlertHtml ? window.renderOrderAddressDetailAlertHtml(order, { canEdit: true, filterFnName: 'filterByOrderTag' }) : ''}
                 <p style="margin-bottom: 0.65rem; font-size: 0.9rem; display: flex; align-items: center; flex-wrap: wrap; gap: 0.25rem;">
                   <strong>Ciudad/Comuna:</strong> 
                   <span>${order.shipping_city || comuna_destino || 'No registrada'}</span>
@@ -23738,7 +23830,7 @@ window.applyWmsFiltersAndRender = function() {
       <tr id="badges-row-${order.id}" class="order-badges-row ${isOverdueItem ? 'wms-overdue-badges-row' : ''} ${isOrderHeldNow ? 'wms-hold-badges-row' : ''} ${(!isOrderHeldNow && isOrderPriorityNow) ? 'wms-priority-badges-row' : ''}" style="transition: background-color 0.2s; ${isOrderHeldNow ? 'box-shadow: inset 4px 0 0 #d97706;' : (isOrderPriorityNow ? 'box-shadow: inset 4px 0 0 #dc2626;' : '')}">
         <td colspan="13" style="padding: 0.4rem 1.25rem 0.46rem 3.4rem; text-align: left;">
           <div style="display:flex; flex-wrap:wrap; gap:0.35rem; align-items:center;">
-            ${(window.renderOrderFieldAlertBadgeHtml ? window.renderOrderFieldAlertBadgeHtml(order, { selectedTag, filterFnName: 'filterByOrderTag' }) : '')}${wmsPriorityBadgeHtml}${wmsHoldBadgeHtml}${isOrderFinalDelivered ? `<span class="badge" style="background-color: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; letter-spacing: 0.25px;" title="Seguimiento cerrado · Snapshot 360° guardado en BD sin nuevas consultas externas"><i class="ri-shield-check-fill" style="color: #059669; font-size: 0.76rem;"></i> FINALIZADO · SNAPSHOT SELLADO</span>` : ''}${overdueRowBadgeHtml}${categoryBadgeHtml}${(window.renderOrderAddressBadgeHtml ? window.renderOrderAddressBadgeHtml(order, { selectedTag }) : '')}${(window.getConsolidationBadgeHtml ? window.getConsolidationBadgeHtml(order) : '')}${optirouteBadgesHtml}${exportBadgeHtml}${slaBadgeHtml}${packBadgeHtml}${(window.renderOrderCartpaperBoxBadgeHtml ? window.renderOrderCartpaperBoxBadgeHtml(order) : '')}${qtyMismatchBadgeHtml}${editedBadgeHtml}${shipmentBadgeHtml}${pickerBadgeHtml}${stockWarehouseBadgeHtml}${overdemandBadgeHtml}${stockAlertBadgeHtml}${paymentBadgeHtml}${fulfillmentBadgeHtml}${cancelBadgeHtml}${noteBadgeHtml}${adminNoteBadgeHtml}${(window.renderOrderStoxContactBadgeHtml ? window.renderOrderStoxContactBadgeHtml(order) : '')}${(window.getSplitBadgeHtml ? window.getSplitBadgeHtml(order) : '')}${(window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(order) : '')}
+            ${(window.renderOrderFieldAlertBadgeHtml ? window.renderOrderFieldAlertBadgeHtml(order, { selectedTag, filterFnName: 'filterByOrderTag' }) : '')}${wmsPriorityBadgeHtml}${wmsHoldBadgeHtml}${isOrderFinalDelivered ? `<span class="badge" style="background-color: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; letter-spacing: 0.25px;" title="Seguimiento cerrado · Snapshot 360° guardado en BD sin nuevas consultas externas"><i class="ri-shield-check-fill" style="color: #059669; font-size: 0.76rem;"></i> FINALIZADO · SNAPSHOT SELLADO</span>` : ''}${overdueRowBadgeHtml}${categoryBadgeHtml}${(window.renderOrderAddressBadgeHtml ? window.renderOrderAddressBadgeHtml(order, { selectedTag, filterFnName: 'filterByOrderTag', allowFilter: true }) : '')}${(window.getConsolidationBadgeHtml ? window.getConsolidationBadgeHtml(order) : '')}${optirouteBadgesHtml}${exportBadgeHtml}${slaBadgeHtml}${packBadgeHtml}${(window.renderOrderCartpaperBoxBadgeHtml ? window.renderOrderCartpaperBoxBadgeHtml(order) : '')}${qtyMismatchBadgeHtml}${editedBadgeHtml}${shipmentBadgeHtml}${pickerBadgeHtml}${stockWarehouseBadgeHtml}${overdemandBadgeHtml}${stockAlertBadgeHtml}${paymentBadgeHtml}${fulfillmentBadgeHtml}${cancelBadgeHtml}${noteBadgeHtml}${adminNoteBadgeHtml}${(window.renderOrderStoxContactBadgeHtml ? window.renderOrderStoxContactBadgeHtml(order) : '')}${(window.getSplitBadgeHtml ? window.getSplitBadgeHtml(order) : '')}${(window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(order) : '')}
           </div>
         </td>
       </tr>
@@ -113625,6 +113717,9 @@ window.editWmsOrderShippingDetails = async function(orderId) {
       }
 
       // Actualizar interfaz inmediatamente tras confirmar el guardado principal en Supabase
+      if (typeof window.updateOrderTagFilterOptions === 'function') {
+        window.updateOrderTagFilterOptions();
+      }
       window.applyWmsFiltersAndRender();
       if (typeof window.refreshAgendasOrderCell === 'function') {
         window.refreshAgendasOrderCell(orderId, 'cliente', formValues.name);

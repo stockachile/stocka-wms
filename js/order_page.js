@@ -6687,7 +6687,7 @@ window.renderSingleOrderPage = async function(orderIdOrRef, options = {}) {
       window.renderOrderStoxContactBadgeHtml ? window.renderOrderStoxContactBadgeHtml(orderData) : '',
       optirouteHeroBadgesHtml,
       editedHeroBadgeHtml,
-      window.renderOrderAddressBadgeHtml ? window.renderOrderAddressBadgeHtml(orderData) : '',
+      window.renderOrderAddressBadgeHtml ? window.renderOrderAddressBadgeHtml(orderData, { allowFilter: false }) : '',
       window.renderOrderCartpaperBoxBadgeHtml ? window.renderOrderCartpaperBoxBadgeHtml(orderData) : '',
       window.getSplitBadgeHtml ? window.getSplitBadgeHtml(orderData) : '',
       window.getOrderPickingRequestBadgeHtml ? window.getOrderPickingRequestBadgeHtml(orderData) : '',

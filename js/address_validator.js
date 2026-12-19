@@ -523,6 +523,7 @@ function syncOrderAddressAcrossMemory(orderId, fields) {
       delete found._addrValMemo;
       delete found._wmsTags;
       delete found._clientTags;
+      delete found._wmsSearchIndex;
     }
   }
   if (window._activeSingleOrderPageData && String(window._activeSingleOrderPageData.id) === String(orderId)) {
@@ -533,6 +534,9 @@ function syncOrderAddressAcrossMemory(orderId, fields) {
 
 function triggerWmsUiRefreshAfterAddressChange(orderId) {
   try {
+    if (typeof window.updateOrderTagFilterOptions === 'function') {
+      window.updateOrderTagFilterOptions();
+    }
     if (typeof window.applyWmsFiltersAndRender === 'function') {
       window.applyWmsFiltersAndRender();
     } else if (typeof window.applyClientOrdersFilters === 'function') {
@@ -815,35 +819,60 @@ window.renderOrderAddressBadgeHtml = function (order, opts = {}) {
   const selectedTag = opts.selectedTag || '';
   const filterFn = opts.filterFnName || 'filterByOrderTag';
   const isClient = Boolean(opts.isClient);
+  const canFilter = opts.allowFilter !== undefined
+    ? Boolean(opts.allowFilter)
+    : (!isClient && typeof window[filterFn] === 'function');
 
   if (val.status === 'invalid') {
-    const isActive = selectedTag === 'DIR. INVÁLIDA';
+    const isExactActive = selectedTag === 'DIR. INVÁLIDA';
+    const isActive = isExactActive || selectedTag === 'DIRECCIÓN A REVISAR';
     const summary = (val.issues || []).map(i => i.message).join(' · ') || 'Dirección incompleta o inválida';
     const hasAutoSug = Boolean(val.suggestion?.shipping_address);
     const clickAction = isClient
       ? `window.${filterFn}('DIR. INVÁLIDA', event)`
       : `event.stopPropagation(); window.openAddressValidationModal('${order.id}');`;
 
+    const filterBtnHtml = (!isClient && canFilter)
+      ? `<span class="wms-addr-badge-filter-btn ${isExactActive ? 'is-active' : ''}"
+          onclick="event.stopPropagation(); if (typeof window['${filterFn}'] === 'function') window['${filterFn}']('DIR. INVÁLIDA', event);"
+          title="${isExactActive ? 'Quitar filtro DIR. INVÁLIDA' : 'Filtrar todos los pedidos con DIR. INVÁLIDA'}"
+          style="display: inline-flex; align-items: center; gap: 0.14rem; margin-left: 0.22rem; padding: 0.04rem 0.28rem; border-radius: 3px; border-left: 1px solid rgba(239, 68, 68, 0.38); background: ${isExactActive ? '#dc2626' : 'rgba(220, 38, 38, 0.12)'}; color: ${isExactActive ? '#ffffff' : '#b91c1c'}; font-size: 0.62rem; font-weight: 800; cursor: pointer;">
+          <i class="${isExactActive ? 'ri-close-circle-line' : 'ri-filter-3-line'}" style="font-size: 0.72rem;"></i>
+          <span>${isExactActive ? 'Quitar' : 'Filtrar'}</span>
+        </span>`
+      : '';
+
     return `<span class="badge wms-order-tag-badge ${isActive ? 'wms-tag-active' : ''}"
       onclick="${clickAction}"
-      style="background-color: #fef2f2; color: #b91c1c; border: 1.5px solid #ef4444; font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; cursor: pointer; box-shadow: 0 1px 3px rgba(239, 68, 68, 0.22); ${isActive ? 'outline: 2px solid #b91c1c; box-shadow: 0 0 6px rgba(185,28,28,0.45);' : ''}"
-      title="Dirección con error: ${escHtml(summary)}${hasAutoSug ? ' (Sugerencia lista · Clic para revisar/corregir)' : ' (Clic para corregir dirección)'}">
-      <i class="ri-map-pin-off-line" style="color: #dc2626; font-size: 0.76rem;"></i> DIR. INVÁLIDA${hasAutoSug ? ' · ✨' : ''}
+      style="background-color: #fef2f2; color: #b91c1c; border: 1.5px solid #ef4444; font-size: 0.65rem; font-weight: 800; padding: ${filterBtnHtml ? '0.12rem 0.22rem 0.12rem 0.45rem' : '0.15rem 0.45rem'}; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; cursor: pointer; box-shadow: 0 1px 3px rgba(239, 68, 68, 0.22); ${isActive ? 'outline: 2px solid #b91c1c; box-shadow: 0 0 6px rgba(185,28,28,0.45);' : ''}"
+      title="Dirección con error: ${escHtml(summary)}${hasAutoSug ? ' (Sugerencia lista · Clic para revisar/corregir)' : ' (Clic para corregir dirección)'}${filterBtnHtml ? ' · Usa Filtrar para ver todos los pedidos con este problema' : ''}">
+      <i class="ri-map-pin-off-line" style="color: #dc2626; font-size: 0.76rem;"></i> DIR. INVÁLIDA${hasAutoSug ? ' · ✨' : ''}${filterBtnHtml}
     </span>`;
   }
 
   if (val.status === 'warning') {
-    const isActive = selectedTag === 'REVISAR DIR.';
+    const isExactActive = selectedTag === 'REVISAR DIR.';
+    const isActive = isExactActive || selectedTag === 'DIRECCIÓN A REVISAR';
     const summary = (val.issues || []).map(i => i.message).join(' · ') || 'Revisar dirección o comuna';
     const clickAction = isClient
       ? `window.${filterFn}('REVISAR DIR.', event)`
       : `event.stopPropagation(); window.openAddressValidationModal('${order.id}');`;
 
+    const filterBtnHtml = (!isClient && canFilter)
+      ? `<span class="wms-addr-badge-filter-btn ${isExactActive ? 'is-active' : ''}"
+          onclick="event.stopPropagation(); if (typeof window['${filterFn}'] === 'function') window['${filterFn}']('REVISAR DIR.', event);"
+          title="${isExactActive ? 'Quitar filtro REVISAR DIR.' : 'Filtrar todos los pedidos con REVISAR DIR.'}"
+          style="display: inline-flex; align-items: center; gap: 0.14rem; margin-left: 0.22rem; padding: 0.04rem 0.28rem; border-radius: 3px; border-left: 1px solid rgba(245, 158, 11, 0.42); background: ${isExactActive ? '#d97706' : 'rgba(217, 119, 6, 0.14)'}; color: ${isExactActive ? '#ffffff' : '#b45309'}; font-size: 0.62rem; font-weight: 800; cursor: pointer;">
+          <i class="${isExactActive ? 'ri-close-circle-line' : 'ri-filter-3-line'}" style="font-size: 0.72rem;"></i>
+          <span>${isExactActive ? 'Quitar' : 'Filtrar'}</span>
+        </span>`
+      : '';
+
     return `<span class="badge wms-order-tag-badge ${isActive ? 'wms-tag-active' : ''}"
       onclick="${clickAction}"
-      style="background-color: #fffbeb; color: #b45309; border: 1.5px solid #f59e0b; font-size: 0.65rem; font-weight: 800; padding: 0.15rem 0.45rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; cursor: pointer; box-shadow: 0 1px 3px rgba(245, 158, 11, 0.18); ${isActive ? 'outline: 2px solid #b45309; box-shadow: 0 0 6px rgba(180,83,9,0.45);' : ''}"
-      title="Revisar dirección: ${escHtml(summary)} (Clic para inspeccionar)">
-      <i class="ri-map-pin-time-line" style="color: #d97706; font-size: 0.76rem;"></i> REVISAR DIR.
+      style="background-color: #fffbeb; color: #b45309; border: 1.5px solid #f59e0b; font-size: 0.65rem; font-weight: 800; padding: ${filterBtnHtml ? '0.12rem 0.22rem 0.12rem 0.45rem' : '0.15rem 0.45rem'}; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.22rem; width: fit-content; margin-top: 0.25rem; cursor: pointer; box-shadow: 0 1px 3px rgba(245, 158, 11, 0.18); ${isActive ? 'outline: 2px solid #b45309; box-shadow: 0 0 6px rgba(180,83,9,0.45);' : ''}"
+      title="Revisar dirección: ${escHtml(summary)} (Clic para inspeccionar/corregir)${filterBtnHtml ? ' · Usa Filtrar para ver todos los pedidos con este problema' : ''}">
+      <i class="ri-map-pin-time-line" style="color: #d97706; font-size: 0.76rem;"></i> REVISAR DIR.${filterBtnHtml}
     </span>`;
   }
 
@@ -854,11 +883,24 @@ window.renderOrderAddressBadgeHtml = function (order, opts = {}) {
     const titleTxt = val.formatted_address
       ? `Dirección verificada (${val.source}): ${val.formatted_address}`
       : `Dirección verificada (${val.source})`;
+    const clickAction = isClient
+      ? `window.${filterFn}('DIR. VERIFICADA', event)`
+      : `event.stopPropagation(); window.openAddressValidationModal('${order.id}');`;
+
+    const filterBtnHtml = (!isClient && canFilter)
+      ? `<span class="wms-addr-badge-filter-btn ${isActive ? 'is-active' : ''}"
+          onclick="event.stopPropagation(); if (typeof window['${filterFn}'] === 'function') window['${filterFn}']('DIR. VERIFICADA', event);"
+          title="${isActive ? 'Quitar filtro DIR. VERIFICADA' : 'Filtrar todos los pedidos con DIR. VERIFICADA'}"
+          style="display: inline-flex; align-items: center; margin-left: 0.2rem; padding: 0.04rem 0.22rem; border-radius: 3px; border-left: 1px solid rgba(5, 150, 105, 0.35); background: ${isActive ? '#059669' : 'rgba(5, 150, 105, 0.12)'}; color: ${isActive ? '#ffffff' : '#047857'}; font-size: 0.7rem; cursor: pointer;">
+          <i class="${isActive ? 'ri-close-circle-line' : 'ri-filter-3-line'}"></i>
+        </span>`
+      : '';
+
     return `<span class="badge wms-order-tag-badge ${isActive ? 'wms-tag-active' : ''}"
-      onclick="event.stopPropagation(); window.openAddressValidationModal('${order.id}');"
-      style="background-color: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; font-size: 0.65rem; font-weight: 700; padding: 0.14rem 0.42rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.2rem; width: fit-content; margin-top: 0.25rem; cursor: pointer; ${isActive ? 'outline: 2px solid #047857;' : ''}"
-      title="${escHtml(titleTxt)}">
-      <i class="ri-map-pin-check-fill" style="color: #059669; font-size: 0.75rem;"></i> ${label}
+      onclick="${clickAction}"
+      style="background-color: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; font-size: 0.65rem; font-weight: 700; padding: ${filterBtnHtml ? '0.12rem 0.2rem 0.12rem 0.42rem' : '0.14rem 0.42rem'}; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.2rem; width: fit-content; margin-top: 0.25rem; cursor: pointer; ${isActive ? 'outline: 2px solid #047857;' : ''}"
+      title="${escHtml(titleTxt)}${filterBtnHtml ? ' · Usa el ícono de filtro para filtrar verificadas' : ''}">
+      <i class="ri-map-pin-check-fill" style="color: #059669; font-size: 0.75rem;"></i> ${label}${filterBtnHtml}
     </span>`;
   }
 
@@ -911,6 +953,11 @@ window.renderOrderAddressDetailAlertHtml = function (order, opts = {}) {
           </strong>
           <div style="display: inline-flex; align-items: center; gap: 0.3rem; flex-wrap: wrap;">
             ${mapUrl ? `<a href="${mapUrl}" target="_blank" rel="noopener" style="font-size: 0.71rem; font-weight: 700; color: #2563eb; background: #eff6ff; border: 1px solid #bfdbfe; padding: 0.14rem 0.45rem; border-radius: 5px; text-decoration: none; display: inline-flex; align-items: center; gap: 0.2rem;"><i class="ri-map-2-line"></i> Mapa</a>` : ''}
+            ${opts.filterFnName ? `
+              <button type="button" onclick="event.stopPropagation(); if (typeof window['${opts.filterFnName}'] === 'function') window['${opts.filterFnName}']('${isErr ? 'DIR. INVÁLIDA' : 'REVISAR DIR.'}', event);" class="btn btn-outline btn-sm" style="padding: 0.14rem 0.48rem; font-size: 0.71rem; font-weight: 700; border-color: ${accent}; color: ${accent}; background: #ffffff; cursor: pointer; display: inline-flex; align-items: center; gap: 0.2rem;" title="Filtrar todos los pedidos con ${isErr ? 'DIR. INVÁLIDA' : 'REVISAR DIR.'}">
+                <i class="ri-filter-3-line"></i> Filtrar ${isErr ? 'Inválidas' : 'A Revisar'}
+              </button>
+            ` : ''}
             ${canEdit ? `
               <button type="button" onclick="event.stopPropagation(); window.openAddressValidationModal('${order.id}', { autoRunAI: true })" class="btn btn-outline btn-sm" style="padding: 0.14rem 0.48rem; font-size: 0.71rem; font-weight: 700; border-color: #7c3aed; color: #6d28d9; background: #ffffff; cursor: pointer; display: inline-flex; align-items: center; gap: 0.2rem;">
                 <i class="ri-sparkling-2-line"></i> Verificar IA + Mapa
@@ -1810,6 +1857,14 @@ window.bulkVerifySelectedOrdersAddresses = async function (customIds) {
     `;
   }).join('');
 
+  const reviewCount = invalidList.length + warnList.length;
+  const bulkFilterTag = (invalidList.length > 0 && warnList.length > 0)
+    ? 'DIRECCIÓN A REVISAR'
+    : (invalidList.length > 0 ? 'DIR. INVÁLIDA' : 'REVISAR DIR.');
+  const bulkFilterBtnLabel = (invalidList.length > 0 && warnList.length > 0)
+    ? `Filtrar Dir. a Revisar (${reviewCount})`
+    : (invalidList.length > 0 ? `Filtrar Inválidas (${invalidList.length})` : `Filtrar En Revisión (${warnList.length})`);
+
   const summaryRes = await Swal.fire({
     title: 'Resultado de Verificación de Direcciones',
     width: '720px',
@@ -1846,9 +1901,9 @@ window.bulkVerifySelectedOrdersAddresses = async function (customIds) {
     showConfirmButton: autoFixable.length > 0,
     confirmButtonText: `<i class="ri-sparkling-2-fill"></i> Aplicar ${autoFixable.length} Sugerencia(s) de Alta Confianza`,
     confirmButtonColor: '#059669',
-    showDenyButton: invalidList.length > 0,
-    denyButtonText: `<i class="ri-filter-3-line"></i> Filtrar Inválidas (${invalidList.length})`,
-    denyButtonColor: '#dc2626',
+    showDenyButton: reviewCount > 0,
+    denyButtonText: `<i class="ri-filter-3-line"></i> ${bulkFilterBtnLabel}`,
+    denyButtonColor: invalidList.length > 0 ? '#dc2626' : '#d97706',
     showCancelButton: true,
     cancelButtonText: 'Cerrar'
   });
@@ -1890,6 +1945,6 @@ window.bulkVerifySelectedOrdersAddresses = async function (customIds) {
       showConfirmButton: false
     });
   } else if (summaryRes.isDenied && typeof window.filterByOrderTag === 'function') {
-    window.filterByOrderTag('DIR. INVÁLIDA');
+    window.filterByOrderTag(bulkFilterTag);
   }
 };

@@ -3173,6 +3173,18 @@ body.swal2-toast-shown .swal2-popup.swal2-toast,
   border-color: #b45309;
 }
 
+.wms-slim-alert-chip--success {
+  background: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+
+.wms-slim-alert-chip--success.is-active {
+  background: #059669;
+  color: #ffffff;
+  border-color: #047857;
+}
+
 [data-theme="dark"] .wms-slim-alert-chip--danger:not(.is-active) {
   background: rgba(239, 68, 68, 0.15);
   color: #fca5a5;
@@ -3183,6 +3195,12 @@ body.swal2-toast-shown .swal2-popup.swal2-toast,
   background: rgba(245, 158, 11, 0.15);
   color: #fcd34d;
   border-color: rgba(251, 191, 36, 0.35);
+}
+
+[data-theme="dark"] .wms-slim-alert-chip--success:not(.is-active) {
+  background: rgba(16, 185, 129, 0.15);
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.35);
 }
 
 /* Connected Pair (Agenda + Operador) & Split Buttons (Copiar N°, Alpha) */
@@ -3343,6 +3361,18 @@ body.swal2-toast-shown .swal2-popup.swal2-toast,
   outline: 2px solid var(--color-primary) !important;
   box-shadow: 0 0 8px rgba(99, 102, 241, 0.5) !important;
   font-weight: 800 !important;
+}
+
+.wms-addr-badge-filter-btn {
+  transition: filter 0.14s ease, background-color 0.14s ease, transform 0.12s ease;
+}
+
+.wms-addr-badge-filter-btn:hover {
+  filter: brightness(0.9);
+}
+
+[data-theme="dark"] .wms-addr-badge-filter-btn:hover {
+  filter: brightness(1.22);
 }
 
 /* ==========================================================================
