@@ -1985,6 +1985,11 @@ window.resendOrUpdateOrdersInPicker = async function(customOrderIds = null, btn 
         confirmButtonColor: '#5e17eb'
       });
     } else if (errCount === 0) {
+      // Cerrar explícitamente el modal de progreso antes del toast:
+      // StockaToast intercepta Swal.fire({ toast: true }) sin cerrar modales Swal abiertos.
+      if (showProgressModal && window.Swal && typeof Swal.close === 'function') {
+        Swal.close();
+      }
       finalModalShown = true;
       Swal.fire({
         toast: true,
