@@ -18247,17 +18247,6 @@ async function renderAdminOrders() {
         { key: 'CANCELADO', label: 'CANCELADO', icon: '❌' }
       ];
 
-      const knownKeys = new Set([
-        ...orderPillTags.map(t => t.key),
-        ...pickingRequestTags.map(t => t.key),
-        ...coverageTags.map(t => t.key),
-        ...deliveryTags.map(t => t.key),
-        ...courierTags.map(t => t.key),
-        ...pickerTags.map(t => t.key),
-        ...paymentTags.map(t => t.key),
-        ...otherKnownTags.map(t => t.key)
-      ]);
-
       const slaStatusTags = [
         { key: 'SLA: ATRASADO', label: 'SLA: ATRASADO', icon: '🚨' },
         { key: 'SLA: POR VENCER', label: 'SLA: POR VENCER', icon: '⏳' },
