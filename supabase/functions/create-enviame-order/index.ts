@@ -49,10 +49,14 @@ function mapStatusToGlobal(statusName: string | null | undefined): string {
   if (!statusName) return "SIN MOVIMIENTO";
   const s = String(statusName).trim().toLowerCase();
   if (s.includes("rechazado por courier")) return "SIN MOVIMIENTO";
-  if (s.includes("requiere solucion") || s.includes("requiere solución") || s.includes("excepcion") || s.includes("excepción") || s.includes("siniestr") || s.includes("fallid") || s.includes("cancel") || s.includes("rechazad")) {
+  if (
+    /(devoluci[oó]n|devuelto|returned|return_delivered|entregado al remitente|entregado en origen|devuelto a origen|retorno a origen)/i.test(s) ||
+    /(no pudo ser entregad|no se pudo entregar|no fue entregad|no entregad|sin entregar|imposible entregar|entrega fallid|intento fallid|intento de entrega|not_delivered|not delivered|undelivered|failed_delivery|delivery_failed|attempted_delivery)/i.test(s) ||
+    /(requiere soluci[oó]n|pendiente - requiere|retenid|excepci[oó]n|siniestr|extraviad|allegedly_lost|da[nñ]ad|averiad|expirad|no hay quien reciba|sin moradores|domicilio cerrado|fallid|failed|cancel|anula|rechazad)/i.test(s)
+  ) {
     return "ALERTA";
   }
-  if (s.includes("transito") || s.includes("tránsito") || s.includes("ruta") || s.includes("reparto") || s.includes("camino") || s.includes("planta") || s.includes("admitid") || s.includes("disponible para retiro") || (s.includes("retirado por courier") && !s.includes("no retirado")) || s.includes("entregad") || s.includes("delivered")) {
+  if (s.includes("transito") || s.includes("tránsito") || s.includes("ruta") || s.includes("reparto") || s.includes("camino") || s.includes("planta") || s.includes("admitid") || s.includes("disponible para retiro") || s.includes("cambio de direcci") || s.includes("cambió de direcci") || (s.includes("retirado por courier") && !s.includes("no retirado")) || s.includes("entregad") || s.includes("delivered")) {
     return "DESPACHADO";
   }
   return "SIN MOVIMIENTO";

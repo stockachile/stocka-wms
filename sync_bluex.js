@@ -52,15 +52,19 @@ function mapBlueXStatusToWms(macroStateStr) {
   if (!macroStateStr) return null;
   const s = macroStateStr.trim().toUpperCase();
 
+  if (/(NO PUDO SER ENTREGAD|NO SE PUDO ENTREGAR|NO FUE ENTREGAD|NO ENTREGAD|SIN ENTREGAR|IMPOSIBLE ENTREGAR|ENTREGA FALLID|INTENTO FALLID|INTENTO DE ENTREGA|NOT_DELIVERED|NOT DELIVERED|UNDELIVERED|FAIL|FALLID|DEVUELT|DEVOLUC|SINIESTR|EXTRAVI|DA[NÑ]AD|RETENID|EXPIRAD|NO HAY QUIEN RECIBA|INCIDENCIA)/i.test(s)) {
+    return 'incidencia';
+  }
+  if (s.includes('CANCEL') || s.includes('ANULAD')) {
+    return 'cancelado';
+  }
   if (
     (s.includes('DELIVERED') || s.includes('ENTREGAD') || s.includes('EXITOS')) &&
-    !s.includes('NO ENTREGAD') &&
-    !s.includes('FALLID') &&
     !s.includes('RECHAZAD') &&
     !s.includes('REMITENTE') &&
-    !s.includes('DEVUEL') &&
     !s.includes('ORIGEN') &&
-    !s.includes('DISPONIBLE PARA RETIRO')
+    !s.includes('DISPONIBLE PARA RETIRO') &&
+    !s.includes('DELIVERED_PUDO')
   ) {
     return 'entregado';
   }
@@ -69,12 +73,6 @@ function mapBlueXStatusToWms(macroStateStr) {
   }
   if (s.includes('PICKUP') || s.includes('CREAD') || s.includes('EMITID') || s.includes('INGRESAD') || s.includes('RECEPCION') || s.includes('PROCESANDO')) {
     return 'preparado';
-  }
-  if (s.includes('CANCEL') || s.includes('ANULAD')) {
-    return 'cancelado';
-  }
-  if (s.includes('FAIL') || s.includes('FALLID') || s.includes('NO ENTREGAD') || s.includes('DEVUELT') || s.includes('SINIESTRO') || s.includes('INCIDENCIA')) {
-    return 'incidencia';
   }
   return null;
 }
@@ -504,15 +502,15 @@ async function syncBlueExpress() {
     if (wmsStatus === 'entregado') {
       globalStatus = 'DESPACHADO';
       uiGlobalStatus = 'ENTREGADO';
-    } else if (upperState.includes('TRANSIT') || upperState.includes('DELIVER') || upperState.includes('OUT_FOR_DELIVERY') || upperState.includes('REPARTO') || upperState.includes('RUTA') || upperState.includes('ENTREGAD') || upperState.includes('DISPONIBLE PARA RETIRO') || (upperState.includes('RETIRADO POR COURIER') && !upperState.includes('NO RETIRADO'))) {
+    } else if (wmsStatus === 'incidencia' || wmsStatus === 'cancelado' || /(CANCEL|FAIL|FALLID|INCIDENCIA|NO PUDO SER ENTREGAD|NO SE PUDO ENTREGAR|NO FUE ENTREGAD|NO ENTREGAD|NOT_DELIVERED|NOT DELIVERED|UNDELIVERED|DEVUEL|DEVOLUC)/i.test(upperState)) {
+      globalStatus = 'ALERTA';
+      uiGlobalStatus = 'ALERTA';
+    } else if (upperState.includes('TRANSIT') || upperState.includes('OUT_FOR_DELIVERY') || upperState.includes('REPARTO') || upperState.includes('RUTA') || upperState.includes('DISPONIBLE PARA RETIRO') || upperState.includes('DELIVERED_PUDO') || (upperState.includes('RETIRADO POR COURIER') && !upperState.includes('NO RETIRADO'))) {
       globalStatus = 'DESPACHADO';
       uiGlobalStatus = 'EN TRÁNSITO';
     } else if (upperState.includes('PICKUP') || upperState.includes('PREPARATION') || upperState.includes('CREAD') || upperState.includes('EMITID')) {
       globalStatus = 'SIN MOVIMIENTO';
       uiGlobalStatus = 'SIN MOVIMIENTO';
-    } else if (upperState.includes('CANCEL') || upperState.includes('FAIL') || upperState.includes('INCIDENCIA') || upperState.includes('NO ENTREGAD')) {
-      globalStatus = 'ALERTA';
-      uiGlobalStatus = 'ALERTA';
     }
 
     // --- Vinculación con pedidos en la tabla orders ---

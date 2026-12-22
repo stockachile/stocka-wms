@@ -2879,37 +2879,28 @@ function resolveOrderCourierTracking(orderData, rawShipments, directLdRows, stor
     }
 
     const rawLow = statusText.toLowerCase().trim();
+    const isNegDeliveryAlert = /(no pudo ser entregad|no se pudo entregar|no fue entregad|no entregad|sin entregar|imposible entregar|entrega fallid|intento fallid|intento de entrega|not_delivered|not delivered|undelivered|failed_delivery|delivery_failed|attempted_delivery|no hay quien reciba|sin moradores|domicilio cerrado|da[nñ]ad|averiad|expirad|extraviad|allegedly_lost|requiere soluci[oó]n|pendiente - requiere|retenid|excepci[oó]n|siniestr|fallid|failed)/i.test(rawLow);
+    const isPosDelivered = (
+      /(entregad|delivered|entrega exitosa|recibido conforme)/i.test(rawLow) ||
+      rawLow === 'retirado'
+    ) && !/(no pudo ser entregad|no se pudo entregar|no fue entregad|no entregad|sin entregar|imposible entregar|entrega fallid|intento fallid|intento de entrega|not_delivered|not delivered|undelivered|delivered_pudo|return_delivered|fallid|rechazad|remitente|devuel|devoluc|origen|disponible para retiro|listo para retiro|pendiente|da[nñ]ad|extraviad|retenid|expirad|no hay quien reciba)/i.test(rawLow);
 
-    if (rawLow.includes('devolucion') || rawLow.includes('devolución') || rawLow === 'devuelto' || rawLow.includes('returned')) {
+    if (rawLow.includes('devolucion') || rawLow.includes('devolución') || rawLow === 'devuelto' || rawLow.includes('returned') || rawLow.includes('return_delivered')) {
       gStatus = 'DEVOLUCIÓN';
     } else if (rawLow.includes('rechazado por courier')) {
       gStatus = 'SIN MOVIMIENTO';
     } else if (
-      rawLow.includes('entregad') ||
-      rawLow.includes('delivered') ||
-      rawLow.includes('entrega exitosa') ||
-      rawLow.includes('recibido conforme') ||
-      rawLow === 'retirado'
-    ) {
-      gStatus = 'ENTREGADO';
-    } else if (
-      rawLow.includes('requiere solucion') ||
-      rawLow.includes('requiere solución') ||
-      rawLow.includes('pendiente - requiere') ||
-      rawLow.includes('retenid') ||
-      rawLow.includes('excepcion') ||
-      rawLow.includes('excepción') ||
-      rawLow.includes('siniestr') ||
-      rawLow.includes('fallid') ||
-      rawLow.includes('no entregad') ||
+      isNegDeliveryAlert ||
       (rawLow.includes('rechazad') && !rawLow.includes('rechazado por courier'))
     ) {
       gStatus = 'ALERTA';
+    } else if (isPosDelivered) {
+      gStatus = 'ENTREGADO';
     } else if (rawLow.includes('retirado por courier') && !rawLow.includes('no retirado')) {
       gStatus = 'EN TRÁNSITO';
     } else if (!gStatus || gStatus === 'SIN MOVIMIENTO' || gStatus === 'DESPACHADO') {
       if (s.source_table === 'lightdata_envios') {
-        if (rawLow.includes('entregad') || rawLow.includes('delivered')) {
+        if (isPosDelivered) {
           gStatus = 'ENTREGADO';
         } else if (
           rawLow.includes('camino') || rawLow.includes('planta') || rawLow.includes('recepcionado') ||
@@ -2924,7 +2915,7 @@ function resolveOrderCourierTracking(orderData, rawShipments, directLdRows, stor
           gStatus = 'SIN MOVIMIENTO';
         }
       } else if (s.source_table === 'bluex_envios') {
-        if (rawLow.includes('delivered') || rawLow.includes('entregad')) {
+        if (isPosDelivered) {
           gStatus = 'ENTREGADO';
         } else if (rawLow.includes('transit') || rawLow.includes('delivery') || rawLow.includes('camino') || rawLow.includes('reparto') || rawLow.includes('ruta') || rawLow.includes('pickup') || rawLow.includes('admitid') || rawLow.includes('disponible para retiro')) {
           gStatus = 'EN TRÁNSITO';
@@ -2934,7 +2925,7 @@ function resolveOrderCourierTracking(orderData, rawShipments, directLdRows, stor
           gStatus = 'SIN MOVIMIENTO';
         }
       } else if (s.source_table === 'starken_envios') {
-        if (rawLow.includes('entregad') || rawLow.includes('delivered')) {
+        if (isPosDelivered) {
           gStatus = 'ENTREGADO';
         } else if (rawLow.includes('transit') || rawLow.includes('destino') || rawLow.includes('reparto') || rawLow.includes('redestin') || rawLow.includes('ruta') || rawLow.includes('camino') || rawLow.includes('disponible para retiro')) {
           gStatus = 'EN TRÁNSITO';
@@ -2944,7 +2935,7 @@ function resolveOrderCourierTracking(orderData, rawShipments, directLdRows, stor
           gStatus = 'SIN MOVIMIENTO';
         }
       } else if (s.source_table === 'optiroute_orders') {
-        if (rawLow.includes('deliver') || rawLow.includes('entregad')) {
+        if (isPosDelivered) {
           gStatus = 'ENTREGADO';
         } else if (['skipped', 'reviewing', 'scheduled'].includes(rawLow)) {
           gStatus = 'SIN MOVIMIENTO';
@@ -2963,7 +2954,7 @@ function resolveOrderCourierTracking(orderData, rawShipments, directLdRows, stor
     }
 
     if (gStatus === 'DESPACHADO') {
-      gStatus = (rawLow.includes('entregad') || rawLow.includes('delivered')) ? 'ENTREGADO' : 'EN TRÁNSITO';
+      gStatus = isPosDelivered ? 'ENTREGADO' : 'EN TRÁNSITO';
     }
     if (!gStatus) gStatus = 'SIN MOVIMIENTO';
 

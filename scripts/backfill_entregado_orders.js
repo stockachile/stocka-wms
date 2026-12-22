@@ -83,15 +83,30 @@ function classifyShipmentTransportStatus(sourceTable, rawStatusText, rawData) {
     } else if (raw23 && !isCoord(raw23) && /(entregad|delivered|camino|reparto|planta|ruta|tránsito|transito)/i.test(raw23)) {
       statusText = raw23;
     }
-  } else if (src === 'enviame_shipments' && rawData && typeof rawData === 'object' && !Array.isArray(rawData)) {
+  }
+  let enviameCode = '';
+  if (src === 'enviame_shipments' && rawData && typeof rawData === 'object' && !Array.isArray(rawData)) {
     const nested = String(rawData.status?.name || rawData.status?.code || rawData.tracking_status || '').trim();
     if (nested && (!statusText || statusText.toLowerCase() === 'despachado')) {
       statusText = nested;
     }
+    enviameCode = String(rawData.status?.code || '').trim().toUpperCase();
   }
 
   const low = statusText.toLowerCase().trim();
-  if (!low) return { norm: 'SIN MOVIMIENTO', cleanStatus: 'Sin movimiento' };
+  if (!low && !enviameCode) return { norm: 'SIN MOVIMIENTO', cleanStatus: 'Sin movimiento' };
+
+  if (src === 'enviame_shipments' && enviameCode) {
+    if (['RETURN_DELIVERED', 'RETURNED', 'RETURN_IN_TRANSIT', 'RETURN_TO_ORIGIN'].includes(enviameCode)) {
+      return { norm: 'DEVOLUCIÓN', cleanStatus: statusText || enviameCode };
+    }
+    if (['NOT_DELIVERED', 'ALLEGEDLY_LOST_SHIPMENT', 'LOST', 'LOST_SHIPMENT', 'DAMAGED', 'DAMAGED_SHIPMENT', 'EXPIRED', 'ON_HOLD', 'HOLD', 'EXCEPTION', 'CANCELLED', 'CANCELED', 'FAILED_DELIVERY'].includes(enviameCode)) {
+      return { norm: 'ALERTA', cleanStatus: statusText || enviameCode };
+    }
+    if (enviameCode === 'DELIVERED_PUDO') {
+      return { norm: 'EN TRÁNSITO', cleanStatus: statusText || 'Disponible para retiro' };
+    }
+  }
 
   if (
     low.includes('rechazado por courier') ||
@@ -104,12 +119,12 @@ function classifyShipmentTransportStatus(sourceTable, rawStatusText, rawData) {
     return { norm: 'SIN MOVIMIENTO', cleanStatus: statusText };
   }
 
-  if (/(devoluci[oó]n|devuelto|returned|entregado al remitente|entregado en origen|devuelto a origen|retorno a origen)/i.test(low)) {
+  if (/(devoluci[oó]n|devuelto|returned|return_delivered|entregado al remitente|entregado en origen|devuelto a origen|retorno a origen)/i.test(low)) {
     return { norm: 'DEVOLUCIÓN', cleanStatus: statusText };
   }
 
   if (
-    /(requiere soluci[oó]n|pendiente - requiere|retenid|excepci[oó]n|siniestr|extraviad|fallid|no entregad|failed|cancel|anula|eliminad|deleted)/i.test(low) ||
+    /(requiere soluci[oó]n|pendiente - requiere|retenid|excepci[oó]n|siniestr|extraviad|allegedly_lost|da[nñ]ad|averiad|expirad|no hay quien reciba|sin moradores|domicilio cerrado|no pudo ser entregad|no se pudo entregar|no fue entregad|no entregad|sin entregar|imposible entregar|entrega fallid|intento fallid|intento de entrega|not_delivered|not delivered|undelivered|failed_delivery|delivery_failed|attempted_delivery|fallid|failed|cancel|anula|eliminad|deleted)/i.test(low) ||
     (low.includes('rechazad') && !low.includes('rechazado por courier'))
   ) {
     return { norm: 'ALERTA', cleanStatus: statusText };
@@ -117,7 +132,7 @@ function classifyShipmentTransportStatus(sourceTable, rawStatusText, rawData) {
 
   if (
     /(entregad|delivered|entrega exitosa|recibido conforme)/i.test(low) &&
-    !/(no entregad|fallid|rechazad|remitente|devuel|devoluc|origen|disponible para retiro|listo para retiro|pendiente)/i.test(low)
+    !/(no pudo ser entregad|no se pudo entregar|no fue entregad|no entregad|sin entregar|imposible entregar|entrega fallid|intento fallid|intento de entrega|not_delivered|not delivered|undelivered|delivered_pudo|return_delivered|fallid|rechazad|remitente|devuel|devoluc|origen|disponible para retiro|listo para retiro|pendiente|da[nñ]ad|extraviad|retenid|expirad|no hay quien reciba)/i.test(low)
   ) {
     return {
       norm: 'ENTREGADO',

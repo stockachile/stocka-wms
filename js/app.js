@@ -408,6 +408,20 @@ window.resolveCourierPublicTrackingUrl = function(rawUrl, trackingNum, courierNa
   return url || null;
 };
 
+// Helpers globales para evitar que estados negativos ("Envío no pudo ser entregado", "Devolucion entregada", etc.) se clasifiquen como ENTREGADO
+window.isNegativeDeliveryAlertStatus = function(statusStr) {
+  const low = String(statusStr || '').toLowerCase().trim();
+  if (!low) return false;
+  return /(no pudo ser entregad|no se pudo entregar|no fue entregad|no entregad|sin entregar|imposible entregar|entrega fallid|intento fallid|intento de entrega|not_delivered|not delivered|undelivered|failed_delivery|delivery_failed|attempted_delivery|no hay quien reciba|sin moradores|domicilio cerrado|da[nñ]ad|averiad|expirad|extraviad|allegedly_lost|requiere soluci[oó]n|pendiente - requiere|retenid|excepci[oó]n|siniestr|fallid|failed)/i.test(low);
+};
+
+window.isPositiveDeliveredStatus = function(statusStr) {
+  const low = String(statusStr || '').toLowerCase().trim();
+  if (!low) return false;
+  return /(entregad|delivered|entrega exitosa|recibido conforme)/i.test(low) &&
+    !/(no pudo ser entregad|no se pudo entregar|no fue entregad|no entregad|sin entregar|imposible entregar|entrega fallid|intento fallid|intento de entrega|not_delivered|not delivered|undelivered|delivered_pudo|return_delivered|fallid|rechazad|remitente|devuel|devoluc|origen|disponible para retiro|listo para retiro|pendiente|da[nñ]ad|extraviad|retenid|expirad|no hay quien reciba)/i.test(low);
+};
+
 // Helper global para extraer y evaluar la Fecha de Compromiso de Entrega informada por Envíame (deadline_at)
 window.getEnviameCommitmentInfo = function(shipmentOrList, order, isDeliveredOverride) {
   const list = Array.isArray(shipmentOrList)
@@ -474,7 +488,7 @@ window.getEnviameCommitmentInfo = function(shipmentOrList, order, isDeliveredOve
   const sStatus = String(targetShipment?.status || targetShipment?.global_status || order?.enviame_status || order?.status || '').toLowerCase();
   const isDelivered = typeof isDeliveredOverride === 'boolean'
     ? isDeliveredOverride
-    : (sStatus.includes('entregad') || sStatus.includes('delivered') || String(targetShipment?.global_status || '').toUpperCase() === 'ENTREGADO');
+    : (window.isPositiveDeliveredStatus(sStatus) || String(targetShipment?.global_status || '').toUpperCase() === 'ENTREGADO');
 
   let state = 'on_time';
   let stateLabel = 'En plazo';
@@ -12847,12 +12861,12 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
       statusText = ldRaw.raw_data[23];
     }
     const rawStatusLower = statusText.toLowerCase().trim();
-    if (rawStatusLower.includes('entregado') || rawStatusLower.includes('entregada') || rawStatusLower.includes('delivered')) {
+    if (window.isNegativeDeliveryAlertStatus(rawStatusLower) || rawStatusLower === 'cancelado') {
+      globStatus = 'ALERTA';
+    } else if (window.isPositiveDeliveredStatus(rawStatusLower)) {
       globStatus = 'ENTREGADO';
     } else if (rawStatusLower.includes('camino') || rawStatusLower.includes('planta') || rawStatusLower.includes('recepcionado') || rawStatusLower.includes('procesamiento') || rawStatusLower.includes('clasificado') || rawStatusLower.includes('nadie') || rawStatusLower.includes('reparto') || rawStatusLower.includes('tránsito') || rawStatusLower.includes('transito') || rawStatusLower.includes('ruta') || /^-?\d+\.\d+$/.test(rawStatusLower)) {
       globStatus = 'EN TRÁNSITO';
-    } else if (rawStatusLower === 'cancelado') {
-      globStatus = 'ALERTA';
     } else if (rawStatusLower === 'no retirado' || rawStatusLower === 'a retirar') {
       globStatus = 'SIN MOVIMIENTO';
     }
@@ -13103,15 +13117,15 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
         if (s.source_table === 'optiroute_orders' && (rawStatus === 'skipped' || rawStatus === 'reviewing' || rawStatus === 'scheduled')) {
           gStatus = 'SIN MOVIMIENTO';
         }
-        if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto') {
+        if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto' || rawStatus.includes('return_delivered')) {
           gStatus = 'DEVOLUCIÓN';
-        } else if (rawStatus.includes('requiere solucion') || rawStatus.includes('requiere solución') || rawStatus.includes('pendiente - requiere') || rawStatus.includes('retenid')) {
+        } else if (window.isNegativeDeliveryAlertStatus(rawStatus)) {
           gStatus = 'ALERTA';
         } else if (rawStatus.includes('retirado por courier') && !rawStatus.includes('no retirado')) {
           gStatus = 'EN TRÁNSITO';
         } else if (!gStatus || gStatus === 'SIN MOVIMIENTO' || gStatus === 'DESPACHADO') {
           if (s.source_table === 'lightdata_envios') {
-            if (rawStatus.includes('entregado') || rawStatus.includes('entregada') || rawStatus.includes('delivered')) {
+            if (window.isPositiveDeliveredStatus(rawStatus)) {
               gStatus = 'ENTREGADO';
             } else if (rawStatus.includes('camino') || rawStatus.includes('planta') || rawStatus.includes('recepcionado') || rawStatus.includes('procesamiento') || rawStatus.includes('clasificado') || rawStatus.includes('nadie') || rawStatus.includes('reparto') || rawStatus.includes('tránsito') || rawStatus.includes('transito') || rawStatus.includes('ruta') || /^-?\d+\.\d+$/.test(rawStatus)) {
               gStatus = 'EN TRÁNSITO';
@@ -13121,7 +13135,7 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
               gStatus = 'SIN MOVIMIENTO';
             }
           } else if (s.source_table === 'bluex_envios') {
-            if (rawStatus.includes('delivered') || rawStatus.includes('entregad')) {
+            if (window.isPositiveDeliveredStatus(rawStatus)) {
               gStatus = 'ENTREGADO';
             } else if (rawStatus.includes('transit') || rawStatus.includes('delivery') || rawStatus.includes('camino') || rawStatus.includes('reparto') || rawStatus.includes('ruta') || rawStatus.includes('pickup') || rawStatus.includes('admitid') || rawStatus.includes('disponible para retiro')) {
               gStatus = 'EN TRÁNSITO';
@@ -13131,7 +13145,7 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
               gStatus = 'SIN MOVIMIENTO';
             }
           } else if (s.source_table === 'starken_envios') {
-            if (rawStatus.includes('entregad') || rawStatus.includes('delivered')) {
+            if (window.isPositiveDeliveredStatus(rawStatus)) {
               gStatus = 'ENTREGADO';
             } else if (rawStatus.includes('transit') || rawStatus.includes('destino') || rawStatus.includes('reparto') || rawStatus.includes('redestin') || rawStatus.includes('ruta') || rawStatus.includes('camino') || rawStatus.includes('disponible para retiro')) {
               gStatus = 'EN TRÁNSITO';
@@ -13141,7 +13155,7 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
               gStatus = 'SIN MOVIMIENTO';
             }
           } else if (s.source_table === 'optiroute_orders') {
-            if (rawStatus.includes('deliver') || rawStatus.includes('entregad')) {
+            if (window.isPositiveDeliveredStatus(rawStatus)) {
               gStatus = 'ENTREGADO';
             } else if (rawStatus === 'skipped' || rawStatus === 'reviewing' || rawStatus === 'scheduled') {
               gStatus = 'SIN MOVIMIENTO';
@@ -13151,9 +13165,9 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
           } else if (s.source_table === 'enviame_shipments') {
             if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto') {
               gStatus = 'DEVOLUCIÓN';
-            } else if (rawStatus.includes('entregad') || rawStatus.includes('delivered')) {
+            } else if (window.isPositiveDeliveredStatus(rawStatus)) {
               gStatus = 'ENTREGADO';
-            } else if (rawStatus.includes('requiere solucion') || rawStatus.includes('requiere solución') || rawStatus.includes('pendiente - requiere') || rawStatus.includes('retenid') || rawStatus.includes('excepcion') || rawStatus.includes('excepción') || rawStatus.includes('siniestr') || rawStatus.includes('fallid') || (rawStatus.includes('rechazad') && !rawStatus.includes('rechazado por courier'))) {
+            } else if (window.isNegativeDeliveryAlertStatus(rawStatus) || (rawStatus.includes('rechazad') && !rawStatus.includes('rechazado por courier'))) {
               gStatus = 'ALERTA';
             } else if (rawStatus.includes('reparto') || rawStatus.includes('tránsito') || rawStatus.includes('transito') || rawStatus.includes('planta') || rawStatus.includes('ruta') || rawStatus.includes('camino') || rawStatus.includes('admitid') || rawStatus.includes('disponible para retiro') || (rawStatus.includes('retirado por courier') && !rawStatus.includes('no retirado')) || rawStatus.includes('cambio de direcci') || rawStatus.includes('cambió de direcci')) {
               gStatus = 'EN TRÁNSITO';
@@ -13163,7 +13177,7 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
           }
         }
         if (gStatus === 'DESPACHADO') {
-          gStatus = (rawStatus.includes('entregad') || rawStatus.includes('delivered')) ? 'ENTREGADO' : 'EN TRÁNSITO';
+          gStatus = window.isPositiveDeliveredStatus(rawStatus) ? 'ENTREGADO' : 'EN TRÁNSITO';
         }
         return (gStatus === 'ENTREGADO' ? 4 : (gStatus === 'EN TRÁNSITO' ? 3 : (gStatus === 'ALERTA' || gStatus === 'DEVOLUCIÓN') ? 2 : 1));
       };
@@ -13245,17 +13259,17 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
     globStatus = 'SIN MOVIMIENTO';
   }
   const rawStatus = statusText.toLowerCase().trim();
-  if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto') {
+  if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto' || rawStatus.includes('return_delivered')) {
     globStatus = 'DEVOLUCIÓN';
   } else if (rawStatus.includes('rechazado por courier')) {
     globStatus = 'SIN MOVIMIENTO';
-  } else if (rawStatus.includes('requiere solucion') || rawStatus.includes('requiere solución') || rawStatus.includes('pendiente - requiere') || rawStatus.includes('retenid')) {
+  } else if (window.isNegativeDeliveryAlertStatus(rawStatus)) {
     globStatus = 'ALERTA';
   } else if (rawStatus.includes('retirado por courier') && !rawStatus.includes('no retirado')) {
     globStatus = 'EN TRÁNSITO';
   } else if (!globStatus || globStatus === 'SIN MOVIMIENTO' || globStatus === 'DESPACHADO') {
     if (shipment.source_table === 'lightdata_envios') {
-      if (rawStatus.includes('entregado') || rawStatus.includes('entregada') || rawStatus.includes('delivered')) {
+      if (window.isPositiveDeliveredStatus(rawStatus)) {
         globStatus = 'ENTREGADO';
       } else if (rawStatus.includes('camino') || rawStatus.includes('planta') || rawStatus.includes('recepcionado') || rawStatus.includes('procesamiento') || rawStatus.includes('clasificado') || rawStatus.includes('nadie') || rawStatus.includes('reparto') || rawStatus.includes('tránsito') || rawStatus.includes('transito') || rawStatus.includes('ruta') || /^-?\d+\.\d+$/.test(rawStatus)) {
         globStatus = 'EN TRÁNSITO';
@@ -13265,7 +13279,7 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
         globStatus = 'SIN MOVIMIENTO';
       }
     } else if (shipment.source_table === 'bluex_envios') {
-      if (rawStatus.includes('delivered') || rawStatus.includes('entregad')) {
+      if (window.isPositiveDeliveredStatus(rawStatus)) {
         globStatus = 'ENTREGADO';
       } else if (rawStatus.includes('transit') || rawStatus.includes('delivery') || rawStatus.includes('camino') || rawStatus.includes('reparto') || rawStatus.includes('ruta') || rawStatus.includes('pickup') || rawStatus.includes('admitid') || rawStatus.includes('disponible para retiro')) {
         globStatus = 'EN TRÁNSITO';
@@ -13275,7 +13289,7 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
         globStatus = 'SIN MOVIMIENTO';
       }
     } else if (shipment.source_table === 'starken_envios') {
-      if (rawStatus.includes('entregad') || rawStatus.includes('delivered')) {
+      if (window.isPositiveDeliveredStatus(rawStatus)) {
         globStatus = 'ENTREGADO';
       } else if (rawStatus.includes('transit') || rawStatus.includes('destino') || rawStatus.includes('reparto') || rawStatus.includes('redestin') || rawStatus.includes('ruta') || rawStatus.includes('camino') || rawStatus.includes('disponible para retiro')) {
         globStatus = 'EN TRÁNSITO';
@@ -13285,7 +13299,7 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
         globStatus = 'SIN MOVIMIENTO';
       }
     } else if (shipment.source_table === 'optiroute_orders') {
-      if (rawStatus.includes('deliver') || rawStatus.includes('entregad')) {
+      if (window.isPositiveDeliveredStatus(rawStatus)) {
         globStatus = 'ENTREGADO';
       } else if (rawStatus === 'skipped' || rawStatus === 'reviewing' || rawStatus === 'scheduled') {
         globStatus = 'SIN MOVIMIENTO';
@@ -13299,9 +13313,9 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
         globStatus = 'DEVOLUCIÓN';
       } else if (rawStatus.includes('rechazado por courier')) {
         globStatus = 'SIN MOVIMIENTO';
-      } else if (rawStatus.includes('entregad') || rawStatus.includes('delivered')) {
+      } else if (window.isPositiveDeliveredStatus(rawStatus)) {
         globStatus = 'ENTREGADO';
-      } else if (rawStatus.includes('requiere solucion') || rawStatus.includes('requiere solución') || rawStatus.includes('pendiente - requiere') || rawStatus.includes('retenid') || rawStatus.includes('excepcion') || rawStatus.includes('excepción') || rawStatus.includes('siniestr') || rawStatus.includes('fallid') || rawStatus.includes('cancel') || (rawStatus.includes('rechazad') && !rawStatus.includes('rechazado por courier'))) {
+      } else if (window.isNegativeDeliveryAlertStatus(rawStatus) || rawStatus.includes('cancel') || (rawStatus.includes('rechazad') && !rawStatus.includes('rechazado por courier'))) {
         globStatus = 'ALERTA';
       } else if (rawStatus.includes('reparto') || rawStatus.includes('tránsito') || rawStatus.includes('transito') || rawStatus.includes('planta') || rawStatus.includes('ruta') || rawStatus.includes('camino') || rawStatus.includes('admitid') || rawStatus.includes('disponible para retiro') || (rawStatus.includes('retirado por courier') && !rawStatus.includes('no retirado')) || rawStatus.includes('cambio de direcci') || rawStatus.includes('cambió de direcci')) {
         globStatus = 'EN TRÁNSITO';
@@ -13311,7 +13325,7 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
     }
   }
   if (globStatus === 'DESPACHADO') {
-    globStatus = (rawStatus.includes('entregad') || rawStatus.includes('delivered')) ? 'ENTREGADO' : 'EN TRÁNSITO';
+    globStatus = window.isPositiveDeliveredStatus(rawStatus) ? 'ENTREGADO' : 'EN TRÁNSITO';
   }
   if (!globStatus) globStatus = 'SIN MOVIMIENTO';
   if (isReturned) globStatus = 'DEVOLUCIÓN';
@@ -13753,23 +13767,6 @@ window.updateClientOrderTagFilterOptions = function(arg1, arg2, arg3) {
     { key: 'CANCELADO', label: 'Cancelado' }
   ];
 
-  const knownKeys = new Set([
-    ...orderPillTags.map(t => t.key),
-    ...pickingRequestTags.map(t => t.key),
-    ...deliveryTags.map(t => t.key),
-    ...courierTags.map(t => t.key),
-    ...pickerTags.map(t => t.key),
-    ...paymentTags.map(t => t.key),
-    ...platformTags.map(t => t.key)
-  ]);
-
-  const customPlatformTags = [];
-  tagCounts.forEach((count, tagKey) => {
-    if (!knownKeys.has(tagKey) && !tagKey.startsWith('Picker:')) {
-      customPlatformTags.push({ key: tagKey, label: tagKey });
-    }
-  });
-
   const buildOptgroup = (label, list) => {
     const present = list.filter(item => (tagCounts.get(item.key) || 0) > 0);
     if (present.length === 0) return '';
@@ -13788,12 +13785,16 @@ window.updateClientOrderTagFilterOptions = function(arg1, arg2, arg3) {
   html += buildOptgroup('Estado Picker', pickerTags);
   html += buildOptgroup('Estado de Pago', paymentTags);
   html += buildOptgroup('Plataforma / Integración', platformTags);
-  if (customPlatformTags.length > 0) {
-    html += buildOptgroup('Tags de Tienda / Plataforma', customPlatformTags);
-  }
 
   select.innerHTML = html;
   if (currentVal && (tagCounts.get(currentVal) || 0) > 0) {
+    const hasCurrentOpt = Array.from(select.options).some(opt => opt.value === currentVal);
+    if (!hasCurrentOpt) {
+      const opt = document.createElement('option');
+      opt.value = currentVal;
+      opt.textContent = `🏷️ ${currentVal} (${tagCounts.get(currentVal)})`;
+      select.appendChild(opt);
+    }
     select.value = currentVal;
   } else {
     select.value = '';
@@ -15498,7 +15499,7 @@ window.applyClientWmsFiltersAndRender = function() {
       let shipGlobStatus = shipInfo.globStatus;
       if (shipGlobStatus === 'DESPACHADO') {
         const rawLower = (shipInfo.rawStatus || '').toLowerCase();
-        shipGlobStatus = (rawLower.includes('entregad') || rawLower.includes('delivered')) ? 'ENTREGADO' : 'EN TRÁNSITO';
+        shipGlobStatus = window.isPositiveDeliveredStatus(rawLower) ? 'ENTREGADO' : 'EN TRÁNSITO';
       }
       let shipBadgeBg = '#f1f5f9';
       let shipBadgeColor = '#475569';

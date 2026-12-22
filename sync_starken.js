@@ -51,15 +51,19 @@ function mapStarkenStatusToWms(starkenStatus) {
   if (!starkenStatus) return null;
   const s = String(starkenStatus).trim().toUpperCase();
 
+  if (/(NO PUDO SER ENTREGAD|NO SE PUDO ENTREGAR|NO FUE ENTREGAD|NO ENTREGAD|SIN ENTREGAR|IMPOSIBLE ENTREGAR|ENTREGA FALLID|INTENTO FALLID|INTENTO DE ENTREGA|NOT_DELIVERED|NOT DELIVERED|UNDELIVERED|EXCEPCION|FALLID|FAILED|DEVUELT|DEVOLUC|SINIESTR|EXTRAVI|DA[NÑ]AD|RETENID|EXPIRAD|NO HAY QUIEN RECIBA|INCIDENCIA)/i.test(s)) {
+    return 'incidencia';
+  }
+  if (s.includes('CANCEL') || s.includes('ANULAD')) {
+    return 'cancelado';
+  }
   if (
     (s.includes('ENTREGAD') || s.includes('EXITOS') || s.includes('DELIVERED')) &&
-    !s.includes('NO ENTREGAD') &&
-    !s.includes('FALLID') &&
     !s.includes('RECHAZAD') &&
     !s.includes('REMITENTE') &&
-    !s.includes('DEVUEL') &&
     !s.includes('ORIGEN') &&
-    !s.includes('DISPONIBLE PARA RETIRO')
+    !s.includes('DISPONIBLE PARA RETIRO') &&
+    !s.includes('DELIVERED_PUDO')
   ) {
     return 'entregado';
   }
@@ -68,12 +72,6 @@ function mapStarkenStatusToWms(starkenStatus) {
   }
   if (s.includes('ORIGEN') || s.includes('CREAD') || s.includes('EMIS') || s.includes('RECEPCION') || s.includes('INGRESAD')) {
     return 'preparado';
-  }
-  if (s.includes('CANCEL') || s.includes('ANULAD')) {
-    return 'cancelado';
-  }
-  if (s.includes('EXCEPCION') || s.includes('FALL') || s.includes('NO ENTREGAD') || s.includes('DEVUELT') || s.includes('SINIESTRO') || s.includes('INCIDENCIA')) {
-    return 'incidencia';
   }
   return null;
 }
@@ -85,14 +83,14 @@ function getGlobalStatus(starkenStatus) {
   if (!starkenStatus) return 'SIN MOVIMIENTO';
   const s = String(starkenStatus).trim().toUpperCase();
 
-  if (s.includes('TRANSIT') || s.includes('DESTINO') || s.includes('REPARTO') || s.includes('ENTREGAD') || s.includes('REDESTIN') || s.includes('RUTA') || s.includes('CAMINO') || (s.includes('RETIRADO POR COURIER') && !s.includes('NO RETIRADO'))) {
+  if (/(NO PUDO SER ENTREGAD|NO SE PUDO ENTREGAR|NO FUE ENTREGAD|NO ENTREGAD|SIN ENTREGAR|IMPOSIBLE ENTREGAR|ENTREGA FALLID|INTENTO FALLID|INTENTO DE ENTREGA|NOT_DELIVERED|NOT DELIVERED|UNDELIVERED|EXCEPCION|CANCEL|ANULAD|FALL|DEVUELT|DEVOLUC|SINIESTR|EXTRAVI|DA[NÑ]AD|RETENID|EXPIRAD|NO HAY QUIEN RECIBA|INCIDENCIA)/i.test(s)) {
+    return 'ALERTA';
+  }
+  if (s.includes('TRANSIT') || s.includes('DESTINO') || s.includes('REPARTO') || s.includes('ENTREGAD') || s.includes('DELIVERED') || s.includes('REDESTIN') || s.includes('RUTA') || s.includes('CAMINO') || s.includes('DISPONIBLE PARA RETIRO') || (s.includes('RETIRADO POR COURIER') && !s.includes('NO RETIRADO'))) {
     return 'DESPACHADO';
   }
   if (s.includes('ORIGEN') || s.includes('CREAD') || s.includes('EMIS') || s.includes('RECEPCION')) {
     return 'SIN MOVIMIENTO';
-  }
-  if (s.includes('EXCEPCION') || s.includes('CANCEL') || s.includes('ANULAD') || s.includes('FALL') || s.includes('DEVUELT') || s.includes('SINIESTRO') || s.includes('INCIDENCIA')) {
-    return 'ALERTA';
   }
   return 'SIN MOVIMIENTO';
 }

@@ -13,6 +13,7 @@ import { renderReturnsWidgetCustomizer } from './returns_widget_customizer.js';
 import './reverse_rma_manager.js';
 import './rlo_product_picker.js?v=1.0.0';
 import './manual_order_number_validator.js?v=1.0.1';
+import { mountCartpaperBox3DViewer } from './cartpaper_3d_viewer.js?v=1.0.0';
 import { renderAdminDashboardV2 } from './admin_dashboard_v2.js?v=1.0.2';
 import {
   openAdminInventoryHealthModal,
@@ -306,6 +307,20 @@ window.resolveCourierPublicTrackingUrl = function(rawUrl, trackingNum, courierNa
   return url || null;
 };
 
+// Helpers globales para evitar que estados negativos ("Envío no pudo ser entregado", "Devolucion entregada", etc.) se clasifiquen como ENTREGADO
+window.isNegativeDeliveryAlertStatus = function(statusStr) {
+  const low = String(statusStr || '').toLowerCase().trim();
+  if (!low) return false;
+  return /(no pudo ser entregad|no se pudo entregar|no fue entregad|no entregad|sin entregar|imposible entregar|entrega fallid|intento fallid|intento de entrega|not_delivered|not delivered|undelivered|failed_delivery|delivery_failed|attempted_delivery|no hay quien reciba|sin moradores|domicilio cerrado|da[nñ]ad|averiad|expirad|extraviad|allegedly_lost|requiere soluci[oó]n|pendiente - requiere|retenid|excepci[oó]n|siniestr|fallid|failed)/i.test(low);
+};
+
+window.isPositiveDeliveredStatus = function(statusStr) {
+  const low = String(statusStr || '').toLowerCase().trim();
+  if (!low) return false;
+  return /(entregad|delivered|entrega exitosa|recibido conforme)/i.test(low) &&
+    !/(no pudo ser entregad|no se pudo entregar|no fue entregad|no entregad|sin entregar|imposible entregar|entrega fallid|intento fallid|intento de entrega|not_delivered|not delivered|undelivered|delivered_pudo|return_delivered|fallid|rechazad|remitente|devuel|devoluc|origen|disponible para retiro|listo para retiro|pendiente|da[nñ]ad|extraviad|retenid|expirad|no hay quien reciba)/i.test(low);
+};
+
 // Helper global para extraer y evaluar la Fecha de Compromiso de Entrega informada por Envíame (deadline_at)
 window.getEnviameCommitmentInfo = function(shipmentOrList, order, isDeliveredOverride) {
   const list = Array.isArray(shipmentOrList)
@@ -372,7 +387,7 @@ window.getEnviameCommitmentInfo = function(shipmentOrList, order, isDeliveredOve
   const sStatus = String(targetShipment?.status || targetShipment?.global_status || order?.enviame_status || order?.status || '').toLowerCase();
   const isDelivered = typeof isDeliveredOverride === 'boolean'
     ? isDeliveredOverride
-    : (sStatus.includes('entregad') || sStatus.includes('delivered') || String(targetShipment?.global_status || '').toUpperCase() === 'ENTREGADO');
+    : (window.isPositiveDeliveredStatus(sStatus) || String(targetShipment?.global_status || '').toUpperCase() === 'ENTREGADO');
 
   let state = 'on_time';
   let stateLabel = 'En plazo';
@@ -3827,7 +3842,7 @@ window.hydrateOrderProductDimensionsIfNeeded = async function(orders) {
         if (p) Object.assign(p, window.loadedProductDimensionsMap[pid]);
         return;
       }
-      if (p && p.length === undefined && p.volumen === undefined) {
+      if (p && ((p.length === undefined && p.volumen === undefined) || p.weight === undefined)) {
         missingDimProdIds.add(pid);
       } else if (p && (p.length !== undefined || p.volumen !== undefined)) {
         window.loadedProductDimensionsMap[pid] = {
@@ -16615,12 +16630,12 @@ async function renderAdminOrders() {
             statusText = ldRaw.raw_data[23];
           }
           const rawStatusLower = statusText.toLowerCase().trim();
-          if (rawStatusLower.includes('entregado') || rawStatusLower.includes('entregada') || rawStatusLower.includes('delivered')) {
+          if (window.isNegativeDeliveryAlertStatus(rawStatusLower) || rawStatusLower === 'cancelado') {
+            globStatus = 'ALERTA';
+          } else if (window.isPositiveDeliveredStatus(rawStatusLower)) {
             globStatus = 'ENTREGADO';
           } else if (rawStatusLower.includes('camino') || rawStatusLower.includes('planta') || rawStatusLower.includes('recepcionado') || rawStatusLower.includes('procesamiento') || rawStatusLower.includes('clasificado') || rawStatusLower.includes('nadie') || rawStatusLower.includes('reparto') || rawStatusLower.includes('tránsito') || rawStatusLower.includes('transito') || rawStatusLower.includes('ruta') || /^-?\d+\.\d+$/.test(rawStatusLower)) {
             globStatus = 'EN TRÁNSITO';
-          } else if (rawStatusLower === 'cancelado') {
-            globStatus = 'ALERTA';
           } else if (rawStatusLower === 'no retirado' || rawStatusLower === 'a retirar') {
             globStatus = 'SIN MOVIMIENTO';
           }
@@ -16890,17 +16905,17 @@ async function renderAdminOrders() {
             if (isCancelledShipment) {
               return 0;
             }
-            if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto') {
+            if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto' || rawStatus.includes('return_delivered')) {
               gStatus = 'DEVOLUCIÓN';
             } else if (rawStatus.includes('rechazado por courier')) {
               gStatus = 'SIN MOVIMIENTO';
-            } else if (rawStatus.includes('requiere solucion') || rawStatus.includes('requiere solución') || rawStatus.includes('pendiente - requiere') || rawStatus.includes('retenid')) {
+            } else if (window.isNegativeDeliveryAlertStatus(rawStatus)) {
               gStatus = 'ALERTA';
             } else if (rawStatus.includes('retirado por courier') && !rawStatus.includes('no retirado')) {
               gStatus = 'EN TRÁNSITO';
             } else if (!gStatus || gStatus === 'SIN MOVIMIENTO' || gStatus === 'DESPACHADO') {
               if (s.source_table === 'lightdata_envios') {
-                if (rawStatus.includes('entregado') || rawStatus.includes('entregada') || rawStatus.includes('delivered')) {
+                if (window.isPositiveDeliveredStatus(rawStatus)) {
                   gStatus = 'ENTREGADO';
                 } else if (rawStatus.includes('camino') || rawStatus.includes('planta') || rawStatus.includes('recepcionado') || rawStatus.includes('procesamiento') || rawStatus.includes('clasificado') || rawStatus.includes('nadie') || rawStatus.includes('reparto') || rawStatus.includes('tránsito') || rawStatus.includes('transito') || rawStatus.includes('ruta') || /^-?\d+\.\d+$/.test(rawStatus)) {
                   gStatus = 'EN TRÁNSITO';
@@ -16910,7 +16925,7 @@ async function renderAdminOrders() {
                   gStatus = 'SIN MOVIMIENTO';
                 }
               } else if (s.source_table === 'bluex_envios') {
-                if (rawStatus.includes('delivered') || rawStatus.includes('entregad')) {
+                if (window.isPositiveDeliveredStatus(rawStatus)) {
                   gStatus = 'ENTREGADO';
                 } else if (rawStatus.includes('transit') || rawStatus.includes('delivery') || rawStatus.includes('camino') || rawStatus.includes('reparto') || rawStatus.includes('ruta') || rawStatus.includes('pickup') || rawStatus.includes('admitid') || rawStatus.includes('disponible para retiro')) {
                   gStatus = 'EN TRÁNSITO';
@@ -16920,7 +16935,7 @@ async function renderAdminOrders() {
                   gStatus = 'SIN MOVIMIENTO';
                 }
               } else if (s.source_table === 'starken_envios') {
-                if (rawStatus.includes('entregad') || rawStatus.includes('delivered')) {
+                if (window.isPositiveDeliveredStatus(rawStatus)) {
                   gStatus = 'ENTREGADO';
                 } else if (rawStatus.includes('transit') || rawStatus.includes('destino') || rawStatus.includes('reparto') || rawStatus.includes('redestin') || rawStatus.includes('ruta') || rawStatus.includes('camino') || rawStatus.includes('disponible para retiro')) {
                   gStatus = 'EN TRÁNSITO';
@@ -16930,7 +16945,7 @@ async function renderAdminOrders() {
                   gStatus = 'SIN MOVIMIENTO';
                 }
               } else if (s.source_table === 'optiroute_orders') {
-                if (rawStatus.includes('deliver') || rawStatus.includes('entregad')) {
+                if (window.isPositiveDeliveredStatus(rawStatus)) {
                   gStatus = 'ENTREGADO';
                 } else if (rawStatus === 'skipped' || rawStatus === 'reviewing' || rawStatus === 'scheduled') {
                   gStatus = 'SIN MOVIMIENTO';
@@ -16942,11 +16957,11 @@ async function renderAdminOrders() {
               } else if (s.source_table === 'enviame_shipments') {
                 if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto') {
                   gStatus = 'DEVOLUCIÓN';
-                } else if (rawStatus.includes('entregad') || rawStatus.includes('delivered')) {
+                } else if (window.isPositiveDeliveredStatus(rawStatus)) {
                   gStatus = 'ENTREGADO';
                 } else if (rawStatus.includes('rechazado por courier')) {
                   gStatus = 'SIN MOVIMIENTO';
-                } else if (rawStatus.includes('requiere solucion') || rawStatus.includes('requiere solución') || rawStatus.includes('pendiente - requiere') || rawStatus.includes('retenid') || rawStatus.includes('excepcion') || rawStatus.includes('excepción') || rawStatus.includes('siniestr') || rawStatus.includes('fallid') || rawStatus.includes('cancel') || (rawStatus.includes('rechazad') && !rawStatus.includes('rechazado por courier'))) {
+                } else if (window.isNegativeDeliveryAlertStatus(rawStatus) || rawStatus.includes('cancel') || (rawStatus.includes('rechazad') && !rawStatus.includes('rechazado por courier'))) {
                   gStatus = 'ALERTA';
                 } else if (rawStatus.includes('reparto') || rawStatus.includes('tránsito') || rawStatus.includes('transito') || rawStatus.includes('planta') || rawStatus.includes('ruta') || rawStatus.includes('camino') || rawStatus.includes('admitid') || rawStatus.includes('disponible para retiro') || (rawStatus.includes('retirado por courier') && !rawStatus.includes('no retirado')) || rawStatus.includes('cambio de direcci') || rawStatus.includes('cambió de direcci')) {
                   gStatus = 'EN TRÁNSITO';
@@ -16956,7 +16971,7 @@ async function renderAdminOrders() {
               }
             }
             if (gStatus === 'DESPACHADO') {
-              gStatus = (rawStatus.includes('entregad') || rawStatus.includes('delivered')) ? 'ENTREGADO' : 'EN TRÁNSITO';
+              gStatus = window.isPositiveDeliveredStatus(rawStatus) ? 'ENTREGADO' : 'EN TRÁNSITO';
             }
             return (gStatus === 'ENTREGADO' ? 3 : (gStatus === 'EN TRÁNSITO' || gStatus === 'ALERTA' || gStatus === 'DEVOLUCIÓN') ? 2 : 1);
           };
@@ -17035,17 +17050,17 @@ async function renderAdminOrders() {
         globStatus = 'SIN MOVIMIENTO';
       }
       const rawStatus = statusText.toLowerCase().trim();
-      if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto') {
+      if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto' || rawStatus.includes('return_delivered')) {
         globStatus = 'DEVOLUCIÓN';
       } else if (rawStatus.includes('rechazado por courier')) {
         globStatus = 'SIN MOVIMIENTO';
-      } else if (rawStatus.includes('requiere solucion') || rawStatus.includes('requiere solución') || rawStatus.includes('pendiente - requiere') || rawStatus.includes('retenid')) {
+      } else if (window.isNegativeDeliveryAlertStatus(rawStatus)) {
         globStatus = 'ALERTA';
       } else if (rawStatus.includes('retirado por courier') && !rawStatus.includes('no retirado')) {
         globStatus = 'EN TRÁNSITO';
       } else if (!globStatus || globStatus === 'SIN MOVIMIENTO' || globStatus === 'DESPACHADO') {
         if (shipment.source_table === 'lightdata_envios') {
-          if (rawStatus.includes('entregado') || rawStatus.includes('entregada') || rawStatus.includes('delivered')) {
+          if (window.isPositiveDeliveredStatus(rawStatus)) {
             globStatus = 'ENTREGADO';
           } else if (rawStatus.includes('camino') || rawStatus.includes('planta') || rawStatus.includes('recepcionado') || rawStatus.includes('procesamiento') || rawStatus.includes('clasificado') || rawStatus.includes('nadie') || rawStatus.includes('reparto') || rawStatus.includes('tránsito') || rawStatus.includes('transito') || rawStatus.includes('ruta') || /^-?\d+\.\d+$/.test(rawStatus)) {
             globStatus = 'EN TRÁNSITO';
@@ -17055,7 +17070,7 @@ async function renderAdminOrders() {
             globStatus = 'SIN MOVIMIENTO';
           }
         } else if (shipment.source_table === 'bluex_envios') {
-          if (rawStatus.includes('delivered') || rawStatus.includes('entregad')) {
+          if (window.isPositiveDeliveredStatus(rawStatus)) {
             globStatus = 'ENTREGADO';
           } else if (rawStatus.includes('transit') || rawStatus.includes('delivery') || rawStatus.includes('camino') || rawStatus.includes('reparto') || rawStatus.includes('ruta') || rawStatus.includes('pickup') || rawStatus.includes('admitid') || rawStatus.includes('disponible para retiro')) {
             globStatus = 'EN TRÁNSITO';
@@ -17065,7 +17080,7 @@ async function renderAdminOrders() {
             globStatus = 'SIN MOVIMIENTO';
           }
         } else if (shipment.source_table === 'starken_envios') {
-          if (rawStatus.includes('entregad') || rawStatus.includes('delivered')) {
+          if (window.isPositiveDeliveredStatus(rawStatus)) {
             globStatus = 'ENTREGADO';
           } else if (rawStatus.includes('transit') || rawStatus.includes('destino') || rawStatus.includes('reparto') || rawStatus.includes('redestin') || rawStatus.includes('ruta') || rawStatus.includes('camino') || rawStatus.includes('disponible para retiro')) {
             globStatus = 'EN TRÁNSITO';
@@ -17075,7 +17090,7 @@ async function renderAdminOrders() {
             globStatus = 'SIN MOVIMIENTO';
           }
         } else if (shipment.source_table === 'optiroute_orders') {
-          if (rawStatus.includes('deliver') || rawStatus.includes('entregad')) {
+          if (window.isPositiveDeliveredStatus(rawStatus)) {
             globStatus = 'ENTREGADO';
           } else if (rawStatus === 'skipped' || rawStatus === 'reviewing' || rawStatus === 'scheduled') {
             globStatus = 'SIN MOVIMIENTO';
@@ -17087,11 +17102,11 @@ async function renderAdminOrders() {
         } else if (shipment.source_table === 'enviame_shipments') {
           if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto') {
             globStatus = 'DEVOLUCIÓN';
-          } else if (rawStatus.includes('entregad') || rawStatus.includes('delivered')) {
+          } else if (window.isPositiveDeliveredStatus(rawStatus)) {
             globStatus = 'ENTREGADO';
           } else if (rawStatus.includes('rechazado por courier')) {
             globStatus = 'SIN MOVIMIENTO';
-          } else if (rawStatus.includes('requiere solucion') || rawStatus.includes('requiere solución') || rawStatus.includes('pendiente - requiere') || rawStatus.includes('retenid') || rawStatus.includes('excepcion') || rawStatus.includes('excepción') || rawStatus.includes('siniestr') || rawStatus.includes('fallid') || rawStatus.includes('cancel') || (rawStatus.includes('rechazad') && !rawStatus.includes('rechazado por courier'))) {
+          } else if (window.isNegativeDeliveryAlertStatus(rawStatus) || rawStatus.includes('cancel') || (rawStatus.includes('rechazad') && !rawStatus.includes('rechazado por courier'))) {
             globStatus = 'ALERTA';
           } else if (rawStatus.includes('reparto') || rawStatus.includes('tránsito') || rawStatus.includes('transito') || rawStatus.includes('planta') || rawStatus.includes('ruta') || rawStatus.includes('camino') || rawStatus.includes('admitid') || rawStatus.includes('disponible para retiro') || (rawStatus.includes('retirado por courier') && !rawStatus.includes('no retirado')) || rawStatus.includes('cambio de direcci') || rawStatus.includes('cambió de direcci')) {
             globStatus = 'EN TRÁNSITO';
@@ -17101,7 +17116,7 @@ async function renderAdminOrders() {
         }
       }
       if (globStatus === 'DESPACHADO') {
-        globStatus = (rawStatus.includes('entregad') || rawStatus.includes('delivered')) ? 'ENTREGADO' : 'EN TRÁNSITO';
+        globStatus = window.isPositiveDeliveredStatus(rawStatus) ? 'ENTREGADO' : 'EN TRÁNSITO';
       }
       if (!globStatus) globStatus = 'SIN MOVIMIENTO';
       if (isReturned) globStatus = 'DEVOLUCIÓN';
@@ -18250,24 +18265,46 @@ async function renderAdminOrders() {
       ];
       const slaStatusKeys = new Set(slaStatusTags.map(t => t.key));
 
+      const slaCutoffDate = new Date();
+      slaCutoffDate.setHours(0, 0, 0, 0);
+      slaCutoffDate.setDate(slaCutoffDate.getDate() - 7);
+      const slaCutoffMs = slaCutoffDate.getTime();
+
+      const parseSlaTagTimestamp = (tagKey) => {
+        const m = String(tagKey || '').match(/^SLA:\s*(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})(?:\s+(\d{1,2}):(\d{2}))?/i);
+        if (!m) return null;
+        const dd = parseInt(m[1], 10);
+        const mm = parseInt(m[2], 10) - 1;
+        let yyyy = parseInt(m[3], 10);
+        if (yyyy < 100) yyyy += 2000;
+        const hh = m[4] !== undefined ? parseInt(m[4], 10) : 23;
+        const min = m[5] !== undefined ? parseInt(m[5], 10) : 59;
+        const dt = new Date(yyyy, mm, dd, hh, min, 0, 0);
+        return isNaN(dt.getTime()) ? null : dt.getTime();
+      };
+
       const slaTags = [];
       const deliveryTypeTags = [];
       const optirouteRouteTags = [];
-      const customPlatformTags = [];
       tagCounts.forEach((count, tagKey) => {
         if (tagKey.startsWith('SLA:')) {
           if (!slaStatusKeys.has(tagKey)) {
-            slaTags.push({ key: tagKey, label: tagKey, icon: '⏰' });
+            const ts = parseSlaTagTimestamp(tagKey);
+            if (ts === null || ts >= slaCutoffMs) {
+              slaTags.push({ key: tagKey, label: tagKey, icon: '⏰', _ts: ts });
+            }
           }
         } else if (tagKey.startsWith('ENTREGA:')) {
           deliveryTypeTags.push({ key: tagKey, label: tagKey.replace(/^ENTREGA:\s*/, ''), icon: '🚚' });
         } else if (tagKey.startsWith('Ruta Optiroute:')) {
           optirouteRouteTags.push({ key: tagKey, label: tagKey.replace(/^Ruta Optiroute:\s*/, ''), icon: '🗺️' });
-        } else if (!knownKeys.has(tagKey) && !tagKey.startsWith('Picker:')) {
-          customPlatformTags.push({ key: tagKey, label: tagKey, icon: '🏷️' });
         }
       });
-      slaTags.sort((a, b) => a.key.localeCompare(b.key));
+      slaTags.sort((a, b) => {
+        const ta = a._ts !== null ? a._ts : Number.MAX_SAFE_INTEGER;
+        const tb = b._ts !== null ? b._ts : Number.MAX_SAFE_INTEGER;
+        return ta !== tb ? ta - tb : a.key.localeCompare(b.key);
+      });
       deliveryTypeTags.sort((a, b) => a.label.localeCompare(b.label));
       optirouteRouteTags.sort((a, b) => a.label.localeCompare(b.label));
 
@@ -18291,7 +18328,7 @@ async function renderAdminOrders() {
       }
       const allSlaTags = [...slaStatusTags, ...slaTags];
       if (allSlaTags.some(item => (tagCounts.get(item.key) || 0) > 0)) {
-        html += buildOptgroup('Compromiso SLA (Marketplaces)', allSlaTags);
+        html += buildOptgroup('Compromiso SLA (Marketplaces · últimos 7 días)', allSlaTags);
       }
       html += buildOptgroup('Etiquetas del Pedido', orderPillTags);
       html += buildOptgroup('Solicitudes de Picking', pickingRequestTags);
@@ -18300,14 +18337,19 @@ async function renderAdminOrders() {
       html += buildOptgroup('Estado Picker', pickerTags);
       html += buildOptgroup('Estado de Pago', paymentTags);
       html += buildOptgroup('Otros Estados', otherKnownTags);
-      if (customPlatformTags.length > 0) {
-        html += buildOptgroup('Tags de Tienda / Plataforma', customPlatformTags);
-      }
 
       select.innerHTML = html;
       if (currentVal) {
         const hasCurrentOpt = Array.from(select.options).some(opt => opt.value === currentVal);
-        select.value = hasCurrentOpt ? currentVal : '';
+        if (!hasCurrentOpt && (tagCounts.get(currentVal) || 0) > 0) {
+          const opt = document.createElement('option');
+          opt.value = currentVal;
+          opt.textContent = `🏷️ ${currentVal} (${tagCounts.get(currentVal)})`;
+          select.appendChild(opt);
+          select.value = currentVal;
+        } else {
+          select.value = hasCurrentOpt ? currentVal : '';
+        }
       }
     };
 
@@ -22079,19 +22121,19 @@ window.applyWmsFiltersAndRender = function() {
           globStatus = 'SIN MOVIMIENTO';
         }
         const rawStatusLower = statusText.toLowerCase().trim();
-        if (rawStatusLower.includes('devolucion') || rawStatusLower.includes('devolución') || rawStatusLower === 'devuelto') {
+        if (rawStatusLower.includes('devolucion') || rawStatusLower.includes('devolución') || rawStatusLower === 'devuelto' || rawStatusLower.includes('return_delivered')) {
           globStatus = 'DEVOLUCIÓN';
         } else if (rawStatusLower.includes('rechazado por courier')) {
           globStatus = 'SIN MOVIMIENTO';
-        } else if (rawStatusLower.includes('entregad') || rawStatusLower.includes('delivered')) {
-          globStatus = 'ENTREGADO';
-        } else if (rawStatusLower.includes('requiere solucion') || rawStatusLower.includes('requiere solución') || rawStatusLower.includes('pendiente - requiere') || rawStatusLower.includes('retenid')) {
+        } else if (window.isNegativeDeliveryAlertStatus(rawStatusLower)) {
           globStatus = 'ALERTA';
+        } else if (window.isPositiveDeliveredStatus(rawStatusLower)) {
+          globStatus = 'ENTREGADO';
         } else if (rawStatusLower.includes('retirado por courier') && !rawStatusLower.includes('no retirado')) {
           globStatus = 'EN TRÁNSITO';
         } else if (!globStatus || globStatus === 'SIN MOVIMIENTO' || globStatus === 'DESPACHADO') {
           if (shipment.source_table === 'lightdata_envios') {
-            if (rawStatusLower.includes('entregado') || rawStatusLower.includes('entregada') || rawStatusLower.includes('delivered')) {
+            if (window.isPositiveDeliveredStatus(rawStatusLower)) {
               globStatus = 'ENTREGADO';
             } else if (rawStatusLower.includes('camino') || rawStatusLower.includes('planta') || rawStatusLower.includes('recepcionado') || rawStatusLower.includes('procesamiento') || rawStatusLower.includes('clasificado') || rawStatusLower.includes('nadie') || rawStatusLower.includes('reparto') || rawStatusLower.includes('tránsito') || rawStatusLower.includes('transito') || rawStatusLower.includes('ruta') || /^-?\d+\.\d+$/.test(rawStatusLower)) {
               globStatus = 'EN TRÁNSITO';
@@ -22101,7 +22143,7 @@ window.applyWmsFiltersAndRender = function() {
               globStatus = 'SIN MOVIMIENTO';
             }
           } else if (shipment.source_table === 'bluex_envios') {
-            if (rawStatusLower.includes('delivered') || rawStatusLower.includes('entregad')) {
+            if (window.isPositiveDeliveredStatus(rawStatusLower)) {
               globStatus = 'ENTREGADO';
             } else if (rawStatusLower.includes('transit') || rawStatusLower.includes('delivery') || rawStatusLower.includes('camino') || rawStatusLower.includes('reparto') || rawStatusLower.includes('ruta') || rawStatusLower.includes('pickup') || rawStatusLower.includes('admitid') || rawStatusLower.includes('disponible para retiro')) {
               globStatus = 'EN TRÁNSITO';
@@ -22111,7 +22153,7 @@ window.applyWmsFiltersAndRender = function() {
               globStatus = 'SIN MOVIMIENTO';
             }
           } else if (shipment.source_table === 'starken_envios') {
-            if (rawStatusLower.includes('entregad') || rawStatusLower.includes('delivered')) {
+            if (window.isPositiveDeliveredStatus(rawStatusLower)) {
               globStatus = 'ENTREGADO';
             } else if (rawStatusLower.includes('transit') || rawStatusLower.includes('destino') || rawStatusLower.includes('reparto') || rawStatusLower.includes('redestin') || rawStatusLower.includes('ruta') || rawStatusLower.includes('camino') || rawStatusLower.includes('disponible para retiro')) {
               globStatus = 'EN TRÁNSITO';
@@ -22121,7 +22163,7 @@ window.applyWmsFiltersAndRender = function() {
               globStatus = 'SIN MOVIMIENTO';
             }
           } else if (shipment.source_table === 'optiroute_orders') {
-            if (rawStatusLower.includes('deliver') || rawStatusLower.includes('entregad')) {
+            if (window.isPositiveDeliveredStatus(rawStatusLower)) {
               globStatus = 'ENTREGADO';
             } else if (rawStatusLower === 'skipped' || rawStatusLower === 'reviewing' || rawStatusLower === 'scheduled') {
               globStatus = 'SIN MOVIMIENTO';
@@ -22133,11 +22175,11 @@ window.applyWmsFiltersAndRender = function() {
           } else if (shipment.source_table === 'enviame_shipments') {
             if (rawStatusLower.includes('devolucion') || rawStatusLower.includes('devolución') || rawStatusLower === 'devuelto') {
               globStatus = 'DEVOLUCIÓN';
-            } else if (rawStatusLower.includes('entregad') || rawStatusLower.includes('delivered')) {
+            } else if (window.isPositiveDeliveredStatus(rawStatusLower)) {
               globStatus = 'ENTREGADO';
             } else if (rawStatusLower.includes('rechazado por courier')) {
               globStatus = 'SIN MOVIMIENTO';
-            } else if (rawStatusLower.includes('requiere solucion') || rawStatusLower.includes('requiere solución') || rawStatusLower.includes('pendiente - requiere') || rawStatusLower.includes('retenid') || rawStatusLower.includes('excepcion') || rawStatusLower.includes('excepción') || rawStatusLower.includes('siniestr') || rawStatusLower.includes('fallid') || rawStatusLower.includes('cancel') || (rawStatusLower.includes('rechazad') && !rawStatusLower.includes('rechazado por courier'))) {
+            } else if (window.isNegativeDeliveryAlertStatus(rawStatusLower) || rawStatusLower.includes('cancel') || (rawStatusLower.includes('rechazad') && !rawStatusLower.includes('rechazado por courier'))) {
               globStatus = 'ALERTA';
             } else if (rawStatusLower.includes('reparto') || rawStatusLower.includes('tránsito') || rawStatusLower.includes('transito') || rawStatusLower.includes('planta') || rawStatusLower.includes('ruta') || rawStatusLower.includes('camino') || rawStatusLower.includes('admitid') || rawStatusLower.includes('disponible para retiro') || (rawStatusLower.includes('retirado por courier') && !rawStatusLower.includes('no retirado')) || rawStatusLower.includes('cambio de direcci') || rawStatusLower.includes('cambió de direcci')) {
               globStatus = 'EN TRÁNSITO';
@@ -22147,7 +22189,7 @@ window.applyWmsFiltersAndRender = function() {
           }
         }
         if (globStatus === 'DESPACHADO') {
-          globStatus = (rawStatusLower.includes('entregad') || rawStatusLower.includes('delivered')) ? 'ENTREGADO' : 'EN TRÁNSITO';
+          globStatus = window.isPositiveDeliveredStatus(rawStatusLower) ? 'ENTREGADO' : 'EN TRÁNSITO';
         }
         if (!globStatus) globStatus = 'SIN MOVIMIENTO';
 
@@ -22320,19 +22362,19 @@ window.applyWmsFiltersAndRender = function() {
         globStatus = 'SIN MOVIMIENTO';
       }
       const rawStatusLower = statusText.toLowerCase().trim();
-      if (rawStatusLower.includes('devolucion') || rawStatusLower.includes('devolución') || rawStatusLower === 'devuelto') {
+      if (rawStatusLower.includes('devolucion') || rawStatusLower.includes('devolución') || rawStatusLower === 'devuelto' || rawStatusLower.includes('return_delivered')) {
         globStatus = 'DEVOLUCIÓN';
       } else if (rawStatusLower.includes('rechazado por courier')) {
         globStatus = 'SIN MOVIMIENTO';
-      } else if (rawStatusLower.includes('entregad') || rawStatusLower.includes('delivered')) {
-        globStatus = 'ENTREGADO';
-      } else if (rawStatusLower.includes('requiere solucion') || rawStatusLower.includes('requiere solución') || rawStatusLower.includes('pendiente - requiere') || rawStatusLower.includes('retenid')) {
+      } else if (window.isNegativeDeliveryAlertStatus(rawStatusLower)) {
         globStatus = 'ALERTA';
+      } else if (window.isPositiveDeliveredStatus(rawStatusLower)) {
+        globStatus = 'ENTREGADO';
       } else if (rawStatusLower.includes('retirado por courier') && !rawStatusLower.includes('no retirado')) {
         globStatus = 'EN TRÁNSITO';
       } else if (!globStatus || globStatus === 'SIN MOVIMIENTO' || globStatus === 'DESPACHADO') {
         if (shipment.source_table === 'lightdata_envios') {
-          if (rawStatusLower.includes('entregado') || rawStatusLower.includes('entregada') || rawStatusLower.includes('delivered')) {
+          if (window.isPositiveDeliveredStatus(rawStatusLower)) {
             globStatus = 'ENTREGADO';
           } else if (rawStatusLower.includes('camino') || rawStatusLower.includes('planta') || rawStatusLower.includes('recepcionado') || rawStatusLower.includes('procesamiento') || rawStatusLower.includes('clasificado') || rawStatusLower.includes('nadie') || rawStatusLower.includes('reparto') || rawStatusLower.includes('tránsito') || rawStatusLower.includes('transito') || rawStatusLower.includes('ruta') || /^-?\d+\.\d+$/.test(rawStatusLower)) {
             globStatus = 'EN TRÁNSITO';
@@ -22342,7 +22384,7 @@ window.applyWmsFiltersAndRender = function() {
             globStatus = 'SIN MOVIMIENTO';
           }
         } else if (shipment.source_table === 'bluex_envios') {
-          if (rawStatusLower.includes('delivered') || rawStatusLower.includes('entregad')) {
+          if (window.isPositiveDeliveredStatus(rawStatusLower)) {
             globStatus = 'ENTREGADO';
           } else if (rawStatusLower.includes('transit') || rawStatusLower.includes('delivery') || rawStatusLower.includes('camino') || rawStatusLower.includes('reparto') || rawStatusLower.includes('ruta') || rawStatusLower.includes('pickup') || rawStatusLower.includes('admitid') || rawStatusLower.includes('disponible para retiro')) {
             globStatus = 'EN TRÁNSITO';
@@ -22352,7 +22394,7 @@ window.applyWmsFiltersAndRender = function() {
             globStatus = 'SIN MOVIMIENTO';
           }
         } else if (shipment.source_table === 'starken_envios') {
-          if (rawStatusLower.includes('entregad') || rawStatusLower.includes('delivered')) {
+          if (window.isPositiveDeliveredStatus(rawStatusLower)) {
             globStatus = 'ENTREGADO';
           } else if (rawStatusLower.includes('transit') || rawStatusLower.includes('destino') || rawStatusLower.includes('reparto') || rawStatusLower.includes('redestin') || rawStatusLower.includes('ruta') || rawStatusLower.includes('camino') || rawStatusLower.includes('disponible para retiro')) {
             globStatus = 'EN TRÁNSITO';
@@ -22362,7 +22404,7 @@ window.applyWmsFiltersAndRender = function() {
             globStatus = 'SIN MOVIMIENTO';
           }
         } else if (shipment.source_table === 'optiroute_orders') {
-          if (rawStatusLower.includes('deliver') || rawStatusLower.includes('entregad')) {
+          if (window.isPositiveDeliveredStatus(rawStatusLower)) {
             globStatus = 'ENTREGADO';
           } else if (rawStatusLower === 'skipped' || rawStatusLower === 'reviewing' || rawStatusLower === 'scheduled') {
             globStatus = 'SIN MOVIMIENTO';
@@ -22374,11 +22416,11 @@ window.applyWmsFiltersAndRender = function() {
         } else if (shipment.source_table === 'enviame_shipments') {
           if (rawStatusLower.includes('devolucion') || rawStatusLower.includes('devolución') || rawStatusLower === 'devuelto') {
             globStatus = 'DEVOLUCIÓN';
-          } else if (rawStatusLower.includes('entregad') || rawStatusLower.includes('delivered')) {
+          } else if (window.isPositiveDeliveredStatus(rawStatusLower)) {
             globStatus = 'ENTREGADO';
           } else if (rawStatusLower.includes('rechazado por courier')) {
             globStatus = 'SIN MOVIMIENTO';
-          } else if (rawStatusLower.includes('requiere solucion') || rawStatusLower.includes('requiere solución') || rawStatusLower.includes('pendiente - requiere') || rawStatusLower.includes('retenid') || rawStatusLower.includes('excepcion') || rawStatusLower.includes('excepción') || rawStatusLower.includes('siniestr') || rawStatusLower.includes('fallid') || rawStatusLower.includes('cancel') || (rawStatusLower.includes('rechazad') && !rawStatusLower.includes('rechazado por courier'))) {
+          } else if (window.isNegativeDeliveryAlertStatus(rawStatusLower) || rawStatusLower.includes('cancel') || (rawStatusLower.includes('rechazad') && !rawStatusLower.includes('rechazado por courier'))) {
             globStatus = 'ALERTA';
           } else if (rawStatusLower.includes('reparto') || rawStatusLower.includes('tránsito') || rawStatusLower.includes('transito') || rawStatusLower.includes('planta') || rawStatusLower.includes('ruta') || rawStatusLower.includes('camino') || rawStatusLower.includes('admitid') || rawStatusLower.includes('disponible para retiro') || (rawStatusLower.includes('retirado por courier') && !rawStatusLower.includes('no retirado')) || rawStatusLower.includes('cambio de direcci') || rawStatusLower.includes('cambió de direcci')) {
             globStatus = 'EN TRÁNSITO';
@@ -22388,7 +22430,7 @@ window.applyWmsFiltersAndRender = function() {
         }
       }
       if (globStatus === 'DESPACHADO') {
-        globStatus = (rawStatusLower.includes('entregad') || rawStatusLower.includes('delivered')) ? 'ENTREGADO' : 'EN TRÁNSITO';
+        globStatus = window.isPositiveDeliveredStatus(rawStatusLower) ? 'ENTREGADO' : 'EN TRÁNSITO';
       }
       if (!globStatus) globStatus = 'SIN MOVIMIENTO';
 
@@ -22500,19 +22542,19 @@ window.applyWmsFiltersAndRender = function() {
         }
 
         const rawLower = String(cStatusText).toLowerCase().trim();
-        if (rawLower.includes('devolucion') || rawLower.includes('devolución') || rawLower === 'devuelto') {
+        if (rawLower.includes('devolucion') || rawLower.includes('devolución') || rawLower === 'devuelto' || rawLower.includes('return_delivered')) {
           cGlobStatus = 'DEVOLUCIÓN';
         } else if (rawLower.includes('rechazado por courier')) {
           cGlobStatus = 'SIN MOVIMIENTO';
-        } else if (rawLower.includes('entregad') || rawLower.includes('delivered')) {
-          cGlobStatus = 'ENTREGADO';
-        } else if (rawLower.includes('requiere solucion') || rawLower.includes('requiere solución') || rawLower.includes('pendiente - requiere') || rawLower.includes('retenid')) {
+        } else if (window.isNegativeDeliveryAlertStatus(rawLower)) {
           cGlobStatus = 'ALERTA';
+        } else if (window.isPositiveDeliveredStatus(rawLower)) {
+          cGlobStatus = 'ENTREGADO';
         } else if (rawLower.includes('retirado por courier') && !rawLower.includes('no retirado')) {
           cGlobStatus = 'EN TRÁNSITO';
         } else if (!cGlobStatus || cGlobStatus === 'SIN MOVIMIENTO' || cGlobStatus === 'DESPACHADO') {
           if (shipment.source_table === 'lightdata_envios') {
-            if (rawLower.includes('entregado') || rawLower.includes('entregada') || rawLower.includes('delivered')) {
+            if (window.isPositiveDeliveredStatus(rawLower)) {
               cGlobStatus = 'ENTREGADO';
             } else if (rawLower.includes('camino') || rawLower.includes('planta') || rawLower.includes('recepcionado') || rawLower.includes('procesamiento') || rawLower.includes('clasificado') || rawLower.includes('nadie') || rawLower.includes('reparto') || rawLower.includes('tránsito') || rawLower.includes('transito') || rawLower.includes('ruta') || /^-?\d+\.\d+$/.test(rawLower)) {
               cGlobStatus = 'EN TRÁNSITO';
@@ -22522,7 +22564,7 @@ window.applyWmsFiltersAndRender = function() {
               cGlobStatus = 'SIN MOVIMIENTO';
             }
           } else if (shipment.source_table === 'bluex_envios') {
-            if (rawLower.includes('delivered') || rawLower.includes('entregad')) {
+            if (window.isPositiveDeliveredStatus(rawLower)) {
               cGlobStatus = 'ENTREGADO';
             } else if (rawLower.includes('transit') || rawLower.includes('delivery') || rawLower.includes('camino') || rawLower.includes('reparto') || rawLower.includes('ruta') || rawLower.includes('pickup') || rawLower.includes('admitid') || rawLower.includes('disponible para retiro')) {
               cGlobStatus = 'EN TRÁNSITO';
@@ -22530,7 +22572,7 @@ window.applyWmsFiltersAndRender = function() {
               cGlobStatus = 'ALERTA';
             }
           } else if (shipment.source_table === 'starken_envios') {
-            if (rawLower.includes('entregad') || rawLower.includes('delivered')) {
+            if (window.isPositiveDeliveredStatus(rawLower)) {
               cGlobStatus = 'ENTREGADO';
             } else if (rawLower.includes('transit') || rawLower.includes('destino') || rawLower.includes('reparto') || rawLower.includes('redestin') || rawLower.includes('ruta') || rawLower.includes('camino') || rawLower.includes('disponible para retiro')) {
               cGlobStatus = 'EN TRÁNSITO';
@@ -22538,7 +22580,7 @@ window.applyWmsFiltersAndRender = function() {
               cGlobStatus = 'ALERTA';
             }
           } else if (shipment.source_table === 'optiroute_orders') {
-            if (rawLower.includes('deliver') || rawLower.includes('entregad')) {
+            if (window.isPositiveDeliveredStatus(rawLower)) {
               cGlobStatus = 'ENTREGADO';
             } else if (rawLower.includes('route') || rawLower.includes('ruta') || rawLower.includes('camino') || rawLower === 'onroute' || rawLower === 'ongoing' || rawLower === 'arrived') {
               cGlobStatus = 'EN TRÁNSITO';
@@ -22548,11 +22590,11 @@ window.applyWmsFiltersAndRender = function() {
           } else if (shipment.source_table === 'enviame_shipments') {
             if (rawLower.includes('devolucion') || rawLower.includes('devolución') || rawLower === 'devuelto') {
               cGlobStatus = 'DEVOLUCIÓN';
-            } else if (rawLower.includes('entregad') || rawLower.includes('delivered')) {
+            } else if (window.isPositiveDeliveredStatus(rawLower)) {
               cGlobStatus = 'ENTREGADO';
             } else if (rawLower.includes('rechazado por courier')) {
               cGlobStatus = 'SIN MOVIMIENTO';
-            } else if (rawLower.includes('requiere solucion') || rawLower.includes('requiere solución') || rawLower.includes('pendiente - requiere') || rawLower.includes('retenid') || rawLower.includes('excepcion') || rawLower.includes('excepción') || rawLower.includes('siniestr') || rawLower.includes('fallid') || rawLower.includes('cancel') || (rawLower.includes('rechazad') && !rawLower.includes('rechazado por courier'))) {
+            } else if (window.isNegativeDeliveryAlertStatus(rawLower) || rawLower.includes('cancel') || (rawLower.includes('rechazad') && !rawLower.includes('rechazado por courier'))) {
               cGlobStatus = 'ALERTA';
             } else if (rawLower.includes('reparto') || rawLower.includes('tránsito') || rawLower.includes('transito') || rawLower.includes('planta') || rawLower.includes('ruta') || rawLower.includes('camino') || rawLower.includes('admitid') || rawLower.includes('disponible para retiro') || (rawLower.includes('retirado por courier') && !rawLower.includes('no retirado')) || rawLower.includes('cambio de direcci') || rawLower.includes('cambió de direcci')) {
               cGlobStatus = 'EN TRÁNSITO';
@@ -22568,12 +22610,12 @@ window.applyWmsFiltersAndRender = function() {
         if (ldStatus) {
           cStatusText = ldStatus;
           const ldLower = String(ldStatus).toLowerCase().trim();
-          if (ldLower.includes('entregado') || ldLower.includes('entregada') || ldLower.includes('delivered')) {
+          if (window.isNegativeDeliveryAlertStatus(ldLower) || ldLower === 'cancelado') {
+            cGlobStatus = 'ALERTA';
+          } else if (window.isPositiveDeliveredStatus(ldLower)) {
             cGlobStatus = 'ENTREGADO';
           } else if (ldLower.includes('camino') || ldLower.includes('planta') || ldLower.includes('recepcionado') || ldLower.includes('procesamiento') || ldLower.includes('clasificado') || ldLower.includes('nadie') || ldLower.includes('reparto') || ldLower.includes('tránsito') || ldLower.includes('transito') || ldLower.includes('ruta')) {
             cGlobStatus = 'EN TRÁNSITO';
-          } else if (ldLower === 'cancelado' || ldLower.includes('no entregad')) {
-            cGlobStatus = 'ALERTA';
           } else {
             cGlobStatus = 'SIN MOVIMIENTO';
           }
@@ -22581,7 +22623,7 @@ window.applyWmsFiltersAndRender = function() {
       }
 
       if (cGlobStatus === 'DESPACHADO') {
-        cGlobStatus = (String(cStatusText).toLowerCase().includes('entregad') || String(cStatusText).toLowerCase().includes('delivered')) ? 'ENTREGADO' : 'EN TRÁNSITO';
+        cGlobStatus = window.isPositiveDeliveredStatus(cStatusText) ? 'ENTREGADO' : 'EN TRÁNSITO';
       }
       if (!cGlobStatus) cGlobStatus = 'SIN MOVIMIENTO';
       if (isReturned) cGlobStatus = 'DEVOLUCIÓN';
@@ -52907,13 +52949,15 @@ async function renderConsolidatedShipments() {
         const stLower = (s.status || '').toLowerCase().trim();
         if (stLower.includes('rechazado por courier')) {
           curGlobStatus = 'SIN MOVIMIENTO';
-        } else if (stLower.includes('requiere solucion') || stLower.includes('requiere solución') || stLower.includes('pendiente - requiere')) {
+        } else if (stLower.includes('devolucion') || stLower.includes('devolución') || stLower === 'devuelto' || stLower.includes('return_delivered')) {
+          curGlobStatus = 'DEVOLUCIÓN';
+        } else if (window.isNegativeDeliveryAlertStatus(stLower)) {
           curGlobStatus = 'ALERTA';
         } else if (stLower.includes('retirado por courier') && !stLower.includes('no retirado')) {
           curGlobStatus = 'EN TRÁNSITO';
         }
         if (curGlobStatus === 'DESPACHADO') {
-          curGlobStatus = (stLower.includes('entregad') || stLower.includes('delivered')) ? 'ENTREGADO' : 'EN TRÁNSITO';
+          curGlobStatus = window.isPositiveDeliveredStatus(stLower) ? 'ENTREGADO' : 'EN TRÁNSITO';
         }
         let badgeClass = 'badge-neutral';
         if (curGlobStatus === 'ENTREGADO') {
@@ -53468,6 +53512,10 @@ async function renderConsolidatedShipments() {
           const stLower = (s.status || '').toLowerCase().trim();
           if (stLower.includes('rechazado por courier')) {
             curGlobStatus = 'SIN MOVIMIENTO';
+          } else if (stLower.includes('devolucion') || stLower.includes('devolución') || stLower === 'devuelto' || stLower.includes('return_delivered')) {
+            curGlobStatus = 'DEVOLUCIÓN';
+          } else if (window.isNegativeDeliveryAlertStatus(stLower)) {
+            curGlobStatus = 'ALERTA';
           } else if (stLower.includes('retirado por courier') && !stLower.includes('no retirado')) {
             curGlobStatus = 'EN TRÁNSITO';
           }
@@ -53609,15 +53657,18 @@ function showShipmentDetailsModal(shipment) {
   const rawStatus = (shipment.status || '').toLowerCase();
   if (rawStatus.includes('rechazado por courier')) {
     gs = 'SIN MOVIMIENTO';
+  } else if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto' || rawStatus.includes('return_delivered')) {
+    gs = 'DEVOLUCIÓN';
+  } else if (window.isNegativeDeliveryAlertStatus(rawStatus)) {
+    gs = 'ALERTA';
   } else if (rawStatus.includes('retirado por courier') && !rawStatus.includes('no retirado')) {
     gs = 'EN TRÁNSITO';
   }
 
   const isDelivered = (gs === 'ENTREGADO') || (
     (gs === 'DESPACHADO' || !gs) && (
-      rawStatus.includes('entregado') || 
-      rawStatus.includes('delivered') || 
-      rawStatus.includes('nadie') || 
+      window.isPositiveDeliveredStatus(rawStatus) ||
+      rawStatus.includes('nadie') ||
       rawStatus.includes('exito')
     )
   );
@@ -114120,15 +114171,15 @@ window.editWmsOrderCourierAndTracking = async function(orderId) {
           if (s.source_table === 'optiroute_orders' && (rawStatus === 'skipped' || rawStatus === 'reviewing' || rawStatus === 'scheduled')) {
             gStatus = 'SIN MOVIMIENTO';
           }
-          if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto') {
+          if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto' || rawStatus.includes('return_delivered')) {
             gStatus = 'DEVOLUCIÓN';
-          } else if (rawStatus.includes('requiere solucion') || rawStatus.includes('requiere solución') || rawStatus.includes('pendiente - requiere') || rawStatus.includes('retenid')) {
+          } else if (window.isNegativeDeliveryAlertStatus(rawStatus)) {
             gStatus = 'ALERTA';
           } else if (rawStatus.includes('retirado por courier') && !rawStatus.includes('no retirado')) {
             gStatus = 'EN TRÁNSITO';
           } else if (!gStatus || gStatus === 'SIN MOVIMIENTO' || gStatus === 'DESPACHADO') {
             if (s.source_table === 'lightdata_envios') {
-              if (rawStatus.includes('entregado') || rawStatus.includes('entregada') || rawStatus.includes('delivered')) {
+              if (window.isPositiveDeliveredStatus(rawStatus)) {
                 gStatus = 'ENTREGADO';
               } else if (rawStatus.includes('camino') || rawStatus.includes('planta') || rawStatus.includes('recepcionado') || rawStatus.includes('procesamiento') || rawStatus.includes('clasificado') || rawStatus.includes('nadie') || rawStatus.includes('reparto') || rawStatus.includes('tránsito') || rawStatus.includes('transito') || rawStatus.includes('ruta') || /^-?\d+\.\d+$/.test(rawStatus)) {
                 gStatus = 'EN TRÁNSITO';
@@ -114138,7 +114189,7 @@ window.editWmsOrderCourierAndTracking = async function(orderId) {
                 gStatus = 'SIN MOVIMIENTO';
               }
             } else if (s.source_table === 'bluex_envios') {
-              if (rawStatus.includes('delivered') || rawStatus.includes('entregad')) {
+              if (window.isPositiveDeliveredStatus(rawStatus)) {
                 gStatus = 'ENTREGADO';
               } else if (rawStatus.includes('transit') || rawStatus.includes('delivery') || rawStatus.includes('camino') || rawStatus.includes('reparto') || rawStatus.includes('ruta') || rawStatus.includes('pickup') || rawStatus.includes('admitid') || rawStatus.includes('disponible para retiro')) {
                 gStatus = 'EN TRÁNSITO';
@@ -114148,7 +114199,7 @@ window.editWmsOrderCourierAndTracking = async function(orderId) {
                 gStatus = 'SIN MOVIMIENTO';
               }
             } else if (s.source_table === 'starken_envios') {
-              if (rawStatus.includes('entregad') || rawStatus.includes('delivered')) {
+              if (window.isPositiveDeliveredStatus(rawStatus)) {
                 gStatus = 'ENTREGADO';
               } else if (rawStatus.includes('transit') || rawStatus.includes('destino') || rawStatus.includes('reparto') || rawStatus.includes('redestin') || rawStatus.includes('ruta') || rawStatus.includes('camino') || rawStatus.includes('disponible para retiro')) {
                 gStatus = 'EN TRÁNSITO';
@@ -114158,7 +114209,7 @@ window.editWmsOrderCourierAndTracking = async function(orderId) {
                 gStatus = 'SIN MOVIMIENTO';
               }
             } else if (s.source_table === 'optiroute_orders') {
-              if (rawStatus.includes('deliver') || rawStatus.includes('entregad')) {
+              if (window.isPositiveDeliveredStatus(rawStatus)) {
                 gStatus = 'ENTREGADO';
               } else if (rawStatus === 'skipped' || rawStatus === 'reviewing' || rawStatus === 'scheduled') {
                 gStatus = 'SIN MOVIMIENTO';
@@ -114168,9 +114219,9 @@ window.editWmsOrderCourierAndTracking = async function(orderId) {
             } else if (s.source_table === 'enviame_shipments') {
               if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto') {
                 gStatus = 'DEVOLUCIÓN';
-              } else if (rawStatus.includes('entregad') || rawStatus.includes('delivered')) {
+              } else if (window.isPositiveDeliveredStatus(rawStatus)) {
                 gStatus = 'ENTREGADO';
-              } else if (rawStatus.includes('requiere solucion') || rawStatus.includes('requiere solución') || rawStatus.includes('pendiente - requiere') || rawStatus.includes('retenid') || rawStatus.includes('excepcion') || rawStatus.includes('excepción') || rawStatus.includes('siniestr') || rawStatus.includes('fallid') || (rawStatus.includes('rechazad') && !rawStatus.includes('rechazado por courier'))) {
+              } else if (window.isNegativeDeliveryAlertStatus(rawStatus) || (rawStatus.includes('rechazad') && !rawStatus.includes('rechazado por courier'))) {
                 gStatus = 'ALERTA';
               } else if (rawStatus.includes('reparto') || rawStatus.includes('tránsito') || rawStatus.includes('transito') || rawStatus.includes('planta') || rawStatus.includes('ruta') || rawStatus.includes('camino') || rawStatus.includes('admitid') || rawStatus.includes('disponible para retiro') || (rawStatus.includes('retirado por courier') && !rawStatus.includes('no retirado')) || rawStatus.includes('cambio de direcci') || rawStatus.includes('cambió de direcci')) {
                 gStatus = 'EN TRÁNSITO';
@@ -114180,7 +114231,7 @@ window.editWmsOrderCourierAndTracking = async function(orderId) {
             }
           }
           if (gStatus === 'DESPACHADO') {
-            gStatus = (rawStatus.includes('entregad') || rawStatus.includes('delivered')) ? 'ENTREGADO' : 'EN TRÁNSITO';
+            gStatus = window.isPositiveDeliveredStatus(rawStatus) ? 'ENTREGADO' : 'EN TRÁNSITO';
           }
           if (gStatus === 'ENTREGADO') return 4;
           if (gStatus === 'EN TRÁNSITO') return 3;
@@ -114272,17 +114323,17 @@ window.editWmsOrderCourierAndTracking = async function(orderId) {
           gStatus = 'SIN MOVIMIENTO';
         }
         const rawStatus = statusText.toLowerCase().trim();
-        if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto') {
+        if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto' || rawStatus.includes('return_delivered')) {
           gStatus = 'DEVOLUCIÓN';
         } else if (rawStatus.includes('rechazado por courier')) {
           gStatus = 'SIN MOVIMIENTO';
-        } else if (rawStatus.includes('requiere solucion') || rawStatus.includes('requiere solución') || rawStatus.includes('pendiente - requiere') || rawStatus.includes('retenid')) {
+        } else if (window.isNegativeDeliveryAlertStatus(rawStatus)) {
           gStatus = 'ALERTA';
         } else if (rawStatus.includes('retirado por courier') && !rawStatus.includes('no retirado')) {
           gStatus = 'EN TRÁNSITO';
         } else if (!gStatus || gStatus === 'SIN MOVIMIENTO' || gStatus === 'DESPACHADO') {
           if (isLd) {
-            if (rawStatus.includes('entregado') || rawStatus.includes('entregada') || rawStatus.includes('delivered')) {
+            if (window.isPositiveDeliveredStatus(rawStatus)) {
               gStatus = 'ENTREGADO';
             } else if (rawStatus.includes('camino') || rawStatus.includes('planta') || rawStatus.includes('recepcionado') || rawStatus.includes('procesamiento') || rawStatus.includes('clasificado') || rawStatus.includes('nadie') || rawStatus.includes('reparto') || rawStatus.includes('tránsito') || rawStatus.includes('transito') || rawStatus.includes('ruta') || /^-?\d+\.\d+$/.test(rawStatus)) {
               gStatus = 'EN TRÁNSITO';
@@ -114292,7 +114343,7 @@ window.editWmsOrderCourierAndTracking = async function(orderId) {
               gStatus = 'SIN MOVIMIENTO';
             }
           } else if (s.source_table === 'bluex_envios') {
-            if (rawStatus.includes('delivered') || rawStatus.includes('entregad')) {
+            if (window.isPositiveDeliveredStatus(rawStatus)) {
               gStatus = 'ENTREGADO';
             } else if (rawStatus.includes('transit') || rawStatus.includes('delivery') || rawStatus.includes('camino') || rawStatus.includes('reparto') || rawStatus.includes('ruta') || rawStatus.includes('pickup') || rawStatus.includes('admitid') || rawStatus.includes('disponible para retiro')) {
               gStatus = 'EN TRÁNSITO';
@@ -114302,7 +114353,7 @@ window.editWmsOrderCourierAndTracking = async function(orderId) {
               gStatus = 'SIN MOVIMIENTO';
             }
           } else if (s.source_table === 'starken_envios') {
-            if (rawStatus.includes('entregad') || rawStatus.includes('delivered')) {
+            if (window.isPositiveDeliveredStatus(rawStatus)) {
               gStatus = 'ENTREGADO';
             } else if (rawStatus.includes('transit') || rawStatus.includes('destino') || rawStatus.includes('reparto') || rawStatus.includes('redestin') || rawStatus.includes('ruta') || rawStatus.includes('camino') || rawStatus.includes('disponible para retiro')) {
               gStatus = 'EN TRÁNSITO';
@@ -114312,7 +114363,7 @@ window.editWmsOrderCourierAndTracking = async function(orderId) {
               gStatus = 'SIN MOVIMIENTO';
             }
           } else if (s.source_table === 'optiroute_orders') {
-            if (rawStatus.includes('deliver') || rawStatus.includes('entregad')) {
+            if (window.isPositiveDeliveredStatus(rawStatus)) {
               gStatus = 'ENTREGADO';
             } else if (rawStatus === 'skipped' || rawStatus === 'reviewing' || rawStatus === 'scheduled') {
               gStatus = 'SIN MOVIMIENTO';
@@ -114326,9 +114377,9 @@ window.editWmsOrderCourierAndTracking = async function(orderId) {
               gStatus = 'DEVOLUCIÓN';
             } else if (rawStatus.includes('rechazado por courier')) {
               gStatus = 'SIN MOVIMIENTO';
-            } else if (rawStatus.includes('entregad') || rawStatus.includes('delivered')) {
+            } else if (window.isPositiveDeliveredStatus(rawStatus)) {
               gStatus = 'ENTREGADO';
-            } else if (rawStatus.includes('requiere solucion') || rawStatus.includes('requiere solución') || rawStatus.includes('pendiente - requiere') || rawStatus.includes('retenid') || rawStatus.includes('excepcion') || rawStatus.includes('excepción') || rawStatus.includes('siniestr') || rawStatus.includes('fallid') || rawStatus.includes('cancel') || (rawStatus.includes('rechazad') && !rawStatus.includes('rechazado por courier'))) {
+            } else if (window.isNegativeDeliveryAlertStatus(rawStatus) || rawStatus.includes('cancel') || (rawStatus.includes('rechazad') && !rawStatus.includes('rechazado por courier'))) {
               gStatus = 'ALERTA';
             } else if (rawStatus.includes('reparto') || rawStatus.includes('tránsito') || rawStatus.includes('transito') || rawStatus.includes('planta') || rawStatus.includes('ruta') || rawStatus.includes('camino') || rawStatus.includes('admitid') || rawStatus.includes('disponible para retiro') || (rawStatus.includes('retirado por courier') && !rawStatus.includes('no retirado')) || rawStatus.includes('cambio de direcci') || rawStatus.includes('cambió de direcci')) {
               gStatus = 'EN TRÁNSITO';
@@ -114338,7 +114389,7 @@ window.editWmsOrderCourierAndTracking = async function(orderId) {
           }
         }
         if (gStatus === 'DESPACHADO') {
-          gStatus = (rawStatus.includes('entregad') || rawStatus.includes('delivered')) ? 'ENTREGADO' : 'EN TRÁNSITO';
+          gStatus = window.isPositiveDeliveredStatus(rawStatus) ? 'ENTREGADO' : 'EN TRÁNSITO';
         }
 
         const displayStatus = (statusText && !/^-?\d+\.\d+$/.test(statusText)) ? statusText : (gStatus || 'SIN MOVIMIENTO');
@@ -114384,17 +114435,17 @@ window.editWmsOrderCourierAndTracking = async function(orderId) {
       }
       if (!gStatus || gStatus === 'SIN MOVIMIENTO' || gStatus === 'DESPACHADO') {
         const rawStatus = statusText.toLowerCase().trim();
-        if (rawStatus.includes('entregado') || rawStatus.includes('entregada') || rawStatus.includes('delivered')) {
+        if (window.isNegativeDeliveryAlertStatus(rawStatus) || rawStatus === 'cancelado') {
+          gStatus = 'ALERTA';
+        } else if (window.isPositiveDeliveredStatus(rawStatus)) {
           gStatus = 'ENTREGADO';
         } else if (rawStatus.includes('camino') || rawStatus.includes('planta') || rawStatus.includes('recepcionado') || rawStatus.includes('procesamiento') || rawStatus.includes('clasificado') || rawStatus.includes('nadie') || rawStatus.includes('reparto') || rawStatus.includes('tránsito') || rawStatus.includes('transito') || rawStatus.includes('ruta') || /^-?\d+\.\d+$/.test(rawStatus)) {
           gStatus = 'EN TRÁNSITO';
-        } else if (rawStatus === 'cancelado') {
-          gStatus = 'ALERTA';
         }
       }
       if (gStatus === 'DESPACHADO') {
         const rawStatus = statusText.toLowerCase().trim();
-        gStatus = (rawStatus.includes('entregad') || rawStatus.includes('delivered')) ? 'ENTREGADO' : 'EN TRÁNSITO';
+        gStatus = window.isPositiveDeliveredStatus(rawStatus) ? 'ENTREGADO' : 'EN TRÁNSITO';
       }
       const displayStatus = (statusText && !/^-?\d+\.\d+$/.test(statusText)) ? statusText : (gStatus || 'EN PREPARACIÓN');
       detectedOptions.push({
@@ -114474,8 +114525,8 @@ window.editWmsOrderCourierAndTracking = async function(orderId) {
               const cleanUrl = (opt.tracking_url || '').replace(/'/g, "\\'");
               const isSelected = String(opt.tracking).trim().toUpperCase() === String(currentTracking).trim().toUpperCase();
               const stLower = String(opt.status || '').toLowerCase();
-              const isCancelledOpt = stLower.includes('cancel') || stLower.includes('elimin') || stLower.includes('anula');
-              const isDeliveredOpt = stLower.includes('entregad') || stLower.includes('deliver');
+              const isCancelledOpt = stLower.includes('cancel') || stLower.includes('elimin') || stLower.includes('anula') || window.isNegativeDeliveryAlertStatus(stLower) || stLower.includes('devoluc') || stLower.includes('devuel');
+              const isDeliveredOpt = window.isPositiveDeliveredStatus(stLower);
               const isTransitOpt = stLower.includes('tránsito') || stLower.includes('transito') || stLower.includes('camino') || stLower.includes('reparto') || stLower.includes('ruta') || stLower.includes('planta');
               const badgeBg = isCancelledOpt ? '#fee2e2' : (isDeliveredOpt ? '#d1fae5' : (isTransitOpt ? '#e0f2fe' : '#f1f5f9'));
               const badgeColor = isCancelledOpt ? '#991b1b' : (isDeliveredOpt ? '#065f46' : (isTransitOpt ? '#0369a1' : '#475569'));
@@ -114838,12 +114889,12 @@ window.editWmsOrderCourierAndTracking = async function(orderId) {
         if (existingPlatformRow?.status) {
           resolvedStatusText = existingPlatformRow.status;
           const up = String(existingPlatformRow.status).toUpperCase();
-          if ((up.includes('DELIVERED') || up.includes('ENTREGAD')) && !up.includes('NO ENTREGAD') && !up.includes('DEVUEL')) {
+          if (window.isNegativeDeliveryAlertStatus(up) || up.includes('CANCEL') || up.includes('INCIDENCIA')) {
+            resolvedForcedGlobalStatus = 'ALERTA';
+          } else if (window.isPositiveDeliveredStatus(up)) {
             resolvedForcedGlobalStatus = 'ENTREGADO';
           } else if (up.includes('TRANSIT') || up.includes('REPARTO') || up.includes('RUTA') || up.includes('OUT_FOR_DELIVERY') || up.includes('DISPONIBLE PARA RETIRO') || (up.includes('RETIRADO POR COURIER') && !up.includes('NO RETIRADO'))) {
             resolvedForcedGlobalStatus = 'EN TRÁNSITO';
-          } else if (up.includes('CANCEL') || up.includes('FAIL') || up.includes('INCIDENCIA')) {
-            resolvedForcedGlobalStatus = 'ALERTA';
           } else {
             resolvedForcedGlobalStatus = 'SIN MOVIMIENTO';
           }
@@ -114858,12 +114909,12 @@ window.editWmsOrderCourierAndTracking = async function(orderId) {
         if (existingPlatformRow?.status) {
           resolvedStatusText = existingPlatformRow.status;
           const up = String(existingPlatformRow.status).toUpperCase();
-          if ((up.includes('ENTREGAD') || up.includes('DELIVERED')) && !up.includes('NO ENTREGAD') && !up.includes('DEVUEL')) {
+          if (window.isNegativeDeliveryAlertStatus(up) || up.includes('CANCEL') || up.includes('EXCEPCION') || up.includes('SINIESTRO')) {
+            resolvedForcedGlobalStatus = 'ALERTA';
+          } else if (window.isPositiveDeliveredStatus(up)) {
             resolvedForcedGlobalStatus = 'ENTREGADO';
           } else if (up.includes('TRANSIT') || up.includes('DESTINO') || up.includes('REPARTO') || up.includes('REDESTIN') || up.includes('RUTA') || (up.includes('RETIRADO POR COURIER') && !up.includes('NO RETIRADO'))) {
             resolvedForcedGlobalStatus = 'EN TRÁNSITO';
-          } else if (up.includes('EXCEPCION') || up.includes('CANCEL') || up.includes('FAIL') || up.includes('SINIESTRO')) {
-            resolvedForcedGlobalStatus = 'ALERTA';
           } else {
             resolvedForcedGlobalStatus = 'SIN MOVIMIENTO';
           }
@@ -162327,6 +162378,7 @@ window.CARTPAPER_CORRUGATED_BOXES = [
     dimsLabel: `${b.length}×${b.width}×${b.height} cm`,
     volumeCm3: volCm3,
     volumeM3: volCm3 / 1000000,
+    volumetricWeightKg: Number((volCm3 / 4000).toFixed(2)),
     sortedSides
   };
 }).sort((a, b) => a.volumeCm3 - b.volumeCm3 || a.unitPrice - b.unitPrice);
@@ -162445,6 +162497,7 @@ window.tryPackCuboidsIntoBox3D = function(unitItems, box) {
       name: item.name,
       unitIndex: item.unitIndex,
       isEstimatedFromVol: item.isEstimatedFromVol,
+      weightKg: item.weightKg || 0,
       x: Number(chosenSpace.x.toFixed(1)),
       y: Number(chosenSpace.y.toFixed(1)),
       z: Number(chosenSpace.z.toFixed(1)),
@@ -162598,6 +162651,29 @@ window._computeOrderCartpaperBoxInternal = function(order) {
   let totalItemsVolumeCm3 = 0;
   let totalWeightKg = 0;
   let totalPhysicalUnits = 0;
+  let skusWithCatalogWeight = 0;
+  let skusWithShopifyWeight = 0;
+  let skusWithoutWeight = 0;
+
+  const normalizeWeightKg = (val) => {
+    const num = parseFloat(val) || 0;
+    if (num <= 0) return 0;
+    // Algunos productos importados guardan gramos en weight (ej. 150, 500, 1200)
+    return num > 50 ? num / 1000 : num;
+  };
+
+  // Fallback de pesos unitarios desde Shopify si algún SKU no tiene peso físico en catálogo
+  const rawShopify = order.raw_shopify_data || {};
+  const shopifyLineWeightsKg = {};
+  if (Array.isArray(rawShopify.line_items)) {
+    rawShopify.line_items.forEach(li => {
+      const skuKey = String(li.sku || '').trim().toUpperCase();
+      const grams = parseFloat(li.grams) || 0;
+      if (skuKey && grams > 0) {
+        shopifyLineWeightsKg[skuKey] = grams / 1000;
+      }
+    });
+  }
 
   groupedItemsMap.forEach(entry => {
     const p = entry.productObj || {};
@@ -162606,9 +162682,27 @@ window._computeOrderCartpaperBoxInternal = function(order) {
     const rawW = parseFloat(p.width ?? p.ancho ?? cachedDims.width) || 0;
     const rawH = parseFloat(p.height ?? p.alto ?? cachedDims.height) || 0;
     const rawVolM3 = parseFloat(p.volumen ?? cachedDims.volumen) || 0;
-    const rawWeightKg = parseFloat(p.weight ?? p.peso ?? cachedDims.weight) || 0;
+
+    let unitWeightKg = normalizeWeightKg(p.weight ?? p.peso ?? cachedDims.weight);
+    let weightSource = 'sin_dato';
+    if (unitWeightKg > 0) {
+      weightSource = 'catalogo';
+      skusWithCatalogWeight++;
+    } else {
+      const skuKey = String(entry.sku || '').trim().toUpperCase();
+      if (skuKey && shopifyLineWeightsKg[skuKey] > 0) {
+        unitWeightKg = shopifyLineWeightsKg[skuKey];
+        weightSource = 'shopify';
+        skusWithShopifyWeight++;
+      } else {
+        skusWithoutWeight++;
+      }
+    }
 
     totalPhysicalUnits += entry.quantity;
+    if (unitWeightKg > 0) {
+      totalWeightKg += unitWeightKg * entry.quantity;
+    }
 
     let l = 0, w = 0, h = 0, unitVolCm3 = 0;
     let isEstimatedFromVol = false;
@@ -162648,7 +162742,9 @@ window._computeOrderCartpaperBoxInternal = function(order) {
       width: w,
       height: h,
       rawVolM3,
-      weightKg: rawWeightKg,
+      weightKg: Number(unitWeightKg.toFixed(3)),
+      totalWeightKg: Number((unitWeightKg * entry.quantity).toFixed(3)),
+      weightSource,
       unitVolCm3,
       totalVolCm3: unitVolCm3 * entry.quantity,
       isEstimatedFromVol,
@@ -162657,7 +162753,6 @@ window._computeOrderCartpaperBoxInternal = function(order) {
 
     if (!isMissingDims) {
       totalItemsVolumeCm3 += unitVolCm3 * entry.quantity;
-      totalWeightKg += rawWeightKg * entry.quantity;
       for (let u = 1; u <= entry.quantity; u++) {
         unitItems.push({
           sku: entry.sku,
@@ -162668,12 +162763,45 @@ window._computeOrderCartpaperBoxInternal = function(order) {
           height: h,
           sortedSides,
           volumeCm3: unitVolCm3,
-          weightKg: rawWeightKg,
+          weightKg: unitWeightKg,
           isEstimatedFromVol
         });
       }
     }
   });
+
+  // Resolver fuente de peso físico (catálogo, Shopify por SKU, Shopify total o campo del pedido)
+  let physicalWeightSource = 'sin_dato';
+  if (totalWeightKg > 0) {
+    if (skusWithoutWeight > 0) {
+      physicalWeightSource = 'parcial';
+    } else if (skusWithCatalogWeight > 0) {
+      physicalWeightSource = 'catalogo';
+    } else {
+      physicalWeightSource = 'shopify';
+    }
+  } else {
+    const orderDirectWeight = normalizeWeightKg(order.weight ?? order.peso);
+    const shopifyTotalGrams = parseFloat(rawShopify.total_weight) || 0;
+    if (orderDirectWeight > 0) {
+      totalWeightKg = orderDirectWeight;
+      physicalWeightSource = 'pedido';
+    } else if (shopifyTotalGrams > 0) {
+      totalWeightKg = shopifyTotalGrams / 1000;
+      physicalWeightSource = 'shopify_pedido';
+    }
+  }
+
+  const roundedPhysicalWeightKg = Number(totalWeightKg.toFixed(2));
+  const hasPhysicalWeight = roundedPhysicalWeightKg > 0;
+  const allItemsHavePhysicalWeight = hasPhysicalWeight && physicalWeightSource !== 'parcial';
+  const weightMeta = {
+    totalWeightKg: roundedPhysicalWeightKg,
+    hasPhysicalWeight,
+    allItemsHavePhysicalWeight,
+    missingWeightSkusCount: skusWithoutWeight,
+    physicalWeightSource
+  };
 
   if (unitItems.length === 0 && missingSkus.length > 0) {
     return {
@@ -162684,7 +162812,7 @@ window._computeOrderCartpaperBoxInternal = function(order) {
       hasEstimatedFromVol: false,
       totalItemsVolumeCm3: 0,
       totalItemsVolumeM3: 0,
-      totalWeightKg: 0
+      ...weightMeta
     };
   }
 
@@ -162704,6 +162832,13 @@ window._computeOrderCartpaperBoxInternal = function(order) {
     const bestMatch = validMatches[0];
     // Siguiente alternativa con mayor holgura (ideal si lleva plástico burbuja extra)
     const paddedAlternative = validMatches.find(m => m.box.volumeCm3 > bestMatch.box.volumeCm3 * 1.18) || validMatches[1] || null;
+    const boxVolWeightKg = bestMatch.box.volumetricWeightKg ?? Number((bestMatch.box.volumeCm3 / 4000).toFixed(2));
+    const effectiveWeightKg = hasPhysicalWeight
+      ? Number(Math.max(roundedPhysicalWeightKg, boxVolWeightKg).toFixed(2))
+      : boxVolWeightKg;
+    const effectiveWeightBasis = !hasPhysicalWeight
+      ? 'volumetrico_caja'
+      : (roundedPhysicalWeightKg >= boxVolWeightKg ? 'fisico' : 'volumetrico_caja');
 
     return {
       status: missingSkus.length > 0 ? 'partial_fit' : 'single_box_fit',
@@ -162714,8 +162849,13 @@ window._computeOrderCartpaperBoxInternal = function(order) {
       paddedAlternative: paddedAlternative ? paddedAlternative.box : null,
       allCompatibleBoxes: validMatches.map(m => ({
         box: m.box,
-        occupancyPct: m.occupancyPct
+        occupancyPct: m.occupancyPct,
+        occupiedBounds: m.occupiedBounds,
+        placements: m.placements
       })),
+      boxVolumetricWeightKg: boxVolWeightKg,
+      effectiveWeightKg,
+      effectiveWeightBasis,
       missingSkus,
       itemSummaries,
       totalPhysicalUnits,
@@ -162723,7 +162863,7 @@ window._computeOrderCartpaperBoxInternal = function(order) {
       hasEstimatedFromVol,
       totalItemsVolumeCm3,
       totalItemsVolumeM3: totalItemsVolumeCm3 / 1000000,
-      totalWeightKg: Number(totalWeightKg.toFixed(2))
+      ...weightMeta
     };
   }
 
@@ -162736,10 +162876,14 @@ window._computeOrderCartpaperBoxInternal = function(order) {
   );
 
   if (oversizedItem) {
+    const itemsVolWeightKg = Number((totalItemsVolumeCm3 / 4000).toFixed(2));
     return {
       status: 'oversized_item',
       oversizedItem,
       maxStandardBox: maxBox,
+      boxVolumetricWeightKg: itemsVolWeightKg,
+      effectiveWeightKg: hasPhysicalWeight ? Number(Math.max(roundedPhysicalWeightKg, itemsVolWeightKg).toFixed(2)) : itemsVolWeightKg,
+      effectiveWeightBasis: !hasPhysicalWeight ? 'volumetrico_caja' : (roundedPhysicalWeightKg >= itemsVolWeightKg ? 'fisico' : 'volumetrico_caja'),
       missingSkus,
       itemSummaries,
       totalPhysicalUnits,
@@ -162747,7 +162891,7 @@ window._computeOrderCartpaperBoxInternal = function(order) {
       hasEstimatedFromVol,
       totalItemsVolumeCm3,
       totalItemsVolumeM3: totalItemsVolumeCm3 / 1000000,
-      totalWeightKg: Number(totalWeightKg.toFixed(2))
+      ...weightMeta
     };
   }
 
@@ -162795,12 +162939,30 @@ window._computeOrderCartpaperBoxInternal = function(order) {
     remaining.splice(0, remaining.length, ...leftover);
   }
 
+  multiBoxes.forEach(mb => {
+    const bVolW = mb.box?.volumetricWeightKg ?? Number(((mb.box?.volumeCm3 || 0) / 4000).toFixed(2));
+    const bPhysW = Number((mb.placements || []).reduce((acc, p) => acc + (parseFloat(p.weightKg) || 0), 0).toFixed(2));
+    mb.boxVolumetricWeightKg = bVolW;
+    mb.boxPhysicalWeightKg = bPhysW;
+    mb.hasBoxPhysicalWeight = bPhysW > 0;
+  });
+
   const totalMultiBoxCost = multiBoxes.reduce((acc, mb) => acc + (mb.box?.unitPrice || 0), 0);
+  const totalMultiBoxVolumetricWeightKg = Number(multiBoxes.reduce((acc, mb) => acc + (mb.boxVolumetricWeightKg || 0), 0).toFixed(2));
+  const multiEffectiveWeightKg = hasPhysicalWeight
+    ? Number(Math.max(roundedPhysicalWeightKg, totalMultiBoxVolumetricWeightKg).toFixed(2))
+    : totalMultiBoxVolumetricWeightKg;
+  const multiEffectiveWeightBasis = !hasPhysicalWeight
+    ? 'volumetrico_caja'
+    : (roundedPhysicalWeightKg >= totalMultiBoxVolumetricWeightKg ? 'fisico' : 'volumetrico_caja');
 
   return {
     status: 'multi_box_fit',
     multiBoxes,
     totalMultiBoxCost,
+    boxVolumetricWeightKg: totalMultiBoxVolumetricWeightKg,
+    effectiveWeightKg: multiEffectiveWeightKg,
+    effectiveWeightBasis: multiEffectiveWeightBasis,
     missingSkus,
     itemSummaries,
     totalPhysicalUnits,
@@ -162808,7 +162970,7 @@ window._computeOrderCartpaperBoxInternal = function(order) {
     hasEstimatedFromVol,
     totalItemsVolumeCm3,
     totalItemsVolumeM3: totalItemsVolumeCm3 / 1000000,
-    totalWeightKg: Number(totalWeightKg.toFixed(2))
+    ...weightMeta
   };
 };
 
@@ -162832,6 +162994,112 @@ window.renderOrderItemDimensionsInlineBadgeHtml = function(product) {
     return `<span class="badge" style="font-size: 0.68rem; color: #b45309; background: #fef3c7; border: 1px solid #fde68a; padding: 0.05rem 0.35rem; border-radius: 4px; font-weight: 700; display: inline-flex; align-items: center; gap: 0.18rem;" title="Sin L×An×Al pero con volumen (${vol} m³). Arista cúbica estimada: ~${edge}×${edge}×${edge} cm"><i class="ri-box-3-line"></i> ~${edge}³ cm (Est. m³)</span>`;
   }
   return `<span class="badge" style="font-size: 0.68rem; color: #dc2626; background: #fef2f2; border: 1px solid #fecaca; padding: 0.05rem 0.35rem; border-radius: 4px; font-weight: 600; display: inline-flex; align-items: center; gap: 0.18rem;" title="Este SKU aún no tiene dimensiones ni volumen cargados en el catálogo"><i class="ri-ruler-line"></i> Sin medidas</span>`;
+};
+
+/**
+ * Formatea el texto resumido de peso físico o peso volumétrico de la caja de embalaje.
+ */
+window.formatCartpaperWeightBrief = function(calc, overrideBoxVolKg = null) {
+  if (!calc) return '';
+  const boxVolKg = overrideBoxVolKg != null ? overrideBoxVolKg : (calc.boxVolumetricWeightKg || 0);
+  if (calc.hasPhysicalWeight) {
+    return `Peso físico: ${calc.totalWeightKg} Kg · Vol. caja: ${boxVolKg} Kg`;
+  }
+  return `Peso vol. caja: ${boxVolKg} Kg (sin peso físico)`;
+};
+
+/**
+ * Renderiza el bloque visual de Peso Físico vs Peso Volumétrico asociado a la caja de embalaje.
+ */
+window.renderCartpaperWeightPanelHtml = function({
+  physicalWeightKg = 0,
+  hasPhysicalWeight = false,
+  physicalWeightSource = 'sin_dato',
+  missingWeightSkusCount = 0,
+  boxVolumetricWeightKg = 0,
+  maxWeightKg = null,
+  boxLabel = ''
+} = {}) {
+  const phys = Number(physicalWeightKg || 0);
+  const vol = Number(boxVolumetricWeightKg || 0);
+  const sourceLabels = {
+    catalogo: 'Catálogo',
+    shopify: 'Shopify',
+    shopify_pedido: 'Shopify (Pedido)',
+    pedido: 'Pedido',
+    parcial: `Parcial (${missingWeightSkusCount} SKU s/peso)`
+  };
+  const srcText = sourceLabels[physicalWeightSource] || '';
+  const exceedsMax = hasPhysicalWeight && maxWeightKg && phys > maxWeightKg;
+
+  if (hasPhysicalWeight) {
+    const billableKg = Number(Math.max(phys, vol).toFixed(2));
+    const billedByPhysical = phys >= vol;
+    const basisLabel = billedByPhysical ? 'Rige Peso Físico' : 'Rige Peso Volumétrico';
+    const basisBg = billedByPhysical ? 'rgba(16, 185, 129, 0.14)' : 'rgba(245, 158, 11, 0.16)';
+    const basisColor = billedByPhysical ? '#047857' : '#b45309';
+
+    return `
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 0.45rem;">
+        <div style="background: var(--color-surface); padding: 0.5rem 0.7rem; border-radius: 7px; border: 1px solid ${exceedsMax ? '#ef4444' : 'var(--color-border)'}; display: flex; flex-direction: column; gap: 0.12rem;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.3rem; font-size: 0.69rem; color: var(--color-text-muted); font-weight: 700;">
+            <span><i class="ri-scales-3-line" style="color: #059669;"></i> Peso Físico</span>
+            ${srcText ? `<span style="background: rgba(16, 185, 129, 0.12); color: #047857; padding: 0.05rem 0.35rem; border-radius: 4px; font-size: 0.63rem;">${srcText}</span>` : ''}
+          </div>
+          <div style="font-size: 0.96rem; font-weight: 900; font-family: monospace; color: ${exceedsMax ? '#dc2626' : 'var(--color-text-main)'};">
+            ${phys.toFixed(2)} Kg
+            ${exceedsMax ? `<span style="font-size: 0.65rem; font-family: sans-serif; color: #dc2626; font-weight: 700;">(Máx ${maxWeightKg} Kg)</span>` : ''}
+          </div>
+        </div>
+
+        <div style="background: var(--color-surface); padding: 0.5rem 0.7rem; border-radius: 7px; border: 1px solid var(--color-border); display: flex; flex-direction: column; gap: 0.12rem;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.3rem; font-size: 0.69rem; color: var(--color-text-muted); font-weight: 700;">
+            <span><i class="ri-box-3-line" style="color: #2563eb;"></i> Peso Volumétrico Caja</span>
+            <span style="font-family: monospace; font-size: 0.62rem; opacity: 0.85;">L×An×Al / 4000</span>
+          </div>
+          <div style="font-size: 0.96rem; font-weight: 900; font-family: monospace; color: var(--color-text-main);">
+            ${vol.toFixed(2)} Kg
+            ${boxLabel ? `<span style="font-size: 0.65rem; font-weight: 600; color: var(--color-text-muted);">(${boxLabel})</span>` : ''}
+          </div>
+        </div>
+
+        <div style="background: var(--color-surface); padding: 0.5rem 0.7rem; border-radius: 7px; border: 1px solid ${billedByPhysical ? 'rgba(16, 185, 129, 0.4)' : 'rgba(245, 158, 11, 0.45)'}; display: flex; flex-direction: column; gap: 0.12rem;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.3rem; font-size: 0.69rem; color: var(--color-text-muted); font-weight: 700;">
+            <span><i class="ri-truck-line" style="color: ${basisColor};"></i> Peso Tarifable</span>
+            <span style="background: ${basisBg}; color: ${basisColor}; padding: 0.05rem 0.38rem; border-radius: 4px; font-size: 0.63rem; font-weight: 800;">${basisLabel}</span>
+          </div>
+          <div style="font-size: 0.96rem; font-weight: 900; font-family: monospace; color: ${basisColor};">
+            ${billableKg.toFixed(2)} Kg
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.45rem;">
+      <div style="background: var(--color-surface); padding: 0.5rem 0.75rem; border-radius: 7px; border: 1px solid rgba(37, 99, 235, 0.38); display: flex; flex-direction: column; gap: 0.14rem;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.35rem; font-size: 0.7rem; color: var(--color-text-muted); font-weight: 700;">
+          <span><i class="ri-box-3-line" style="color: #2563eb;"></i> Peso Volumétrico Caja (Referencia)</span>
+          <span style="background: rgba(37, 99, 235, 0.12); color: #1d4ed8; padding: 0.05rem 0.38rem; border-radius: 4px; font-size: 0.63rem; font-weight: 800;">L×An×Al / 4000</span>
+        </div>
+        <div style="display: flex; align-items: baseline; gap: 0.45rem; flex-wrap: wrap;">
+          <span style="font-size: 1rem; font-weight: 900; font-family: monospace; color: #1d4ed8;">${vol.toFixed(2)} Kg</span>
+          <span style="font-size: 0.68rem; color: var(--color-text-muted);">Usado por defecto al no existir peso físico</span>
+        </div>
+      </div>
+
+      <div style="background: var(--color-surface); padding: 0.5rem 0.75rem; border-radius: 7px; border: 1px dashed var(--color-border); display: flex; flex-direction: column; gap: 0.14rem;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.35rem; font-size: 0.7rem; color: var(--color-text-muted); font-weight: 700;">
+          <span><i class="ri-scales-3-line"></i> Peso Físico del Pedido</span>
+          <span style="background: rgba(148, 163, 184, 0.18); color: var(--color-text-muted); padding: 0.05rem 0.38rem; border-radius: 4px; font-size: 0.63rem;">Sin registro</span>
+        </div>
+        <div style="font-size: 0.73rem; color: var(--color-text-muted);">
+          Puedes ingresar el peso (Kg) por SKU en la tabla inferior para calcular el peso físico real.
+        </div>
+      </div>
+    </div>
+  `;
 };
 
 /**
@@ -162861,7 +163129,8 @@ window.renderOrderCartpaperBoxBadgeHtml = function(order) {
     const bg = isPartial ? '#fffbeb' : '#f0fdf4';
     const color = isPartial ? '#b45309' : '#15803d';
     const border = isPartial ? '#fcd34d' : '#86efac';
-    const tooltip = `Caja Cartpaper sugerida: ${b.dimsLabel} (${b.type}) | Costo ref: $${b.unitPrice} c/u (Pack ${b.packQty}: $${b.packPrice.toLocaleString('es-CL')}) | Ocupación: ${calc.occupancyPct}%${calc.hasEstimatedFromVol ? ' | Incluye estimación por volumen (m³)' : ''}${isPartial ? ' | Falta medir: ' + calc.missingSkus.map(m => m.sku).join(', ') : ''}. Clic para ver desglose 3D.`;
+    const weightBrief = window.formatCartpaperWeightBrief(calc);
+    const tooltip = `Caja Cartpaper sugerida: ${b.dimsLabel} (${b.type}) | Costo ref: $${b.unitPrice} c/u (Pack ${b.packQty}: $${b.packPrice.toLocaleString('es-CL')}) | Ocupación: ${calc.occupancyPct}% | ${weightBrief}${calc.hasEstimatedFromVol ? ' | Incluye estimación por volumen (m³)' : ''}${isPartial ? ' | Falta medir: ' + calc.missingSkus.map(m => m.sku).join(', ') : ''}. Clic para ver dibujo 3D.`;
 
     return `
       <span class="badge" onclick="event.stopPropagation(); window.openOrderCartpaperBoxModal('${order.id}')" style="background-color: ${bg}; color: ${color}; border: 1px solid ${border}; font-size: 0.65rem; font-weight: 800; padding: 0.14rem 0.48rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,0.04);" title="${esc(tooltip)}">
@@ -162874,8 +163143,9 @@ window.renderOrderCartpaperBoxBadgeHtml = function(order) {
   if (calc.status === 'multi_box_fit') {
     const count = calc.multiBoxes.length;
     const summaryDims = calc.multiBoxes.map(mb => mb.box.dimsLabel).join(' + ');
+    const weightBrief = window.formatCartpaperWeightBrief(calc);
     return `
-      <span class="badge" onclick="event.stopPropagation(); window.openOrderCartpaperBoxModal('${order.id}')" style="background-color: #eff6ff; color: #1d4ed8; border: 1px solid #93c5fd; font-size: 0.65rem; font-weight: 800; padding: 0.14rem 0.48rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer;" title="El pedido supera la caja máxima estándar (50×40×30 cm). Sugerencia Multi-Bulto (${count} cajas): ${esc(summaryDims)} ($${calc.totalMultiBoxCost.toLocaleString('es-CL')} total). Clic para ver detalle.">
+      <span class="badge" onclick="event.stopPropagation(); window.openOrderCartpaperBoxModal('${order.id}')" style="background-color: #eff6ff; color: #1d4ed8; border: 1px solid #93c5fd; font-size: 0.65rem; font-weight: 800; padding: 0.14rem 0.48rem; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer;" title="El pedido supera la caja máxima estándar (50×40×30 cm). Sugerencia Multi-Bulto (${count} cajas): ${esc(summaryDims)} ($${calc.totalMultiBoxCost.toLocaleString('es-CL')} total) | ${esc(weightBrief)}. Clic para ver dibujo 3D.">
         <i class="ri-stack-fill" style="color: #2563eb; font-size: 0.76rem;"></i>
         <span>Multi-Caja (${count}): ${esc(summaryDims)} ($${calc.totalMultiBoxCost.toLocaleString('es-CL')})</span>
       </span>
@@ -162914,6 +163184,7 @@ window.renderOrderCartpaperBoxCardHtml = function(order) {
           </div>
           <div style="color: var(--color-text-main); font-size: 0.78rem;">
             Falta registrar medidas (Largo × Ancho × Alto) en: ${skusList}
+            ${calc.hasPhysicalWeight ? ` • Peso físico: <strong>${calc.totalWeightKg} Kg</strong>` : ''}
           </div>
         </div>
         <button type="button" onclick="window.openOrderCartpaperBoxModal('${order.id}')" class="btn btn-outline btn-sm" style="padding: 0.28rem 0.65rem; font-size: 0.74rem; font-weight: 700; border-color: #d97706; color: #b45309; background: #ffffff; cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem;">
@@ -162927,6 +163198,9 @@ window.renderOrderCartpaperBoxCardHtml = function(order) {
     const b = calc.recommendedBox;
     const isPartial = calc.status === 'partial_fit';
     const occColor = calc.occupancyPct > 85 ? '#d97706' : '#16a34a';
+    const weightInlineHtml = calc.hasPhysicalWeight
+      ? `<span><i class="ri-scales-3-line"></i> Peso físico: <strong style="color: var(--color-text-main);">${calc.totalWeightKg} Kg</strong> <span style="opacity: 0.85;">(Vol. caja: ${calc.boxVolumetricWeightKg} Kg)</span></span>`
+      : `<span><i class="ri-scales-3-line"></i> Peso vol. caja: <strong style="color: #1d4ed8;">${calc.boxVolumetricWeightKg} Kg</strong> <span style="opacity: 0.8;">(sin peso físico)</span></span>`;
 
     return `
       <div style="margin-top: 0.9rem; padding: 0.8rem 0.95rem; border-radius: var(--radius-sm); background: linear-gradient(135deg, rgba(22, 163, 74, 0.06), rgba(59, 130, 246, 0.05)); border: 1px solid rgba(22, 163, 74, 0.3); border-left: 4px solid #16a34a; display: flex; flex-direction: column; gap: 0.5rem;">
@@ -162951,6 +163225,7 @@ window.renderOrderCartpaperBoxCardHtml = function(order) {
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; font-size: 0.74rem; color: var(--color-text-muted); flex-wrap: wrap;">
           <span><strong style="color: var(--color-text-main);">${esc(b.type)}</strong> • Pack ${b.packQty} un: <strong>$${b.packPrice.toLocaleString('es-CL')}</strong></span>
           <span>Ocupación 3D: <strong style="color: ${occColor};">${calc.occupancyPct}%</strong> (${(calc.totalItemsVolumeCm3 / 1000).toFixed(2)} L / ${(b.volumeCm3 / 1000).toFixed(2)} L)</span>
+          ${weightInlineHtml}
           ${calc.paddedAlternative ? `<span>Con holgura extra: <strong>${calc.paddedAlternative.dimsLabel}</strong> ($${calc.paddedAlternative.unitPrice.toLocaleString('es-CL')})</span>` : ''}
         </div>
 
@@ -162966,6 +163241,9 @@ window.renderOrderCartpaperBoxCardHtml = function(order) {
 
   if (calc.status === 'multi_box_fit') {
     const boxesDesc = calc.multiBoxes.map((mb, idx) => `#${idx + 1}: <strong>${mb.box.dimsLabel}</strong> ($${mb.box.unitPrice.toLocaleString('es-CL')})`).join(' + ');
+    const multiWeightNote = calc.hasPhysicalWeight
+      ? `Peso físico: <strong>${calc.totalWeightKg} Kg</strong> · Vol. cajas: <strong>${calc.boxVolumetricWeightKg} Kg</strong>`
+      : `Peso vol. cajas: <strong>${calc.boxVolumetricWeightKg} Kg</strong> (sin peso físico)`;
     return `
       <div style="margin-top: 0.9rem; padding: 0.8rem 0.95rem; border-radius: var(--radius-sm); background: rgba(59, 130, 246, 0.06); border: 1px solid rgba(59, 130, 246, 0.3); border-left: 4px solid #2563eb; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
         <div style="font-size: 0.78rem;">
@@ -162973,9 +163251,10 @@ window.renderOrderCartpaperBoxCardHtml = function(order) {
             <i class="ri-stack-fill"></i> Embalaje Multi-Bulto Cartpaper (${calc.multiBoxes.length} Cajas — Total $${calc.totalMultiBoxCost.toLocaleString('es-CL')})
           </div>
           <div style="color: var(--color-text-main); font-size: 0.75rem;">${boxesDesc}</div>
+          <div style="color: var(--color-text-muted); font-size: 0.72rem; margin-top: 0.15rem;">${multiWeightNote}</div>
         </div>
         <button type="button" onclick="window.openOrderCartpaperBoxModal('${order.id}')" class="btn btn-outline btn-sm" style="padding: 0.24rem 0.6rem; font-size: 0.72rem; font-weight: 700; border-color: #2563eb; color: #1d4ed8; background: var(--color-surface); cursor: pointer;">
-          <i class="ri-cube-line"></i> Ver Distribución
+          <i class="ri-cube-line"></i> Ver Distribución 3D
         </button>
       </div>
     `;
@@ -163003,8 +163282,8 @@ window.renderOrderCartpaperBoxCardHtml = function(order) {
 };
 
 /**
- * Modal interactivo exclusivo de Administradores con el desglose 3D de productos dentro de la caja Cartpaper,
- * tabla comparativa de cajas compatibles y edición rápida de medidas de SKUs del pedido.
+ * Modal interactivo exclusivo de Administradores con visor 3D de embalaje, peso físico/volumétrico
+ * de la caja Cartpaper, comparación clicable de cajas compatibles y edición rápida de medidas/pesos.
  */
 window.openOrderCartpaperBoxModal = async function(orderId) {
   let order = (window.loadedOrders || []).find(o => String(o.id) === String(orderId))
@@ -163023,98 +163302,143 @@ window.openOrderCartpaperBoxModal = async function(orderId) {
   const esc = window.escapeHtml || (s => String(s || ''));
   const orderNum = order.external_order_number || `#${String(order.id).slice(0, 8)}`;
 
-  // Tabla de productos del pedido con inputs rápidos para editar Largo x Ancho x Alto (cm) in-situ
-  const itemsTableRows = (calc.itemSummaries || []).map((it, idx) => {
+  // Tabla de productos del pedido con inputs rápidos para Largo x Ancho x Alto (cm) y Peso (Kg)
+  const itemsTableRows = (calc.itemSummaries || []).map((it) => {
     const statusBadge = it.isMissingDims
       ? `<span style="background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; padding: 1px 6px; border-radius: 4px; font-size: 0.68rem; font-weight: 700;">Falta medir</span>`
       : it.isEstimatedFromVol
         ? `<span style="background: #fef3c7; color: #b45309; border: 1px solid #fde68a; padding: 1px 6px; border-radius: 4px; font-size: 0.68rem; font-weight: 700;">Est. desde ${it.rawVolM3} m³</span>`
         : `<span style="background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; padding: 1px 6px; border-radius: 4px; font-size: 0.68rem; font-weight: 700;">Exacto 3D</span>`;
 
+    const weightValAttr = it.weightSource === 'catalogo' && it.weightKg > 0 ? it.weightKg : '';
+    const weightPlaceholder = it.weightSource === 'shopify' && it.weightKg > 0
+      ? `${it.weightKg} (Sh)`
+      : 'Kg';
+
     return `
-      <tr style="border-bottom: 1px solid var(--color-border); font-size: 0.78rem;">
-        <td style="padding: 0.45rem 0.5rem; font-family: monospace; font-weight: 700; color: var(--color-primary);">${esc(it.sku)}</td>
-        <td style="padding: 0.45rem 0.5rem; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${esc(it.name)}">${esc(it.name)}</td>
-        <td style="padding: 0.45rem 0.5rem; text-align: center; font-weight: 800;">${it.quantity}</td>
-        <td style="padding: 0.45rem 0.5rem; text-align: center;">${statusBadge}</td>
-        <td style="padding: 0.45rem 0.5rem;">
-          <div style="display: inline-flex; align-items: center; gap: 0.25rem;">
-            <input type="number" step="0.1" min="0.1" class="form-input cp-sku-dim-l" data-product-id="${esc(it.product_id || '')}" data-sku="${esc(it.sku)}" placeholder="L" value="${!it.isMissingDims ? it.length : ''}" style="width: 52px; padding: 0.2rem 0.3rem; font-size: 0.76rem; text-align: center; height: 26px;">
+      <tr style="border-bottom: 1px solid var(--color-border); font-size: 0.77rem;">
+        <td style="padding: 0.42rem 0.45rem; font-family: monospace; font-weight: 700; color: var(--color-primary);">${esc(it.sku)}</td>
+        <td style="padding: 0.42rem 0.45rem; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${esc(it.name)}">${esc(it.name)}</td>
+        <td style="padding: 0.42rem 0.45rem; text-align: center; font-weight: 800;">${it.quantity}</td>
+        <td style="padding: 0.42rem 0.45rem; text-align: center;">${statusBadge}</td>
+        <td style="padding: 0.42rem 0.45rem;">
+          <div style="display: inline-flex; align-items: center; gap: 0.2rem;">
+            <input type="number" step="0.1" min="0.1" class="form-input cp-sku-dim-l" data-product-id="${esc(it.product_id || '')}" data-sku="${esc(it.sku)}" placeholder="L" value="${!it.isMissingDims ? it.length : ''}" style="width: 48px; padding: 0.18rem 0.25rem; font-size: 0.75rem; text-align: center; height: 26px;">
             <span>×</span>
-            <input type="number" step="0.1" min="0.1" class="form-input cp-sku-dim-w" data-product-id="${esc(it.product_id || '')}" data-sku="${esc(it.sku)}" placeholder="An" value="${!it.isMissingDims ? it.width : ''}" style="width: 52px; padding: 0.2rem 0.3rem; font-size: 0.76rem; text-align: center; height: 26px;">
+            <input type="number" step="0.1" min="0.1" class="form-input cp-sku-dim-w" data-product-id="${esc(it.product_id || '')}" data-sku="${esc(it.sku)}" placeholder="An" value="${!it.isMissingDims ? it.width : ''}" style="width: 48px; padding: 0.18rem 0.25rem; font-size: 0.75rem; text-align: center; height: 26px;">
             <span>×</span>
-            <input type="number" step="0.1" min="0.1" class="form-input cp-sku-dim-h" data-product-id="${esc(it.product_id || '')}" data-sku="${esc(it.sku)}" placeholder="Al" value="${!it.isMissingDims ? it.height : ''}" style="width: 52px; padding: 0.2rem 0.3rem; font-size: 0.76rem; text-align: center; height: 26px;">
-            <span style="font-size: 0.7rem; color: var(--color-text-muted);">cm</span>
+            <input type="number" step="0.1" min="0.1" class="form-input cp-sku-dim-h" data-product-id="${esc(it.product_id || '')}" data-sku="${esc(it.sku)}" placeholder="Al" value="${!it.isMissingDims ? it.height : ''}" style="width: 48px; padding: 0.18rem 0.25rem; font-size: 0.75rem; text-align: center; height: 26px;">
+            <span style="font-size: 0.68rem; color: var(--color-text-muted);">cm</span>
           </div>
         </td>
-        <td style="padding: 0.45rem 0.5rem; text-align: right; font-family: monospace; font-size: 0.75rem;">
+        <td style="padding: 0.42rem 0.45rem;">
+          <div style="display: inline-flex; align-items: center; gap: 0.2rem;">
+            <input type="number" step="0.01" min="0.01" class="form-input cp-sku-dim-weight" data-product-id="${esc(it.product_id || '')}" data-sku="${esc(it.sku)}" placeholder="${esc(weightPlaceholder)}" value="${weightValAttr}" title="${it.weightSource === 'shopify' ? `Peso desde Shopify: ${it.weightKg} Kg/un. Ingrésalo aquí para guardarlo en catálogo.` : 'Peso físico unitario en Kg'}" style="width: 60px; padding: 0.18rem 0.25rem; font-size: 0.75rem; text-align: center; height: 26px;">
+            <span style="font-size: 0.68rem; color: var(--color-text-muted);">kg</span>
+          </div>
+        </td>
+        <td style="padding: 0.42rem 0.45rem; text-align: right; font-family: monospace; font-size: 0.74rem;">
           ${it.totalVolCm3 > 0 ? `${(it.totalVolCm3 / 1000).toFixed(2)} L` : '-'}
         </td>
       </tr>
     `;
   }).join('');
 
-  let heroBoxHtml = '';
-  let placementsHtml = '';
-  let alternativesHtml = '';
+  const buildPlacementRowsHtml = (placements) => (placements || []).map((pl, idx) => `
+    <tr class="cp-placement-row" data-pos="${idx + 1}" style="border-bottom: 1px solid var(--color-border); font-size: 0.75rem; transition: background-color 0.14s; cursor: pointer;">
+      <td style="padding: 0.35rem 0.5rem; font-weight: 700; text-align: center;">#${idx + 1}</td>
+      <td style="padding: 0.35rem 0.5rem; font-family: monospace; font-weight: 700; color: var(--color-primary);">${esc(pl.sku)} (u.${pl.unitIndex})</td>
+      <td style="padding: 0.35rem 0.5rem; font-family: monospace;">${pl.lx} × ${pl.ly} × ${pl.lz} cm</td>
+      <td style="padding: 0.35rem 0.5rem; font-family: monospace; color: var(--color-text-muted);">X:${pl.x}cm, Y:${pl.y}cm, Z:${pl.z}cm</td>
+    </tr>
+  `).join('');
 
-  if (calc.status === 'single_box_fit' || calc.status === 'partial_fit') {
-    const b = calc.recommendedBox;
-    const occPct = calc.occupancyPct;
+  const buildSingleHeroInnerHtml = (entry, isOptimal) => {
+    const b = entry.box;
+    const occPct = entry.occupancyPct;
+    const bounds = entry.occupiedBounds || { x: 0, y: 0, z: 0 };
     const barColor = occPct > 85 ? '#f59e0b' : '#10b981';
+    const boxVolWeightKg = b.volumetricWeightKg ?? Number((b.volumeCm3 / 4000).toFixed(2));
+    const weightPanelHtml = window.renderCartpaperWeightPanelHtml({
+      physicalWeightKg: calc.totalWeightKg,
+      hasPhysicalWeight: calc.hasPhysicalWeight,
+      physicalWeightSource: calc.physicalWeightSource,
+      missingWeightSkusCount: calc.missingWeightSkusCount,
+      boxVolumetricWeightKg: boxVolWeightKg,
+      maxWeightKg: b.maxWeightKg,
+      boxLabel: b.dimsLabel
+    });
 
-    heroBoxHtml = `
-      <div style="background: linear-gradient(135deg, rgba(16, 185, 129, 0.1), rgba(59, 130, 246, 0.08)); border: 1.5px solid #10b981; border-radius: 10px; padding: 1rem 1.15rem; display: flex; flex-direction: column; gap: 0.65rem;">
-        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap;">
-          <div>
-            <div style="font-size: 0.72rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: #047857; margin-bottom: 0.2rem;">
-              <i class="ri-award-fill"></i> Caja Óptima Recomendada (Catálogo Cartpaper)
-            </div>
-            <div style="font-size: 1.35rem; font-weight: 900; color: var(--color-text-main); font-family: monospace; display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
-              <span>${b.dimsLabel}</span>
-              <span style="font-size: 0.85rem; background: #059669; color: #fff; padding: 0.18rem 0.6rem; border-radius: 999px; font-family: sans-serif;">
-                $${b.unitPrice.toLocaleString('es-CL')} CLP / unidad
-              </span>
-            </div>
-            <div style="font-size: 0.8rem; color: var(--color-text-muted); margin-top: 0.2rem;">
-              <strong>${esc(b.name)}</strong> (${esc(b.type)}) • Pack de ${b.packQty} unid: <strong>$${b.packPrice.toLocaleString('es-CL')}</strong> • Soporta hasta <strong>${b.maxWeightKg} Kg</strong>
-            </div>
+    return `
+      <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap;">
+        <div>
+          <div style="font-size: 0.72rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: ${isOptimal ? '#047857' : '#1d4ed8'}; margin-bottom: 0.2rem;">
+            <i class="${isOptimal ? 'ri-award-fill' : 'ri-exchange-box-fill'}"></i>
+            ${isOptimal ? 'Caja Óptima Recomendada (Catálogo Cartpaper)' : 'Caja Alternativa Seleccionada (Catálogo Cartpaper)'}
           </div>
-          <a href="${window.CARTPAPER_COLLECTION_URL}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="padding: 0.35rem 0.7rem; font-size: 0.75rem; font-weight: 700; color: #047857; border-color: #059669; background: var(--color-surface); text-decoration: none; display: inline-flex; align-items: center; gap: 0.3rem;">
-            <i class="ri-external-link-line"></i> Ver en Cartpaper.cl
-          </a>
+          <div style="font-size: 1.35rem; font-weight: 900; color: var(--color-text-main); font-family: monospace; display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
+            <span>${b.dimsLabel}</span>
+            <span style="font-size: 0.84rem; background: ${isOptimal ? '#059669' : '#2563eb'}; color: #fff; padding: 0.16rem 0.6rem; border-radius: 999px; font-family: sans-serif;">
+              $${b.unitPrice.toLocaleString('es-CL')} CLP / unidad
+            </span>
+          </div>
+          <div style="font-size: 0.79rem; color: var(--color-text-muted); margin-top: 0.2rem;">
+            <strong>${esc(b.name)}</strong> (${esc(b.type)}) • Pack de ${b.packQty} unid: <strong>$${b.packPrice.toLocaleString('es-CL')}</strong> • Soporta hasta <strong>${b.maxWeightKg} Kg</strong>
+          </div>
         </div>
+        <a href="${window.CARTPAPER_COLLECTION_URL}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="padding: 0.35rem 0.7rem; font-size: 0.75rem; font-weight: 700; color: #047857; border-color: #059669; background: var(--color-surface); text-decoration: none; display: inline-flex; align-items: center; gap: 0.3rem;">
+          <i class="ri-external-link-line"></i> Ver en Cartpaper.cl
+        </a>
+      </div>
 
-        <!-- Barra de ocupación volumétrica y bounding box 3D -->
-        <div style="background: var(--color-surface); padding: 0.65rem 0.85rem; border-radius: 8px; border: 1px solid var(--color-border); display: flex; flex-direction: column; gap: 0.35rem;">
-          <div style="display: flex; justify-content: space-between; font-size: 0.76rem; font-weight: 700;">
-            <span>Ocupación Volumétrica de la Caja: <strong style="color: ${barColor};">${occPct}%</strong> (${(calc.totalItemsVolumeCm3 / 1000).toFixed(2)} L ocupados de ${(b.volumeCm3 / 1000).toFixed(2)} L)</span>
-            <span>Espacio ocupado 3D: <strong style="font-family: monospace;">${calc.occupiedBounds.x} × ${calc.occupiedBounds.y} × ${calc.occupiedBounds.z} cm</strong></span>
-          </div>
-          <div style="width: 100%; height: 8px; background: var(--color-bg); border-radius: 999px; overflow: hidden; border: 1px solid var(--color-border);">
-            <div style="width: ${Math.max(4, Math.min(100, occPct))}%; height: 100%; background: ${barColor}; transition: width 0.3s;"></div>
-          </div>
-          <div style="display: flex; justify-content: space-between; font-size: 0.72rem; color: var(--color-text-muted);">
-            <span>Holgura libre para relleno/burbuja: <strong>${(100 - occPct).toFixed(1)}%</strong> (${((b.volumeCm3 - calc.totalItemsVolumeCm3) / 1000).toFixed(2)} L)</span>
-            <span>Volumen total ítems: <strong>${calc.totalItemsVolumeM3.toFixed(5)} m³</strong></span>
-          </div>
+      <!-- Panel de Peso Físico vs Peso Volumétrico de la Caja -->
+      ${weightPanelHtml}
+
+      <!-- Barra de ocupación volumétrica y bounding box 3D -->
+      <div style="background: var(--color-surface); padding: 0.6rem 0.85rem; border-radius: 8px; border: 1px solid var(--color-border); display: flex; flex-direction: column; gap: 0.32rem;">
+        <div style="display: flex; justify-content: space-between; font-size: 0.75rem; font-weight: 700; flex-wrap: wrap; gap: 0.35rem;">
+          <span>Ocupación Volumétrica de la Caja: <strong style="color: ${barColor};">${occPct}%</strong> (${(calc.totalItemsVolumeCm3 / 1000).toFixed(2)} L ocupados de ${(b.volumeCm3 / 1000).toFixed(2)} L)</span>
+          <span>Espacio ocupado 3D: <strong style="font-family: monospace;">${bounds.x} × ${bounds.y} × ${bounds.z} cm</strong></span>
+        </div>
+        <div style="width: 100%; height: 8px; background: var(--color-bg); border-radius: 999px; overflow: hidden; border: 1px solid var(--color-border);">
+          <div style="width: ${Math.max(4, Math.min(100, occPct))}%; height: 100%; background: ${barColor}; transition: width 0.3s;"></div>
+        </div>
+        <div style="display: flex; justify-content: space-between; font-size: 0.71rem; color: var(--color-text-muted); flex-wrap: wrap; gap: 0.35rem;">
+          <span>Holgura libre para relleno/burbuja: <strong>${(100 - occPct).toFixed(1)}%</strong> (${((b.volumeCm3 - calc.totalItemsVolumeCm3) / 1000).toFixed(2)} L)</span>
+          <span>Volumen total ítems: <strong>${calc.totalItemsVolumeM3.toFixed(5)} m³</strong></span>
         </div>
       </div>
     `;
+  };
 
-    const placementRows = (calc.placements || []).map((pl, idx) => `
-      <tr style="border-bottom: 1px solid var(--color-border); font-size: 0.75rem;">
-        <td style="padding: 0.35rem 0.5rem; font-weight: 700; text-align: center;">#${idx + 1}</td>
-        <td style="padding: 0.35rem 0.5rem; font-family: monospace; font-weight: 700; color: var(--color-primary);">${esc(pl.sku)} (u.${pl.unitIndex})</td>
-        <td style="padding: 0.35rem 0.5rem; font-family: monospace;">${pl.lx} × ${pl.ly} × ${pl.lz} cm</td>
-        <td style="padding: 0.35rem 0.5rem; font-family: monospace; color: var(--color-text-muted);">X:${pl.x}cm, Y:${pl.y}cm, Z:${pl.z}cm</td>
-      </tr>
-    `).join('');
+  let heroBoxHtml = '';
+  let viewerMountHtml = '';
+  let placementsHtml = '';
+  let alternativesHtml = '';
+  const has3DScene = (calc.status === 'single_box_fit' || calc.status === 'partial_fit')
+    || (calc.status === 'multi_box_fit' && Array.isArray(calc.multiBoxes) && calc.multiBoxes.length > 0);
+  const topCompatible = (calc.allCompatibleBoxes || []).slice(0, 5);
+
+  if (calc.status === 'single_box_fit' || calc.status === 'partial_fit') {
+    const initialEntry = topCompatible[0] || {
+      box: calc.recommendedBox,
+      occupancyPct: calc.occupancyPct,
+      occupiedBounds: calc.occupiedBounds,
+      placements: calc.placements
+    };
+
+    heroBoxHtml = `
+      <div id="cp-hero-box-card" style="background: linear-gradient(135deg, rgba(16, 185, 129, 0.1), rgba(59, 130, 246, 0.08)); border: 1.5px solid #10b981; border-radius: 10px; padding: 0.95rem 1.1rem; display: flex; flex-direction: column; gap: 0.6rem;">
+        ${buildSingleHeroInnerHtml(initialEntry, true)}
+      </div>
+    `;
+
+    viewerMountHtml = `<div id="cp-3d-viewer-mount"></div>`;
 
     placementsHtml = `
       <details style="border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); overflow: hidden;">
         <summary style="padding: 0.55rem 0.85rem; font-size: 0.8rem; font-weight: 700; cursor: pointer; background: var(--color-bg); display: flex; align-items: center; justify-content: space-between;">
-          <span><i class="ri-layout-masonry-line" style="color: var(--color-primary);"></i> Ubicación y Orientación 3D de cada Unidad dentro de la Caja (${calc.placements.length} unid.)</span>
+          <span id="cp-placements-summary-label"><i class="ri-layout-masonry-line" style="color: var(--color-primary);"></i> Ubicación y Orientación 3D de cada Unidad dentro de la Caja (${(calc.placements || []).length} unid.)</span>
           <span style="font-size: 0.72rem; color: var(--color-text-muted);">Clic para desplegar coordenadas</span>
         </summary>
         <div style="max-height: 170px; overflow-y: auto;">
@@ -163127,59 +163451,124 @@ window.openOrderCartpaperBoxModal = async function(orderId) {
                 <th style="padding: 0.35rem 0.5rem; text-align: left;">Coordenada Esquina Inferior (X, Y, Z)</th>
               </tr>
             </thead>
-            <tbody>${placementRows}</tbody>
+            <tbody id="cp-placements-tbody">${buildPlacementRowsHtml(calc.placements)}</tbody>
           </table>
         </div>
       </details>
     `;
 
-    const topCompatible = (calc.allCompatibleBoxes || []).slice(0, 5);
     if (topCompatible.length > 1) {
       alternativesHtml = `
         <div style="border: 1px solid var(--color-border); border-radius: 8px; padding: 0.65rem 0.85rem; background: var(--color-surface);">
-          <div style="font-size: 0.76rem; font-weight: 800; color: var(--color-text-main); margin-bottom: 0.45rem;">
-            <i class="ri-exchange-box-line" style="color: var(--color-primary);"></i> Otras Cajas Compatibles en Cartpaper (por si requieres mayor protección/relleno):
+          <div style="font-size: 0.76rem; font-weight: 800; color: var(--color-text-main); margin-bottom: 0.45rem; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
+            <span><i class="ri-exchange-box-line" style="color: var(--color-primary);"></i> Otras Cajas Compatibles en Cartpaper (clic para previsualizar en 3D):</span>
+            <span style="font-size: 0.69rem; font-weight: 600; color: var(--color-text-muted);">Actualiza el dibujo 3D y el peso volumétrico en vivo</span>
           </div>
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 0.45rem;">
-            ${topCompatible.map((c, idx) => `
-              <div style="padding: 0.45rem 0.6rem; border-radius: 6px; border: 1px solid ${idx === 0 ? '#10b981' : 'var(--color-border)'}; background: ${idx === 0 ? 'rgba(16, 185, 129, 0.06)' : 'var(--color-bg)'}; font-size: 0.74rem;">
-                <div style="font-weight: 800; font-family: monospace; color: var(--color-text-main);">
-                  ${c.box.dimsLabel} ${idx === 0 ? '<span style="color:#059669;">(Óptima)</span>' : ''}
-                </div>
-                <div style="color: var(--color-text-muted); font-size: 0.7rem; margin-top: 0.1rem;">
-                  Costo: <strong>$${c.box.unitPrice.toLocaleString('es-CL')}</strong> • Ocup: <strong>${c.occupancyPct}%</strong>
-                </div>
-              </div>
-            `).join('')}
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(162px, 1fr)); gap: 0.45rem;">
+            ${topCompatible.map((c, idx) => {
+              const volW = c.box.volumetricWeightKg ?? Number((c.box.volumeCm3 / 4000).toFixed(2));
+              return `
+                <button type="button" class="cp-alt-box-card" data-cp-alt-idx="${idx}" style="text-align: left; padding: 0.48rem 0.62rem; border-radius: 7px; border: 1.5px solid ${idx === 0 ? '#10b981' : 'var(--color-border)'}; background: ${idx === 0 ? 'rgba(16, 185, 129, 0.08)' : 'var(--color-bg)'}; font-size: 0.74rem; cursor: pointer; transition: all 0.15s;">
+                  <div style="font-weight: 800; font-family: monospace; color: var(--color-text-main);">
+                    ${c.box.dimsLabel} ${idx === 0 ? '<span style="color:#059669; font-family: sans-serif;">(Óptima)</span>' : ''}
+                  </div>
+                  <div style="color: var(--color-text-muted); font-size: 0.69rem; margin-top: 0.12rem;">
+                    <strong>$${c.box.unitPrice.toLocaleString('es-CL')}</strong> • Ocup: <strong>${c.occupancyPct}%</strong> • Vol: <strong>${volW} Kg</strong>
+                  </div>
+                </button>
+              `;
+            }).join('')}
           </div>
         </div>
       `;
     }
   } else if (calc.status === 'multi_box_fit') {
+    const multiWeightPanelHtml = window.renderCartpaperWeightPanelHtml({
+      physicalWeightKg: calc.totalWeightKg,
+      hasPhysicalWeight: calc.hasPhysicalWeight,
+      physicalWeightSource: calc.physicalWeightSource,
+      missingWeightSkusCount: calc.missingWeightSkusCount,
+      boxVolumetricWeightKg: calc.boxVolumetricWeightKg,
+      maxWeightKg: null,
+      boxLabel: `${calc.multiBoxes.length} cajas`
+    });
+
     heroBoxHtml = `
-      <div style="background: rgba(59, 130, 246, 0.08); border: 1.5px solid #3b82f6; border-radius: 10px; padding: 1rem;">
-        <div style="font-size: 0.85rem; font-weight: 800; color: #1d4ed8; margin-bottom: 0.35rem;">
-          <i class="ri-stack-fill"></i> Pedido Multi-Bulto (${calc.multiBoxes.length} Cajas Cartpaper — Costo Total Embalaje: $${calc.totalMultiBoxCost.toLocaleString('es-CL')})
+      <div style="background: rgba(59, 130, 246, 0.08); border: 1.5px solid #3b82f6; border-radius: 10px; padding: 0.95rem 1.05rem; display: flex; flex-direction: column; gap: 0.6rem;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
+          <div style="font-size: 0.86rem; font-weight: 800; color: #1d4ed8;">
+            <i class="ri-stack-fill"></i> Pedido Multi-Bulto (${calc.multiBoxes.length} Cajas Cartpaper — Costo Total Embalaje: $${calc.totalMultiBoxCost.toLocaleString('es-CL')})
+          </div>
+          <span style="font-size: 0.71rem; color: var(--color-text-muted); font-weight: 600;">Selecciona un bulto para ver su esquema 3D</span>
         </div>
-        <div style="font-size: 0.78rem; color: var(--color-text-main); display: flex; flex-direction: column; gap: 0.35rem;">
-          ${calc.multiBoxes.map((mb, idx) => `
-            <div style="background: var(--color-surface); padding: 0.5rem 0.75rem; border-radius: 6px; border: 1px solid var(--color-border); display: flex; justify-content: space-between; align-items: center;">
-              <span><strong>Bulto #${idx + 1}:</strong> ${mb.box.name} (<code style="font-weight: 800;">${mb.box.dimsLabel}</code>) — ${mb.placements.length} unid. (${mb.occupancyPct}% ocup.)</span>
-              <strong style="color: #1d4ed8;">$${mb.box.unitPrice.toLocaleString('es-CL')}</strong>
-            </div>
-          `).join('')}
+
+        ${multiWeightPanelHtml}
+
+        <div style="font-size: 0.77rem; color: var(--color-text-main); display: flex; flex-direction: column; gap: 0.35rem;">
+          ${calc.multiBoxes.map((mb, idx) => {
+            const bWeightLabel = mb.hasBoxPhysicalWeight
+              ? `Físico: ${mb.boxPhysicalWeightKg} Kg · Vol: ${mb.boxVolumetricWeightKg} Kg`
+              : `Vol. caja: ${mb.boxVolumetricWeightKg} Kg`;
+            return `
+              <button type="button" class="cp-multibox-tab" data-cp-mb-idx="${idx}" style="width: 100%; text-align: left; background: ${idx === 0 ? 'rgba(37, 99, 235, 0.1)' : 'var(--color-surface)'}; padding: 0.5rem 0.75rem; border-radius: 7px; border: 1.5px solid ${idx === 0 ? '#2563eb' : 'var(--color-border)'}; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; cursor: pointer; transition: all 0.15s;">
+                <span>
+                  <strong style="color: #1d4ed8;">Bulto #${idx + 1}:</strong> ${esc(mb.box.name)} (<code style="font-weight: 800;">${mb.box.dimsLabel}</code>) — ${mb.placements.length} unid. (${mb.occupancyPct}% ocup.)
+                </span>
+                <span style="display: inline-flex; align-items: center; gap: 0.55rem; font-family: monospace; font-size: 0.74rem;">
+                  <span style="color: var(--color-text-muted);">${bWeightLabel}</span>
+                  <strong style="color: #1d4ed8;">$${mb.box.unitPrice.toLocaleString('es-CL')}</strong>
+                </span>
+              </button>
+            `;
+          }).join('')}
         </div>
       </div>
     `;
+
+    viewerMountHtml = `<div id="cp-3d-viewer-mount"></div>`;
+
+    const firstMb = calc.multiBoxes[0];
+    placementsHtml = `
+      <details style="border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); overflow: hidden;">
+        <summary style="padding: 0.55rem 0.85rem; font-size: 0.8rem; font-weight: 700; cursor: pointer; background: var(--color-bg); display: flex; align-items: center; justify-content: space-between;">
+          <span id="cp-placements-summary-label"><i class="ri-layout-masonry-line" style="color: var(--color-primary);"></i> Coordenadas 3D — Bulto #1 (${(firstMb?.placements || []).length} unid.)</span>
+          <span style="font-size: 0.72rem; color: var(--color-text-muted);">Clic para desplegar coordenadas</span>
+        </summary>
+        <div style="max-height: 170px; overflow-y: auto;">
+          <table style="width: 100%; border-collapse: collapse;">
+            <thead>
+              <tr style="border-bottom: 1px solid var(--color-border); font-size: 0.72rem; color: var(--color-text-muted); background: var(--color-surface);">
+                <th style="padding: 0.35rem 0.5rem; text-align: center;">Pos</th>
+                <th style="padding: 0.35rem 0.5rem; text-align: left;">SKU / Unidad</th>
+                <th style="padding: 0.35rem 0.5rem; text-align: left;">Orientación Aplicada (L×An×Al)</th>
+                <th style="padding: 0.35rem 0.5rem; text-align: left;">Coordenada Esquina Inferior (X, Y, Z)</th>
+              </tr>
+            </thead>
+            <tbody id="cp-placements-tbody">${buildPlacementRowsHtml(firstMb?.placements || [])}</tbody>
+          </table>
+        </div>
+      </details>
+    `;
   } else if (calc.status === 'oversized_item') {
+    const oversizedWeightPanel = window.renderCartpaperWeightPanelHtml({
+      physicalWeightKg: calc.totalWeightKg,
+      hasPhysicalWeight: calc.hasPhysicalWeight,
+      physicalWeightSource: calc.physicalWeightSource,
+      missingWeightSkusCount: calc.missingWeightSkusCount,
+      boxVolumetricWeightKg: calc.boxVolumetricWeightKg,
+      boxLabel: 'ítems'
+    });
     heroBoxHtml = `
-      <div style="background: rgba(239, 68, 68, 0.08); border: 1.5px solid #ef4444; border-radius: 10px; padding: 1rem;">
-        <div style="font-size: 0.9rem; font-weight: 800; color: #b91c1c; margin-bottom: 0.25rem;">
-          <i class="ri-alert-fill"></i> Producto Sobredimensionado para Cajas Estándar Cartpaper
+      <div style="background: rgba(239, 68, 68, 0.08); border: 1.5px solid #ef4444; border-radius: 10px; padding: 1rem; display: flex; flex-direction: column; gap: 0.6rem;">
+        <div>
+          <div style="font-size: 0.9rem; font-weight: 800; color: #b91c1c; margin-bottom: 0.25rem;">
+            <i class="ri-alert-fill"></i> Producto Sobredimensionado para Cajas Estándar Cartpaper
+          </div>
+          <div style="font-size: 0.8rem; color: var(--color-text-main);">
+            El producto <strong>${esc(calc.oversizedItem?.sku || '')}</strong> (${calc.oversizedItem?.length}×${calc.oversizedItem?.width}×${calc.oversizedItem?.height} cm) supera la medida máxima de línea de Cartpaper (<strong>50×40×30 cm</strong>). Se recomienda film stretch / embalaje propio o cotizar medida especial.
+          </div>
         </div>
-        <div style="font-size: 0.8rem; color: var(--color-text-main);">
-          El producto <strong>${esc(calc.oversizedItem?.sku || '')}</strong> (${calc.oversizedItem?.length}×${calc.oversizedItem?.width}×${calc.oversizedItem?.height} cm) supera la medida máxima de línea de Cartpaper (<strong>50×40×30 cm</strong>). Se recomienda film stretch / embalaje propio o cotizar medida especial.
-        </div>
+        ${oversizedWeightPanel}
       </div>
     `;
   } else {
@@ -163189,38 +163578,40 @@ window.openOrderCartpaperBoxModal = async function(orderId) {
           <i class="ri-ruler-2-line"></i> Ingresa las dimensiones de los productos abajo para calcular la caja Cartpaper
         </div>
         <div style="font-size: 0.78rem; color: var(--color-text-main);">
-          Al guardar las medidas (Largo × Ancho × Alto en cm), quedarán registradas permanentemente en el catálogo del comercio y se calculará de inmediato la caja óptima para este y futuros pedidos.
+          Al guardar las medidas (Largo × Ancho × Alto en cm) y opcionalmente el peso físico (Kg), quedarán registradas permanentemente en el catálogo del comercio y se generará el dibujo 3D de embalaje al instante.
         </div>
       </div>
     `;
   }
 
   const modalHtml = `
-    <div style="text-align: left; display: flex; flex-direction: column; gap: 0.95rem; font-family: inherit; color: var(--color-text-main);">
+    <div style="text-align: left; display: flex; flex-direction: column; gap: 0.85rem; font-family: inherit; color: var(--color-text-main);">
       ${heroBoxHtml}
-      ${placementsHtml}
+      ${viewerMountHtml}
       ${alternativesHtml}
+      ${placementsHtml}
 
-      <!-- Tabla de ítems con editor rápido de dimensiones -->
+      <!-- Tabla de ítems con editor rápido de dimensiones y peso físico -->
       <div style="border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); overflow: hidden;">
         <div style="padding: 0.55rem 0.85rem; background: var(--color-bg); border-bottom: 1px solid var(--color-border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
           <span style="font-size: 0.8rem; font-weight: 800;">
-            <i class="ri-ruler-line" style="color: var(--color-primary);"></i> Dimensiones de Productos del Pedido (${calc.totalPhysicalUnits || 0} unid.)
+            <i class="ri-ruler-line" style="color: var(--color-primary);"></i> Dimensiones y Peso de Productos del Pedido (${calc.totalPhysicalUnits || 0} unid.)
           </span>
           <button type="button" onclick="window.saveOrderSkuDimensionsFromBoxModal('${order.id}')" class="btn btn-primary btn-sm" style="padding: 0.28rem 0.7rem; font-size: 0.74rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem;">
-            <i class="ri-save-line"></i> Guardar Medidas en Catálogo y Recalcular
+            <i class="ri-save-line"></i> Guardar Medidas / Peso y Recalcular
           </button>
         </div>
-        <div style="max-height: 220px; overflow-y: auto;">
+        <div style="max-height: 215px; overflow-y: auto;">
           <table style="width: 100%; border-collapse: collapse;">
             <thead>
-              <tr style="border-bottom: 1px solid var(--color-border); font-size: 0.72rem; color: var(--color-text-muted); background: var(--color-surface);">
-                <th style="padding: 0.38rem 0.5rem; text-align: left;">SKU</th>
-                <th style="padding: 0.38rem 0.5rem; text-align: left;">Producto</th>
-                <th style="padding: 0.38rem 0.5rem; text-align: center;">Cant</th>
-                <th style="padding: 0.38rem 0.5rem; text-align: center;">Origen Medida</th>
-                <th style="padding: 0.38rem 0.5rem; text-align: left;">Largo × Ancho × Alto (cm)</th>
-                <th style="padding: 0.38rem 0.5rem; text-align: right;">Vol. Total</th>
+              <tr style="border-bottom: 1px solid var(--color-border); font-size: 0.71rem; color: var(--color-text-muted); background: var(--color-surface);">
+                <th style="padding: 0.36rem 0.45rem; text-align: left;">SKU</th>
+                <th style="padding: 0.36rem 0.45rem; text-align: left;">Producto</th>
+                <th style="padding: 0.36rem 0.45rem; text-align: center;">Cant</th>
+                <th style="padding: 0.36rem 0.45rem; text-align: center;">Origen</th>
+                <th style="padding: 0.36rem 0.45rem; text-align: left;">Largo × Ancho × Alto (cm)</th>
+                <th style="padding: 0.36rem 0.45rem; text-align: left;">Peso Unit.</th>
+                <th style="padding: 0.36rem 0.45rem; text-align: right;">Vol. Total</th>
               </tr>
             </thead>
             <tbody>${itemsTableRows}</tbody>
@@ -163230,18 +163621,161 @@ window.openOrderCartpaperBoxModal = async function(orderId) {
     </div>
   `;
 
+  let active3DViewer = null;
+
   Swal.fire({
-    title: `<span style="font-size: 1.1rem; font-weight: 800; display: inline-flex; align-items: center; gap: 0.45rem;"><i class="ri-box-3-fill" style="color: var(--color-primary);"></i> Cubicaje 3D y Caja Cartpaper — Pedido ${esc(orderNum)}</span>`,
+    title: `<span style="font-size: 1.08rem; font-weight: 800; display: inline-flex; align-items: center; gap: 0.45rem;"><i class="ri-box-3-fill" style="color: var(--color-primary);"></i> Cubicaje 3D y Caja Cartpaper — Pedido ${esc(orderNum)}</span>`,
     html: modalHtml,
-    width: '820px',
+    width: '900px',
     showConfirmButton: true,
     confirmButtonText: 'Cerrar',
-    confirmButtonColor: '#64748b'
+    confirmButtonColor: '#64748b',
+    didOpen: (popup) => {
+      if (!has3DScene) return;
+      const mountEl = popup.querySelector('#cp-3d-viewer-mount');
+      if (!mountEl) return;
+
+      const bindPlacementRowHovers = () => {
+        const rows = popup.querySelectorAll('.cp-placement-row');
+        rows.forEach(tr => {
+          const pos = Number(tr.getAttribute('data-pos'));
+          tr.addEventListener('mouseenter', () => {
+            if (active3DViewer) active3DViewer.focusItem(pos);
+          });
+          tr.addEventListener('mouseleave', () => {
+            if (active3DViewer) active3DViewer.focusItem(null);
+          });
+        });
+      };
+
+      const highlightPlacementRow = (pos) => {
+        popup.querySelectorAll('.cp-placement-row').forEach(tr => {
+          const rowPos = Number(tr.getAttribute('data-pos'));
+          tr.style.backgroundColor = (pos && rowPos === pos) ? 'rgba(37, 99, 235, 0.1)' : '';
+        });
+      };
+
+      const mountFn = typeof mountCartpaperBox3DViewer === 'function'
+        ? mountCartpaperBox3DViewer
+        : window.mountCartpaperBox3DViewer;
+
+      if (typeof mountFn !== 'function') return;
+
+      if (calc.status === 'single_box_fit' || calc.status === 'partial_fit') {
+        const initialBox = calc.recommendedBox;
+        active3DViewer = mountFn(mountEl, {
+          box: initialBox,
+          placements: calc.placements,
+          orderNum,
+          weightSummary: window.formatCartpaperWeightBrief(calc),
+          onFocusItem: highlightPlacementRow
+        });
+        bindPlacementRowHovers();
+
+        // Conectar clic en tarjetas de cajas alternativas para actualizar 3D + peso volumétrico en vivo
+        const altCards = Array.from(popup.querySelectorAll('.cp-alt-box-card'));
+        const heroCardEl = popup.querySelector('#cp-hero-box-card');
+        const placementsTbody = popup.querySelector('#cp-placements-tbody');
+        const placementsSummaryEl = popup.querySelector('#cp-placements-summary-label');
+
+        altCards.forEach(card => {
+          card.addEventListener('click', () => {
+            const idx = Number(card.getAttribute('data-cp-alt-idx'));
+            const chosen = topCompatible[idx];
+            if (!chosen) return;
+            const isOpt = idx === 0;
+
+            altCards.forEach((cBtn, cIdx) => {
+              const selected = cIdx === idx;
+              cBtn.style.borderColor = selected ? (isOpt ? '#10b981' : '#2563eb') : 'var(--color-border)';
+              cBtn.style.background = selected
+                ? (isOpt ? 'rgba(16, 185, 129, 0.08)' : 'rgba(37, 99, 235, 0.08)')
+                : 'var(--color-bg)';
+            });
+
+            if (heroCardEl) {
+              heroCardEl.style.borderColor = isOpt ? '#10b981' : '#3b82f6';
+              heroCardEl.innerHTML = buildSingleHeroInnerHtml(chosen, isOpt);
+            }
+            if (placementsTbody) {
+              placementsTbody.innerHTML = buildPlacementRowsHtml(chosen.placements);
+              bindPlacementRowHovers();
+            }
+            if (placementsSummaryEl) {
+              placementsSummaryEl.innerHTML = `<i class="ri-layout-masonry-line" style="color: var(--color-primary);"></i> Ubicación y Orientación 3D de cada Unidad dentro de la Caja ${esc(chosen.box.dimsLabel)} (${(chosen.placements || []).length} unid.)`;
+            }
+
+            const chosenVolKg = chosen.box.volumetricWeightKg ?? Number((chosen.box.volumeCm3 / 4000).toFixed(2));
+            active3DViewer.update({
+              box: chosen.box,
+              placements: chosen.placements,
+              orderNum,
+              weightSummary: window.formatCartpaperWeightBrief(calc, chosenVolKg)
+            });
+          });
+        });
+      } else if (calc.status === 'multi_box_fit' && calc.multiBoxes.length > 0) {
+        const firstMb = calc.multiBoxes[0];
+        const mbWeightBrief = (mb, idx) => mb.hasBoxPhysicalWeight
+          ? `Bulto #${idx + 1} · Peso físico: ${mb.boxPhysicalWeightKg} Kg · Vol. caja: ${mb.boxVolumetricWeightKg} Kg`
+          : `Bulto #${idx + 1} · Peso vol. caja: ${mb.boxVolumetricWeightKg} Kg`;
+
+        active3DViewer = mountFn(mountEl, {
+          box: firstMb.box,
+          placements: firstMb.placements,
+          orderNum,
+          subtitle: 'Bulto #1',
+          weightSummary: mbWeightBrief(firstMb, 0),
+          onFocusItem: highlightPlacementRow
+        });
+        bindPlacementRowHovers();
+
+        const mbTabs = Array.from(popup.querySelectorAll('.cp-multibox-tab'));
+        const placementsTbody = popup.querySelector('#cp-placements-tbody');
+        const placementsSummaryEl = popup.querySelector('#cp-placements-summary-label');
+
+        mbTabs.forEach(tab => {
+          tab.addEventListener('click', () => {
+            const idx = Number(tab.getAttribute('data-cp-mb-idx'));
+            const mb = calc.multiBoxes[idx];
+            if (!mb) return;
+
+            mbTabs.forEach((t, tIdx) => {
+              const active = tIdx === idx;
+              t.style.borderColor = active ? '#2563eb' : 'var(--color-border)';
+              t.style.background = active ? 'rgba(37, 99, 235, 0.1)' : 'var(--color-surface)';
+            });
+
+            if (placementsTbody) {
+              placementsTbody.innerHTML = buildPlacementRowsHtml(mb.placements);
+              bindPlacementRowHovers();
+            }
+            if (placementsSummaryEl) {
+              placementsSummaryEl.innerHTML = `<i class="ri-layout-masonry-line" style="color: var(--color-primary);"></i> Coordenadas 3D — Bulto #${idx + 1} (${(mb.placements || []).length} unid.)`;
+            }
+
+            active3DViewer.update({
+              box: mb.box,
+              placements: mb.placements,
+              orderNum,
+              subtitle: `Bulto #${idx + 1}`,
+              weightSummary: mbWeightBrief(mb, idx)
+            });
+          });
+        });
+      }
+    },
+    willClose: () => {
+      if (active3DViewer && typeof active3DViewer.destroy === 'function') {
+        active3DViewer.destroy();
+        active3DViewer = null;
+      }
+    }
   });
 };
 
 /**
- * Guarda las dimensiones (Largo x Ancho x Alto cm) editadas directamente desde el modal de Caja Cartpaper
+ * Guarda las dimensiones (Largo x Ancho x Alto cm) y peso físico (Kg) editados desde el modal de Caja Cartpaper
  * hacia la tabla `products` de Supabase y recalcula el pedido en tiempo real.
  */
 window.saveOrderSkuDimensionsFromBoxModal = async function(orderId) {
@@ -163252,6 +163786,7 @@ window.saveOrderSkuDimensionsFromBoxModal = async function(orderId) {
   const lInputs = Array.from(document.querySelectorAll('.cp-sku-dim-l'));
   const wInputs = Array.from(document.querySelectorAll('.cp-sku-dim-w'));
   const hInputs = Array.from(document.querySelectorAll('.cp-sku-dim-h'));
+  const weightInputs = Array.from(document.querySelectorAll('.cp-sku-dim-weight'));
 
   const updates = [];
   for (let i = 0; i < lInputs.length; i++) {
@@ -163260,42 +163795,61 @@ window.saveOrderSkuDimensionsFromBoxModal = async function(orderId) {
     const l = parseFloat(lInputs[i].value) || 0;
     const w = parseFloat(wInputs[i]?.value) || 0;
     const h = parseFloat(hInputs[i]?.value) || 0;
+    const weight = parseFloat(weightInputs[i]?.value) || 0;
 
-    if (prodId && l > 0 && w > 0 && h > 0) {
-      const rawVolM3 = (l * w * h) / 1000000;
-      const volumen = typeof window.roundUpVolume === 'function' ? window.roundUpVolume(rawVolM3) : Number(rawVolM3.toFixed(6));
-      updates.push({ prodId, sku, length: l, width: w, height: h, volumen });
+    const hasDims = l > 0 && w > 0 && h > 0;
+    const hasWeight = weight > 0;
+
+    if (prodId && (hasDims || hasWeight)) {
+      const entry = { prodId, sku, hasDims, hasWeight };
+      if (hasDims) {
+        const rawVolM3 = (l * w * h) / 1000000;
+        const volumen = typeof window.roundUpVolume === 'function' ? window.roundUpVolume(rawVolM3) : Number(rawVolM3.toFixed(6));
+        entry.length = l;
+        entry.width = w;
+        entry.height = h;
+        entry.volumen = volumen;
+      }
+      if (hasWeight) {
+        entry.weight = Number(weight.toFixed(3));
+      }
+      updates.push(entry);
     }
   }
 
   if (updates.length === 0) {
-    Swal.showValidationMessage('Ingresa Largo, Ancho y Alto mayores a 0 en al menos un producto con ID de catálogo.');
+    Swal.showValidationMessage('Ingresa Largo, Ancho y Alto o un Peso (Kg) mayor a 0 en al menos un producto con ID de catálogo.');
     return;
   }
 
   try {
     window.loadedProductDimensionsMap = window.loadedProductDimensionsMap || {};
     for (const u of updates) {
-      const payload = {
-        length: u.length,
-        width: u.width,
-        height: u.height,
-        largo: u.length,
-        ancho: u.width,
-        alto: u.height,
-        volumen: u.volumen
-      };
+      const payload = {};
+      if (u.hasDims) {
+        payload.length = u.length;
+        payload.width = u.width;
+        payload.height = u.height;
+        payload.largo = u.length;
+        payload.ancho = u.width;
+        payload.alto = u.height;
+        payload.volumen = u.volumen;
+      }
+      if (u.hasWeight) {
+        payload.weight = u.weight;
+      }
+
       const { error } = await supabase
         .from('products')
         .update(payload)
         .eq('id', u.prodId);
       if (error) throw error;
 
+      const prevCached = window.loadedProductDimensionsMap[u.prodId] || {};
       window.loadedProductDimensionsMap[u.prodId] = {
-        length: u.length,
-        width: u.width,
-        height: u.height,
-        volumen: u.volumen
+        ...prevCached,
+        ...(u.hasDims ? { length: u.length, width: u.width, height: u.height, volumen: u.volumen } : {}),
+        ...(u.hasWeight ? { weight: u.weight } : {})
       };
 
       // Actualizar todos los pedidos cargados en memoria que contengan este producto
@@ -163303,10 +163857,15 @@ window.saveOrderSkuDimensionsFromBoxModal = async function(orderId) {
         let matched = false;
         (o.order_items || []).forEach(oi => {
           if ((oi.product_id === u.prodId || oi.products?.id === u.prodId) && oi.products) {
-            oi.products.length = u.length;
-            oi.products.width = u.width;
-            oi.products.height = u.height;
-            oi.products.volumen = u.volumen;
+            if (u.hasDims) {
+              oi.products.length = u.length;
+              oi.products.width = u.width;
+              oi.products.height = u.height;
+              oi.products.volumen = u.volumen;
+            }
+            if (u.hasWeight) {
+              oi.products.weight = u.weight;
+            }
             matched = true;
           }
         });
@@ -163320,11 +163879,11 @@ window.saveOrderSkuDimensionsFromBoxModal = async function(orderId) {
       window.applyWmsFiltersAndRender();
     }
 
-    // Reabrir modal actualizado con el nuevo cálculo 3D
+    // Reabrir modal actualizado con el nuevo cálculo 3D y pesos
     await window.openOrderCartpaperBoxModal(orderId);
   } catch (err) {
-    console.error('Error guardando dimensiones desde modal Cartpaper:', err);
-    Swal.fire('Error', 'No se pudieron guardar las dimensiones: ' + (err.message || err), 'error');
+    console.error('Error guardando dimensiones/peso desde modal Cartpaper:', err);
+    Swal.fire('Error', 'No se pudieron guardar las dimensiones/peso: ' + (err.message || err), 'error');
   }
 };
 

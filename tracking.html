@@ -2302,8 +2302,15 @@
       const snapGs = String(snap.gs || '').toUpperCase();
       const ordSt = String(merged.status || '').toLowerCase();
 
+      const isSnapAlert = /(no pudo ser entregad|no se pudo entregar|no fue entregad|no entregad|sin entregar|not_delivered|not delivered|undelivered|devoluci[oó]n|devuelt|return_delivered|incidenc|no retirado|rechazado|extraviad|da[nñ]ad|retenid|fallid)/i.test(snapSt) || snapGs === 'ALERTA' || snapGs === 'DEVOLUCIÓN';
+      const isSnapPosDelivered = !isSnapAlert && (/(entregad|delivered|entrega exitosa|recibido conforme)/i.test(snapSt) || snapGs === 'ENTREGADO') && !/(disponible para retiro|listo para retiro|delivered_pudo)/i.test(snapSt);
+
       // Advance status if shipment snapshot reflects courier progress
-      if (snapSt.includes('entregad') || snapSt === 'delivered' || snapGs === 'ENTREGADO') {
+      if (isSnapAlert) {
+        if (!ordSt.includes('entreg')) {
+          merged.status = 'Incidencia';
+        }
+      } else if (isSnapPosDelivered) {
         merged.status = 'Entregado';
         if (!merged.delivered_at && snap.up) merged.delivered_at = snap.up;
       } else if (
@@ -2320,10 +2327,6 @@
       ) {
         if (!ordSt.includes('entreg') && !ordSt.includes('despach') && !ordSt.includes('tránsito') && !ordSt.includes('transito')) {
           merged.status = 'Listo para despacho';
-        }
-      } else if (snapSt.includes('incidenc') || snapSt.includes('no retirado') || snapSt.includes('rechazado') || snapGs === 'ALERTA') {
-        if (!ordSt.includes('entreg')) {
-          merged.status = 'Incidencia';
         }
       }
 
@@ -2360,7 +2363,7 @@
         categoria_entrega: 'DISTRIBUCIÓN',
         shipping_city: snap.ct || null,
         created_at: snap.dt || new Date().toISOString(),
-        delivered_at: (String(snap.st || '').toLowerCase().includes('entregad') || snap.gs === 'ENTREGADO') ? (snap.up || snap.dt) : null,
+        delivered_at: ((/(entregad|delivered|entrega exitosa|recibido conforme)/i.test(String(snap.st || '')) && !/(no pudo ser entregad|no se pudo entregar|no fue entregad|no entregad|sin entregar|not_delivered|not delivered|undelivered|devoluci[oó]n|devuelt|return_delivered|disponible para retiro|delivered_pudo)/i.test(String(snap.st || ''))) || snap.gs === 'ENTREGADO') ? (snap.up || snap.dt) : null,
         picking_info: null,
         optiroute_info: {
           is_optiroute: String(snap.cr || '').toUpperCase().includes('STOCKA') || String(snap.cr || '').toUpperCase().includes('OPTIROUTE'),
