@@ -400,29 +400,46 @@ async function syncWooDelivery() {
     console.log(`✅ Mapa de siglas cargado: ${Object.keys(configMap).length} comercios.`);
   }
 
-  // 4.2 Cargar caché existente de woodelivery_envios (para delta-skip y preservación de POD)
+  // 4.2 Cargar caché existente de woodelivery_envios paginada (evita el tope de 1,000 filas de PostgREST)
   const existingWdMap = new Map();
   let wdTableAvailable = true;
+  const WD_CACHE_COLS = 'external_key, task_id, status_id, status_wms_normalized, is_final, wd_modified_at, pod_fetched_at, pod_images, history_events, comercio, source_kind';
   try {
-    const since60d = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString();
-    const { data: existingRows, error: wdErr } = await supabase
-      .from('woodelivery_envios')
-      .select('external_key, task_id, status_id, is_final, wd_modified_at, pod_fetched_at, pod_images, history_events, comercio, source_kind')
-      .gte('updated_at', since60d)
-      .limit(10000);
+    const cacheDays = Math.max(90, (EXPLICIT_DAYS || 45) + 30);
+    const sinceCache = new Date(Date.now() - cacheDays * 24 * 60 * 60 * 1000).toISOString();
+    const pageSize = 1000;
+    let from = 0;
+    let pagesLoaded = 0;
 
-    if (wdErr) {
-      wdTableAvailable = false;
-      console.warn(`⚠️ Tabla woodelivery_envios no disponible aún (${wdErr.message}).${DRY_RUN ? ' Continuando en modo --dry-run.' : ''}`);
-      if (!DRY_RUN) {
-        console.error('❌ Aplica primero la migración supabase/migrations/20261127_woodelivery_integration.sql antes de ejecutar sin --dry-run.');
-        process.exit(1);
+    while (true) {
+      const { data: existingRows, error: wdErr } = await supabase
+        .from('woodelivery_envios')
+        .select(WD_CACHE_COLS)
+        .gte('updated_at', sinceCache)
+        .order('external_key', { ascending: true })
+        .range(from, from + pageSize - 1);
+
+      if (wdErr) {
+        wdTableAvailable = false;
+        console.warn(`⚠️ Tabla woodelivery_envios no disponible aún (${wdErr.message}).${DRY_RUN ? ' Continuando en modo --dry-run.' : ''}`);
+        if (!DRY_RUN) {
+          console.error('❌ Aplica primero la migración supabase/migrations/20261127_woodelivery_integration.sql antes de ejecutar sin --dry-run.');
+          process.exit(1);
+        }
+        break;
       }
-    } else if (existingRows) {
+
+      if (!existingRows || existingRows.length === 0) break;
+      pagesLoaded++;
       for (const row of existingRows) {
         existingWdMap.set(String(row.external_key).trim(), row);
       }
-      console.log(`📦 Caché previa woodelivery_envios cargada: ${existingWdMap.size} registro(s).`);
+      if (existingRows.length < pageSize) break;
+      from += pageSize;
+    }
+
+    if (wdTableAvailable) {
+      console.log(`📦 Caché previa woodelivery_envios cargada: ${existingWdMap.size} registro(s) en ${pagesLoaded} página(s).`);
     }
   } catch (e) {
     wdTableAvailable = false;
@@ -674,6 +691,33 @@ async function syncWooDelivery() {
 
     console.log(`🧩 Envíos únicos agrupados por externalKey: ${tasksByExternalKey.size} (omitidas sistema: ${skippedSystemCount})`);
 
+    // Respaldo PK: cargar cualquier external_key presente en esta corrida que haya quedado fuera de la ventana temporal de caché
+    if (wdTableAvailable && tasksByExternalKey.size > 0) {
+      const missingCacheKeys = [];
+      for (const ek of tasksByExternalKey.keys()) {
+        if (!existingWdMap.has(ek)) missingCacheKeys.push(ek);
+      }
+      if (missingCacheKeys.length > 0) {
+        let extraLoaded = 0;
+        for (let i = 0; i < missingCacheKeys.length; i += 200) {
+          const chunk = missingCacheKeys.slice(i, i + 200);
+          const { data: extraRows } = await supabase
+            .from('woodelivery_envios')
+            .select(WD_CACHE_COLS)
+            .in('external_key', chunk);
+          if (extraRows) {
+            for (const row of extraRows) {
+              existingWdMap.set(String(row.external_key).trim(), row);
+              extraLoaded++;
+            }
+          }
+        }
+        if (extraLoaded > 0) {
+          console.log(`   🔁 Respaldo PK woodelivery_envios: +${extraLoaded} registro(s) previos recuperados para preservar POD/delta-skip.`);
+        }
+      }
+    }
+
     // Identificar candidatos para enriquecimiento POD + Timeline (solo source_kind='lightdata' en 50/51/52)
     const podCandidates = [];
     for (const [ek, taskList] of tasksByExternalKey.entries()) {
@@ -808,6 +852,7 @@ async function syncWooDelivery() {
     meliFlexAuditCount: 0,
     otherAuditCount: 0,
     skippedFinalUnchanged: 0,
+    skippedOpenUnchanged: 0,
     toUpsert: 0,
     multiTaskMerged: 0,
     byNormStatus: {},
@@ -859,7 +904,12 @@ async function syncWooDelivery() {
     const existing = existingWdMap.get(ek) || null;
     const enrichedPod = podEnrichmentMap.get(String(winner.id)) || null;
 
-    // Delta-skip: si ya está congelado en estado final, misma tarea, misma modificación y no hay nuevo POD
+    const myId = String(winner.tag3 || ldRow?.tracking || '').trim() || null;
+    const comercio = ldRow?.comercio || existing?.comercio || resolveComercioFromSigla(myId, configMap) || null;
+
+    // Delta-skip:
+    // 1) Si ya está congelado en estado final, misma tarea, misma modificación y no hay nuevo POD -> omitir
+    // 2) Si aún está abierto pero no cambió tarea, modificación, estado, bandera final ni comercio -> omitir
     const sameTask = existing && Number(existing.task_id) === Number(winner.id);
     const sameMod = existing && existing.wd_modified_at && winModIso &&
       new Date(existing.wd_modified_at).getTime() === new Date(winModIso).getTime();
@@ -868,8 +918,17 @@ async function syncWooDelivery() {
       continue;
     }
 
-    const myId = String(winner.tag3 || ldRow?.tracking || '').trim() || null;
-    const comercio = ldRow?.comercio || existing?.comercio || resolveComercioFromSigla(myId, configMap) || null;
+    const sameOpenState = existing && !existing.is_final && sameTask && sameMod && !enrichedPod &&
+      Number(existing.status_id) === Number(cls.statusId) &&
+      String(existing.status_wms_normalized || '') === String(cls.statusNorm || '') &&
+      Boolean(existing.is_final) === Boolean(cls.isFinal) &&
+      String(existing.comercio || '') === String(comercio || '') &&
+      String(existing.source_kind || '') === String(sourceKind || '');
+    if (sameOpenState) {
+      stats.skippedOpenUnchanged++;
+      continue;
+    }
+
     const taskGuid = String(winner.guid || '').trim();
     const trackingUrl = taskGuid ? `${BASE_URL}/t?q=${encodeURIComponent(taskGuid)}` : null;
 
@@ -950,7 +1009,7 @@ async function syncWooDelivery() {
     }
   } else if (upsertPayloads.length > 0) {
     console.log(`\n🚀 Upsertando ${upsertPayloads.length} registro(s) en public.woodelivery_envios...`);
-    const batchSize = 100;
+    const batchSize = 50;
     for (let i = 0; i < upsertPayloads.length; i += batchSize) {
       const batch = upsertPayloads.slice(i, i + batchSize);
       const { error: upErr } = await supabase
@@ -988,6 +1047,7 @@ async function syncWooDelivery() {
   console.log(`     · Otros (solo auditoría):    ${stats.otherAuditCount}`);
   console.log(`   - Multi-tareas consolidadas:   ${stats.multiTaskMerged}`);
   console.log(`   - Omitidos (final sin cambio): ${stats.skippedFinalUnchanged}`);
+  console.log(`   - Omitidos (abierto sin cambio): ${stats.skippedOpenUnchanged}`);
   console.log(`   - Listos/Upsertados BD:        ${DRY_RUN ? stats.toUpsert + ' (simulados)' : `${dbUpserted} OK / ${dbErrors} err`}`);
   console.log(`   - POD + Timeline capturados:   ${podFetchedCount}`);
   console.log(`   - Distribución normalizada:    ${JSON.stringify(stats.byNormStatus)}`);
