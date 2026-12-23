@@ -14,6 +14,7 @@
     "sync:lightdata": "node sync_lightdata.js",
     "sync:woodelivery": "node sync_woodelivery.js",
     "sync:enviame": "node sync_enviame.js",
+    "sync:picker": "node sync_to_picker.js",
     "bridge:leads": "node stocka_leads_bridge.js"
   },
   "dependencies": {

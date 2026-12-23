@@ -1,0 +1,42 @@
+name: Sync WMS <-> Picker
+
+on:
+  schedule:
+    # Cada 30 minutos en minutos fuera de punta (:13 y :43) para sincronización bidireccional y enriquecimiento de historial Picker -> WMS
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+    inputs:
+      enrich_days:
+        description: 'Días hacia atrás para enriquecer pedidos procesados sin historial Picker (default 14)'
+        required: false
+        default: '14'
+
+concurrency:
+  group: sync-wms-picker
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Run Bidirectional Picker Sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci || npm install --prefer-offline --no-audit --no-fund
+
+      - name: Run WMS <-> Picker Sync
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ENRICH_DAYS: ${{ github.event.inputs.enrich_days || '14' }}
+        run: node sync_to_picker.js

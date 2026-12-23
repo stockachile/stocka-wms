@@ -145,6 +145,7 @@ serve(async (req) => {
       'Jumpseller': { file: 'sync_jumpseller.yml' },
       'Enviame': { file: 'sync_enviame.yml' },
       'Envíame': { file: 'sync_enviame.yml' },
+      'Picker': { file: 'sync_to_picker.yml' },
       'HealthCheck': { file: 'healthcheck_integrations.yml' },
       'Marketplaces': { file: 'sync_marketplaces.yml', inputs: { scope: 'marketplaces' } },
       'EcommerceBackup': { file: 'sync_marketplaces.yml', inputs: { scope: 'ecommerce' } },

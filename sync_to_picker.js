@@ -8,6 +8,7 @@
 const { createClient } = require('@supabase/supabase-js');
 const fs = require('fs');
 const { buildPickerOrderMeta, resolveProductImageForPicker } = require('./services/picker_order_meta');
+const { enrichOrdersPickerHistory } = require('./services/picker_history_enrichment');
 
 // 1. Cargar variables de entorno del WMS
 const envPath = '.env';
@@ -499,10 +500,11 @@ async function run() {
       .eq('picking_match_strict', true);
     const strictComerciosSet = new Set((strictComercios || []).map(c => String(c.comercio).trim().toUpperCase()));
 
-    // 1. Obtener todos los pedidos del WMS en estado "En preparación"
-    const { data: wmsOrders, error: wmsErr } = await wmsClient
-      .from('orders')
-      .select(`
+    // 1. Obtener todos los pedidos del WMS en estado "En preparación" (paginado para soportar >1.000 pedidos en picos)
+    const wmsOrders = await fetchAllRowsPaginated(() =>
+      wmsClient
+        .from('orders')
+        .select(`
         id,
         created_at,
         external_order_number,
@@ -560,14 +562,23 @@ async function run() {
         raw_lightdata_data,
         order_items (quantity, product_id, tag, is_gift, campaign_id, is_picking_request, products(id, comercio, sku, name, price, image_url, options, is_virtual, barcode, barcode_wms, send_barcode_to_picker, send_barcode_wms_to_picker, picking_match_strict, alias, send_alias_to_picker, color, talla, variable_1, variable_2, woocommerce_product_id, woocommerce_variation_id, tiendanube_product_id, tiendanube_variant_id, jumpseller_product_id, jumpseller_variant_id, raw_paris_data, raw_falabella_data, raw_jumpseller_data, raw_tiendanube_data, raw_woocommerce_data, raw_meli_data, raw_ripley_data))
       `)
-      .eq('estado_wms', 'En preparación');
+        .eq('estado_wms', 'En preparación')
+        .order('created_at', { ascending: true })
+    );
 
-    if (wmsErr) throw wmsErr;
+    const enrichDaysRaw = parseInt(process.env.ENRICH_DAYS || '', 10);
+    const enrichLookbackDays = (!Number.isNaN(enrichDaysRaw) && enrichDaysRaw > 0) ? enrichDaysRaw : 14;
 
     if (!wmsOrders || wmsOrders.length === 0) {
       console.log("ℹ️ No hay pedidos en estado 'En preparación' en el WMS.");
       await syncPickedRetiroOrdersToEntregado();
       await cleanupClosedOrdersFromPickerActive();
+      await enrichOrdersPickerHistory({
+        wmsClient,
+        pickerClient,
+        lookbackDays: enrichLookbackDays,
+        logPrefix: '[SYNC PICKER ENRICH]'
+      });
       return;
     }
 
@@ -1124,13 +1135,17 @@ async function run() {
           const scLabel = (matchedLog && matchedLog.scanned_label) || firstAct.scanned_label || null;
           const nowIso = new Date().toISOString();
           const orderHistoryLogs = validOrderLogs.length > 0 ? validOrderLogs : (matchedLog ? [matchedLog] : []);
+          const pickedAtMs = matchedLog ? extractPickerRowTimestampMs(matchedLog) : extractPickerRowTimestampMs(firstAct);
+          const pickedAtIso = pickedAtMs > 0 ? new Date(pickedAtMs).toISOString() : nowIso;
           const pickerHistorySnapshot = {
             status: finalStatus,
             operator: finalOp,
             sucursal: (matchedLog && matchedLog.sucursal) || firstAct.sucursal || wmsOrder.sucursal_pickeo || 'Sucursal Ñuñoa',
+            picked_at: pickedAtIso,
             scanned_label: scLabel,
             items_summary: (matchedLog && matchedLog.items_summary) || null,
             observation: firstAct.observation || (matchedLog && matchedLog.comentarios) || null,
+            logs: orderHistoryLogs,
             history_logs: orderHistoryLogs,
             synced_at: nowIso
           };
@@ -1142,7 +1157,7 @@ async function run() {
               status: targetInternalStatus,
               picker_status: finalStatus,
               picker_operator: finalOp,
-              picker_last_synced_at: nowIso,
+              picker_last_synced_at: pickedAtIso,
               picker_history_snapshot: pickerHistorySnapshot,
               picking_request_status: 'completada',
               ...(wmsOrder.picker_alert_active ? { picker_alert_active: false, picker_alert_status: 'resuelta' } : {})
@@ -1160,10 +1175,22 @@ async function run() {
 
             const res = await wmsClient.from('orders').update(completedPayload).in('id', targetGroupOrderIds);
             if (res.error) throw res.error;
-          } catch (_) {
-            const fbPayload = { estado_wms: targetWmsState, status: targetInternalStatus };
+          } catch (updErr) {
+            console.warn(`⚠️ [SYNC PICKER] Fallback en actualización completada para ${orderNo}:`, updErr?.message || updErr);
+            const fbPayload = {
+              estado_wms: targetWmsState,
+              status: targetInternalStatus,
+              picker_status: finalStatus,
+              picker_operator: finalOp,
+              picker_last_synced_at: pickedAtIso
+            };
             if (isRetirado || isRetiro) fbPayload.stock_descontado = true;
-            await wmsClient.from('orders').update(fbPayload).in('id', targetGroupOrderIds);
+            const fbRes = await wmsClient.from('orders').update(fbPayload).in('id', targetGroupOrderIds);
+            if (fbRes.error) {
+              const minPayload = { estado_wms: targetWmsState, status: targetInternalStatus };
+              if (isRetirado || isRetiro) minPayload.stock_descontado = true;
+              await wmsClient.from('orders').update(minPayload).in('id', targetGroupOrderIds);
+            }
           }
           const pickupKeys = [orderNo, '#' + orderNo.replace(/^#/, ''), orderNo.replace(/^#/, '')];
           if (isRetirado) {
@@ -1647,13 +1674,18 @@ async function run() {
                 console.log(`📦 Pedido ${orderNo} fue entregado en Punto de Retiro. Sincronizando WMS a 'Entregado'...`);
                 const nowIso = new Date().toISOString();
                 const orderHistoryLogs = (allLogsByOrderMap.get(cleanOrderNo) || []).filter(l => isPickerRowAfterOrderCreation(wmsOrder, l));
+                const retOp = orderHistoryLogs[0]?.picker || 'Punto de Retiro';
+                const retPickedAtMs = orderHistoryLogs[0] ? extractPickerRowTimestampMs(orderHistoryLogs[0]) : extractPickerRowTimestampMs(pickupCheck);
+                const retPickedAtIso = retPickedAtMs > 0 ? new Date(retPickedAtMs).toISOString() : nowIso;
                 const retSnap = {
                   status: 'Retirado',
-                  operator: orderHistoryLogs[0]?.picker || null,
+                  operator: retOp,
                   sucursal: wmsOrder.sucursal_pickeo || 'Sucursal Ñuñoa',
+                  picked_at: retPickedAtIso,
                   scanned_label: orderHistoryLogs[0]?.scanned_label || null,
                   items_summary: orderHistoryLogs[0]?.items_summary || null,
                   observation: orderHistoryLogs[0]?.comentarios || null,
+                  logs: orderHistoryLogs,
                   history_logs: orderHistoryLogs,
                   synced_at: nowIso
                 };
@@ -1664,10 +1696,13 @@ async function run() {
                   delivered_at: nowIso,
                   closed_at: nowIso,
                   closed_by_automation: 'auto-pickup-retirado-to-entregado',
+                  picker_status: 'Retirado',
+                  picker_operator: retOp,
+                  picker_last_synced_at: retPickedAtIso,
                   picker_history_snapshot: retSnap
                 }).in('id', targetGroupOrderIds);
                 if (upEntErr) {
-                  await wmsClient.from('orders').update({ estado_wms: 'Entregado', status: 'retirado', stock_descontado: true }).in('id', targetGroupOrderIds);
+                  await wmsClient.from('orders').update({ estado_wms: 'Entregado', status: 'retirado', stock_descontado: true, picker_status: 'Retirado', picker_operator: retOp, picker_last_synced_at: retPickedAtIso }).in('id', targetGroupOrderIds);
                 }
                 await wmsClient.from('store_pickups').update({ estado_pedido: 'ENTREGADO' }).in('pedido', [orderNo, '#' + orderNo.replace(/^#/, ''), orderNo.replace(/^#/, '')]);
                 isPickupHandled = true;
@@ -1713,13 +1748,17 @@ async function run() {
           const nowIso = new Date().toISOString();
           const validOrderLogsB = (allLogsByOrderMap.get(cleanOrderNo) || []).filter(l => isPickerRowAfterOrderCreation(wmsOrder, l));
           const orderHistoryLogs = validOrderLogsB.length > 0 ? validOrderLogsB : logs;
+          const pickedAtMsB = extractPickerRowTimestampMs(logs[0]);
+          const pickedAtIsoB = pickedAtMsB > 0 ? new Date(pickedAtMsB).toISOString() : nowIso;
           const pickerHistorySnapshot = {
             status: logs[0].estado,
             operator: logs[0].picker || null,
             sucursal: logs[0].sucursal || wmsOrder.sucursal_pickeo || 'Sucursal Ñuñoa',
+            picked_at: pickedAtIsoB,
             scanned_label: logs[0].scanned_label || null,
             items_summary: logs[0].items_summary || null,
             observation: logs[0].comentarios || null,
+            logs: orderHistoryLogs,
             history_logs: orderHistoryLogs,
             synced_at: nowIso
           };
@@ -1733,7 +1772,7 @@ async function run() {
               status: targetInternalStatus,
               picker_status: logs[0].estado,
               picker_operator: logs[0].picker || null,
-              picker_last_synced_at: nowIso,
+              picker_last_synced_at: pickedAtIsoB,
               picker_history_snapshot: pickerHistorySnapshot,
               picking_request_status: 'completada',
               ...(wmsOrder.picker_alert_active ? { picker_alert_active: false, picker_alert_status: 'resuelta' } : {})
@@ -1755,14 +1794,27 @@ async function run() {
               .update(completedPayload)
               .in('id', targetGroupOrderIds);
             if (res.error) throw res.error;
-          } catch (_) {
-            const fbPayload = { estado_wms: targetWmsState, status: targetInternalStatus };
+          } catch (updErrB) {
+            console.warn(`⚠️ [SYNC PICKER] Fallback en actualización Case B para ${orderNo}:`, updErrB?.message || updErrB);
+            const fbPayload = {
+              estado_wms: targetWmsState,
+              status: targetInternalStatus,
+              picker_status: logs[0].estado,
+              picker_operator: logs[0].picker || null,
+              picker_last_synced_at: pickedAtIsoB
+            };
             if (isRetirado || isRetiro) fbPayload.stock_descontado = true;
             const fallbackRes = await wmsClient
               .from('orders')
               .update(fbPayload)
               .in('id', targetGroupOrderIds);
             wmsUpdateErr = fallbackRes.error;
+            if (wmsUpdateErr) {
+              const minPayload = { estado_wms: targetWmsState, status: targetInternalStatus };
+              if (isRetirado || isRetiro) minPayload.stock_descontado = true;
+              const minRes = await wmsClient.from('orders').update(minPayload).in('id', targetGroupOrderIds);
+              wmsUpdateErr = minRes.error;
+            }
           }
 
           const pickupKeys = [orderNo, '#' + orderNo.replace(/^#/, ''), orderNo.replace(/^#/, '')];
@@ -1942,6 +1994,15 @@ async function run() {
     //    (ej: por automatización "En tránsito -> Despachado" o "Entregado -> Entregado")
     await cleanupClosedOrdersFromPickerActive();
 
+    // 5. Enriquecer pedidos ya procesados (Pickeado / Listo para retiro / Despachado / Entregado) sin snapshot de Picker
+    //    (cubre pedidos cerrados por automatizaciones de transporte o sin operario registrado)
+    await enrichOrdersPickerHistory({
+      wmsClient,
+      pickerClient,
+      lookbackDays: enrichLookbackDays,
+      logPrefix: '[SYNC PICKER ENRICH]'
+    });
+
   } catch (err) {
     console.error("❌ Error general durante la sincronización:", err.message);
   }
@@ -2032,14 +2093,20 @@ async function syncPickedRetiroOrdersToEntregado() {
     for (const { ord, pickup, log } of toEntregado) {
       const orderNo = String(ord.external_order_number || ord.id);
       const nowIso = new Date().toISOString();
+      const retOp = log?.picker || 'Punto de Retiro';
+      const retPickedAtMs = log ? extractPickerRowTimestampMs(log) : extractPickerRowTimestampMs(pickup);
+      const retPickedAtIso = retPickedAtMs > 0 ? new Date(retPickedAtMs).toISOString() : nowIso;
+      const retLogs = log ? [log] : [];
       const pickerSnap = {
         status: 'Retirado',
-        operator: log?.picker || null,
+        operator: retOp,
         sucursal: log?.sucursal || pickup?.sucursal || ord.sucursal_pickeo || 'Sucursal Ñuñoa',
+        picked_at: retPickedAtIso,
         scanned_label: log?.scanned_label || null,
         items_summary: log?.items_summary || null,
         observation: log?.comentarios || null,
-        history_logs: log ? [log] : [],
+        logs: retLogs,
+        history_logs: retLogs,
         synced_at: nowIso
       };
 
@@ -2053,13 +2120,16 @@ async function syncPickedRetiroOrdersToEntregado() {
           delivered_at: nowIso,
           closed_at: nowIso,
           closed_by_automation: 'auto-pickup-retirado-to-entregado',
+          picker_status: 'Retirado',
+          picker_operator: retOp,
+          picker_last_synced_at: retPickedAtIso,
           picker_history_snapshot: pickerSnap
         })
         .eq('id', ord.id);
       if (upErr) {
         await wmsClient
           .from('orders')
-          .update({ estado_wms: 'Entregado', status: 'retirado', stock_descontado: true })
+          .update({ estado_wms: 'Entregado', status: 'retirado', stock_descontado: true, picker_status: 'Retirado', picker_operator: retOp, picker_last_synced_at: retPickedAtIso })
           .eq('id', ord.id);
       }
       await wmsClient

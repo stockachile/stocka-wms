@@ -11850,21 +11850,34 @@ window.getPickerStatusForOrder = function(order) {
   if (!order) return null;
   const comNorm = String(order.comercio || '').trim().toUpperCase();
 
-  // SHORT-CIRCUIT O(1) para pedidos cerrados en Entregado: leer desde snapshot local sellado en BD
+  const _hasPopulatedPickSnap = (ord) => {
+    const sp = ord?.closed_snapshot?.picking || ord?.picker_history_snapshot || null;
+    if (!sp || typeof sp !== 'object') return false;
+    const logsArr = Array.isArray(sp.history_logs) && sp.history_logs.length > 0
+      ? sp.history_logs
+      : (Array.isArray(sp.logs) && sp.logs.length > 0 ? sp.logs : []);
+    const op = String(sp.operator || sp.picker || ord?.picker_operator || '').trim();
+    return Boolean((op && op !== '-' && op.toLowerCase() !== 'no informado') || logsArr.length > 0);
+  };
+
+  // SHORT-CIRCUIT O(1) para pedidos cerrados en Entregado solo si tienen snapshot real de Picker (o son venta POS sin Picker)
   if (order.estado_wms === 'Entregado') {
     const snapPick = order.closed_snapshot?.picking || order.picker_history_snapshot || null;
-    const isRetiro = String(order.categoria_entrega || '').toUpperCase().trim() === 'RETIRO';
-    const rawSt = snapPick?.status || snapPick?.estado || order.picker_status || (isRetiro ? 'Retirado' : 'Completado');
-    return {
-      status: rawSt,
-      operator: snapPick?.operator || snapPick?.picker || order.picker_operator || null,
-      sucursal: snapPick?.warehouse || snapPick?.sucursal || order.sucursal_pickeo || null,
-      comercio: comNorm || null,
-      isActive: false,
-      isCompleted: true,
-      source: 'closed_snapshot',
-      updatedAt: snapPick?.picked_at || snapPick?.created_at || order.picker_last_synced_at || order.delivered_at || null
-    };
+    const isPos = order.closed_by_automation === 'auto-pos-sale-to-entregado' || String(order.categoria_entrega || '').toUpperCase().trim() === 'SHOP POINT (POS)';
+    if (snapPick && (_hasPopulatedPickSnap(order) || isPos)) {
+      const isRetiro = String(order.categoria_entrega || '').toUpperCase().trim() === 'RETIRO';
+      const rawSt = snapPick?.status || snapPick?.estado || order.picker_status || (isRetiro ? 'Retirado' : 'Completado');
+      return {
+        status: rawSt,
+        operator: snapPick?.operator || snapPick?.picker || order.picker_operator || null,
+        sucursal: snapPick?.warehouse || snapPick?.sucursal || order.sucursal_pickeo || null,
+        comercio: comNorm || null,
+        isActive: false,
+        isCompleted: true,
+        source: 'closed_snapshot',
+        updatedAt: snapPick?.picked_at || snapPick?.created_at || order.picker_last_synced_at || order.delivered_at || null
+      };
+    }
   }
 
   const extRaw = String(order.external_order_number || '').trim();
@@ -11931,32 +11944,40 @@ window.getPickerStatusForOrder = function(order) {
 window.fetchPickerOperators = async function(ordersList) {
   if (!ordersList || ordersList.length === 0) return;
 
-  // Hidratar localmente pedidos cerrados en Entregado sin consultar BD externa de Picker
+  // Hidratar localmente pedidos cerrados en Entregado solo si tienen snapshot real de Picker (o son venta POS)
   const activeOrdersToQuery = [];
   ordersList.forEach(o => {
     if (o.estado_wms === 'Entregado') {
       const snapPick = o.closed_snapshot?.picking || o.picker_history_snapshot || null;
-      const isRet = String(o.categoria_entrega || '').toUpperCase().trim() === 'RETIRO';
-      const stObj = {
-        status: snapPick?.status || snapPick?.estado || o.picker_status || (isRet ? 'Retirado' : 'Completado'),
-        operator: snapPick?.operator || snapPick?.picker || o.picker_operator || null,
-        observation: snapPick?.observation || snapPick?.comentarios || null,
-        sucursal: snapPick?.warehouse || snapPick?.sucursal || o.sucursal_pickeo || null,
-        itemsSummary: snapPick?.items_summary || null,
-        comercio: String(o.comercio || '').trim().toUpperCase() || null,
-        isActive: false,
-        isCompleted: true,
-        source: 'closed_snapshot',
-        updatedAt: snapPick?.picked_at || snapPick?.created_at || o.picker_last_synced_at || o.delivered_at || null
-      };
-      if (o.id) window.pickerStatusMap[`ORDER_ID::${o.id}`] = stObj;
-      if (o.external_order_number) {
-        window.normalizeOrderKeys(o.external_order_number, o.comercio).forEach(k => {
-          window.pickerStatusMap[k] = stObj;
-          if (stObj.operator) window.pickerOperatorsMap[k] = stObj.operator;
-        });
+      const snapLogs = Array.isArray(snapPick?.history_logs) && snapPick.history_logs.length > 0
+        ? snapPick.history_logs
+        : (Array.isArray(snapPick?.logs) ? snapPick.logs : []);
+      const snapOp = String(snapPick?.operator || snapPick?.picker || o.picker_operator || '').trim();
+      const hasValidSnap = Boolean((snapOp && snapOp !== '-' && snapOp.toLowerCase() !== 'no informado') || snapLogs.length > 0);
+      const isPos = o.closed_by_automation === 'auto-pos-sale-to-entregado' || String(o.categoria_entrega || '').toUpperCase().trim() === 'SHOP POINT (POS)';
+      if (snapPick && (hasValidSnap || isPos)) {
+        const isRet = String(o.categoria_entrega || '').toUpperCase().trim() === 'RETIRO';
+        const stObj = {
+          status: snapPick?.status || snapPick?.estado || o.picker_status || (isRet ? 'Retirado' : 'Completado'),
+          operator: snapPick?.operator || snapPick?.picker || o.picker_operator || null,
+          observation: snapPick?.observation || snapPick?.comentarios || null,
+          sucursal: snapPick?.warehouse || snapPick?.sucursal || o.sucursal_pickeo || null,
+          itemsSummary: snapPick?.items_summary || null,
+          comercio: String(o.comercio || '').trim().toUpperCase() || null,
+          isActive: false,
+          isCompleted: true,
+          source: 'closed_snapshot',
+          updatedAt: snapPick?.picked_at || snapPick?.created_at || o.picker_last_synced_at || o.delivered_at || null
+        };
+        if (o.id) window.pickerStatusMap[`ORDER_ID::${o.id}`] = stObj;
+        if (o.external_order_number) {
+          window.normalizeOrderKeys(o.external_order_number, o.comercio).forEach(k => {
+            window.pickerStatusMap[k] = stObj;
+            if (stObj.operator) window.pickerOperatorsMap[k] = stObj.operator;
+          });
+        }
+        return;
       }
-      return;
     }
     activeOrdersToQuery.push(o);
   });
@@ -12129,12 +12150,27 @@ window.openPickerOrderHistoryModal = async function(orderId) {
   const orderNumber = order ? (order.external_order_number || order.id) : orderId;
   const commerceName = order ? (order.comercio || 'Sin comercio') : (window._currentModalShipment?.empresa_comercio_proveedor || '');
 
-  // SHORT-CIRCUIT INMUTABLE: Pedido cerrado en ENTREGADO lee su trazabilidad sellada en BD sin consultar Picker externo
-  if (order && order.estado_wms === 'Entregado' && (order.closed_snapshot || order.picker_history_snapshot)) {
+  // SHORT-CIRCUIT INMUTABLE: Pedido cerrado en ENTREGADO lee su trazabilidad sellada en BD solo si contiene logs u operario real
+  const _clientSnapPick = order && order.estado_wms === 'Entregado'
+    ? (order.closed_snapshot?.picking || order.picker_history_snapshot || null)
+    : null;
+  const _clientSnapLogs = _clientSnapPick
+    ? (Array.isArray(_clientSnapPick.logs) && _clientSnapPick.logs.length > 0
+        ? _clientSnapPick.logs
+        : (Array.isArray(_clientSnapPick.history_logs) && _clientSnapPick.history_logs.length > 0
+            ? _clientSnapPick.history_logs
+            : (Array.isArray(order?.picker_history_snapshot?.logs) && order.picker_history_snapshot.logs.length > 0
+                ? order.picker_history_snapshot.logs
+                : (Array.isArray(order?.picker_history_snapshot?.history_logs) ? order.picker_history_snapshot.history_logs : []))))
+    : [];
+  const _clientSnapOp = String(_clientSnapPick?.operator || _clientSnapPick?.picker || order?.picker_operator || '').trim();
+  const _clientHasValidSnap = Boolean(_clientSnapPick && (_clientSnapLogs.length > 0 || (_clientSnapOp && _clientSnapOp !== '-' && _clientSnapOp.toLowerCase() !== 'no informado')));
+
+  if (order && order.estado_wms === 'Entregado' && _clientHasValidSnap) {
     const snap = order.closed_snapshot || {};
-    const pick = snap.picking || order.picker_history_snapshot || {};
+    const pick = _clientSnapPick || {};
     const pickup = snap.pickup || null;
-    const logs = Array.isArray(pick.logs) ? pick.logs : (Array.isArray(order.picker_history_snapshot?.logs) ? order.picker_history_snapshot.logs : []);
+    const logs = _clientSnapLogs;
     const pickedAtStr = (pick.picked_at || order.picker_last_synced_at || order.stock_descontado_at)
       ? new Date(pick.picked_at || order.picker_last_synced_at || order.stock_descontado_at).toLocaleString('es-CL')
       : '-';
@@ -13114,8 +13150,10 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
         const isCancelledOrDead = rawStatus === 'cancelado' || rawStatus.includes('cancelad') || rawStatus.includes('eliminad') || rawStatus.includes('anula') || rawStatus.includes('rechazado por courier');
         if (isCancelledOrDead) return 0;
 
-        if (s.source_table === 'optiroute_orders' && (rawStatus === 'skipped' || rawStatus === 'reviewing' || rawStatus === 'scheduled')) {
+        if (s.source_table === 'optiroute_orders' && (rawStatus === 'reviewing' || rawStatus === 'scheduled')) {
           gStatus = 'SIN MOVIMIENTO';
+        } else if (s.source_table === 'optiroute_orders' && (rawStatus === 'skipped' || rawStatus.includes('saltad'))) {
+          gStatus = 'ALERTA';
         }
         if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto' || rawStatus.includes('return_delivered')) {
           gStatus = 'DEVOLUCIÓN';
@@ -13157,10 +13195,12 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
           } else if (s.source_table === 'optiroute_orders') {
             if (window.isPositiveDeliveredStatus(rawStatus)) {
               gStatus = 'ENTREGADO';
-            } else if (rawStatus === 'skipped' || rawStatus === 'reviewing' || rawStatus === 'scheduled') {
+            } else if (rawStatus === 'reviewing' || rawStatus === 'scheduled') {
               gStatus = 'SIN MOVIMIENTO';
             } else if (rawStatus.includes('route') || rawStatus.includes('ruta') || rawStatus.includes('camino') || rawStatus === 'onroute' || rawStatus === 'ongoing' || rawStatus === 'arrived') {
               gStatus = 'EN TRÁNSITO';
+            } else if (rawStatus === 'skipped' || rawStatus.includes('saltad') || rawStatus.includes('cancel') || rawStatus.includes('elimin') || rawStatus.includes('delet')) {
+              gStatus = 'ALERTA';
             }
           } else if (s.source_table === 'enviame_shipments') {
             if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto') {
@@ -13255,8 +13295,10 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
     if (shipment.raw_data && shipment.raw_data[23]) statusText = shipment.raw_data[23];
     else if (order.raw_lightdata_data?.raw_data && order.raw_lightdata_data.raw_data[23]) statusText = order.raw_lightdata_data.raw_data[23];
   }
-  if (shipment.source_table === 'optiroute_orders' && (statusText.toLowerCase().trim() === 'skipped' || statusText.toLowerCase().trim() === 'reviewing' || statusText.toLowerCase().trim() === 'scheduled')) {
+  if (shipment.source_table === 'optiroute_orders' && (statusText.toLowerCase().trim() === 'reviewing' || statusText.toLowerCase().trim() === 'scheduled')) {
     globStatus = 'SIN MOVIMIENTO';
+  } else if (shipment.source_table === 'optiroute_orders' && (statusText.toLowerCase().trim() === 'skipped' || statusText.toLowerCase().trim().includes('saltad'))) {
+    globStatus = 'ALERTA';
   }
   const rawStatus = statusText.toLowerCase().trim();
   if (rawStatus.includes('devolucion') || rawStatus.includes('devolución') || rawStatus === 'devuelto' || rawStatus.includes('return_delivered')) {
@@ -13301,11 +13343,11 @@ window.getClientOrderShipmentGlobalStatus = function(order) {
     } else if (shipment.source_table === 'optiroute_orders') {
       if (window.isPositiveDeliveredStatus(rawStatus)) {
         globStatus = 'ENTREGADO';
-      } else if (rawStatus === 'skipped' || rawStatus === 'reviewing' || rawStatus === 'scheduled') {
+      } else if (rawStatus === 'reviewing' || rawStatus === 'scheduled') {
         globStatus = 'SIN MOVIMIENTO';
       } else if (rawStatus.includes('route') || rawStatus.includes('ruta') || rawStatus.includes('camino') || rawStatus === 'onroute' || rawStatus === 'ongoing' || rawStatus === 'arrived') {
         globStatus = 'EN TRÁNSITO';
-      } else if (rawStatus.includes('cancel') || rawStatus.includes('elimin') || rawStatus.includes('delet')) {
+      } else if (rawStatus === 'skipped' || rawStatus.includes('saltad') || rawStatus.includes('cancel') || rawStatus.includes('elimin') || rawStatus.includes('delet')) {
         globStatus = 'ALERTA';
       }
     } else if (shipment.source_table === 'enviame_shipments') {
@@ -23952,10 +23994,21 @@ async function fetchAndRenderAssociatedOrder(pedidoRef, shipment) {
       ? ((window.clientLoadedOrders || window.loadedOrders || []).find(o => o.id === order.id) || order)
       : null;
 
-    if (inMemClosedOrder?.estado_wms === 'Entregado' && (inMemClosedOrder.closed_snapshot?.picking || inMemClosedOrder.picker_history_snapshot)) {
+    const inMemSnapPick = inMemClosedOrder?.estado_wms === 'Entregado'
+      ? (inMemClosedOrder.closed_snapshot?.picking || inMemClosedOrder.picker_history_snapshot || null)
+      : null;
+    const inMemSnapLogs = inMemSnapPick
+      ? (Array.isArray(inMemSnapPick.logs) && inMemSnapPick.logs.length > 0
+          ? inMemSnapPick.logs
+          : (Array.isArray(inMemSnapPick.history_logs) ? inMemSnapPick.history_logs : []))
+      : [];
+    const inMemSnapOp = String(inMemSnapPick?.operator || inMemSnapPick?.picker || inMemClosedOrder?.picker_operator || '').trim();
+    const inMemHasValidSnap = Boolean(inMemSnapPick && (inMemSnapLogs.length > 0 || (inMemSnapOp && inMemSnapOp !== '-' && inMemSnapOp.toLowerCase() !== 'no informado')));
+
+    if (inMemHasValidSnap) {
       window._currentModalOrder = inMemClosedOrder;
-      const snapPick = inMemClosedOrder.closed_snapshot?.picking || inMemClosedOrder.picker_history_snapshot || {};
-      const snapFirstLog = Array.isArray(snapPick.logs) && snapPick.logs.length > 0 ? snapPick.logs[0] : null;
+      const snapPick = inMemSnapPick;
+      const snapFirstLog = inMemSnapLogs.length > 0 ? inMemSnapLogs[0] : null;
       hasPickerRecord = true;
       pickerStatus = snapPick.status || snapFirstLog?.estado || 'Completado';
       pickerBranch = snapPick.warehouse || snapPick.sucursal || snapFirstLog?.sucursal || pickerBranch;

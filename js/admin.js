@@ -2268,18 +2268,143 @@ window.renderPickerStatusBadge = function(order) {
   `;
 };
 
+// Helper para verificar si un pedido posee un snapshot de Picker realmente poblado (con operario o bitácora)
+window.hasValidPickerSnapshot = function(order) {
+  if (!order) return false;
+  const snap = order.closed_snapshot?.picking || order.picker_history_snapshot || null;
+  if (!snap || typeof snap !== 'object') return false;
+  const logs = Array.isArray(snap.history_logs) && snap.history_logs.length > 0
+    ? snap.history_logs
+    : (Array.isArray(snap.logs) && snap.logs.length > 0 ? snap.logs : []);
+  const op = String(snap.operator || snap.picker || order.picker_operator || '').trim();
+  const hasRealOp = Boolean(op && op !== '-' && op.toLowerCase() !== 'no informado' && op.toLowerCase() !== 'sistema');
+  return hasRealOp || logs.length > 0;
+};
+
+// Helper para construir un picker_history_snapshot normalizado (compatible con admin.js, app.js y trigger SQL closed_snapshot)
+window.buildPickerHistorySnapshot = function(order, meta = {}, logsList = []) {
+  const nowIso = meta.syncedAt || new Date().toISOString();
+  const normalizedLogs = Array.isArray(logsList)
+    ? logsList.slice(0, 25).map(l => ({
+        pedido: l.pedido || order?.external_order_number || order?.id || null,
+        estado: l.estado || null,
+        picker: l.picker || null,
+        comentarios: l.comentarios || null,
+        sucursal: l.sucursal || null,
+        scanned_label: l.scanned_label || null,
+        items_summary: l.items_summary || null,
+        fecha: l.fecha || null,
+        hora: l.hora || null,
+        created_at: l.created_at || null
+      }))
+    : [];
+  const primaryLog = normalizedLogs.find(l =>
+    ['COMPLETADO', 'COMPLETADO-ASISTIDO', 'LISTO PARA RETIRO', 'RETIRADO'].includes(String(l.estado || '').trim().toUpperCase())
+  ) || normalizedLogs[0] || null;
+  const resolvedOp = meta.operator || primaryLog?.picker || order?.picker_operator || null;
+  const resolvedStatus = meta.status || primaryLog?.estado || order?.picker_status || 'Completado';
+  const resolvedSucursal = meta.sucursal || primaryLog?.sucursal || order?.sucursal_pickeo || 'Sucursal Ñuñoa';
+  const resolvedScanned = meta.scannedLabel || primaryLog?.scanned_label || order?.picker_scanned_label || null;
+  const resolvedItemsSummary = meta.itemsSummary || primaryLog?.items_summary || null;
+  const resolvedObs = meta.observation || primaryLog?.comentarios || null;
+  const resolvedPickedAt = primaryLog?.created_at || meta.pickedAt || (meta.eventTimeMs ? new Date(meta.eventTimeMs).toISOString() : nowIso);
+
+  return {
+    status: resolvedStatus,
+    operator: resolvedOp,
+    sucursal: resolvedSucursal,
+    picked_at: resolvedPickedAt,
+    scanned_label: resolvedScanned,
+    items_summary: resolvedItemsSummary,
+    observation: resolvedObs,
+    logs: normalizedLogs,
+    history_logs: normalizedLogs,
+    synced_at: nowIso
+  };
+};
+
+// Persiste los datos del Picker (columnas + picker_history_snapshot) en WMS y actualiza los objetos en memoria
+window.persistPickerSnapshotToWms = async function(targetOrders, meta = {}, logsList = [], extraFields = {}) {
+  const list = (Array.isArray(targetOrders) ? targetOrders : [targetOrders]).filter(o => o && o.id);
+  if (list.length === 0 || (!window.supabase && typeof supabase === 'undefined')) return { ok: false };
+  const client = typeof supabase !== 'undefined' ? supabase : window.supabase;
+  const nowIso = new Date().toISOString();
+  const refOrder = list[0];
+  const snapshot = window.buildPickerHistorySnapshot(refOrder, { ...meta, syncedAt: nowIso }, logsList);
+  const ids = list.map(o => o.id);
+
+  const payload = {
+    ...extraFields,
+    picker_status: snapshot.status,
+    picker_operator: snapshot.operator,
+    picker_last_synced_at: snapshot.picked_at || nowIso,
+    picker_history_snapshot: snapshot
+  };
+  if (snapshot.scanned_label) {
+    payload.picker_scanned_label = snapshot.scanned_label;
+  }
+
+  let { error } = await client.from('orders').update(payload).in('id', ids);
+  if (error) {
+    console.warn('[Picker Persist] Aviso al guardar snapshot completo, reintentando con campos base:', error.message);
+    const fbPayload = {
+      ...extraFields,
+      picker_status: snapshot.status,
+      picker_operator: snapshot.operator,
+      picker_last_synced_at: snapshot.picked_at || nowIso
+    };
+    const fb1 = await client.from('orders').update(fbPayload).in('id', ids);
+    error = fb1.error;
+    if (error && Object.keys(extraFields).length > 0) {
+      const fb2 = await client.from('orders').update(extraFields).in('id', ids);
+      error = fb2.error;
+    }
+  }
+
+  if (!error) {
+    list.forEach(o => {
+      o.picker_status = snapshot.status;
+      if (snapshot.operator) o.picker_operator = snapshot.operator;
+      o.picker_last_synced_at = nowIso;
+      o.picker_history_snapshot = snapshot;
+      if (snapshot.scanned_label) o.picker_scanned_label = snapshot.scanned_label;
+      if (o.closed_snapshot && typeof o.closed_snapshot === 'object') {
+        o.closed_snapshot = {
+          ...o.closed_snapshot,
+          picking: {
+            ...(o.closed_snapshot.picking || {}),
+            status: snapshot.status,
+            operator: snapshot.operator || o.closed_snapshot.picking?.operator || null,
+            warehouse: snapshot.sucursal || o.closed_snapshot.picking?.warehouse || o.sucursal_pickeo || 'Matriz Ñuñoa',
+            picked_at: snapshot.picked_at || o.closed_snapshot.picking?.picked_at || nowIso,
+            scanned_label: snapshot.scanned_label || o.closed_snapshot.picking?.scanned_label || null,
+            items_summary: snapshot.items_summary || o.closed_snapshot.picking?.items_summary || null,
+            observation: snapshot.observation || o.closed_snapshot.picking?.observation || null,
+            logs: snapshot.logs,
+            history_logs: snapshot.history_logs
+          }
+        };
+      }
+      delete o._wmsTags;
+    });
+    return { ok: true, snapshot };
+  }
+  return { ok: false, error };
+};
+
 // Sincronización en masa de operadores y estados del Picker
 window.fetchPickerOperators = async function(ordersList) {
   if (!ordersList || ordersList.length === 0) return;
 
-  // Hidratar en O(1) los pedidos cerrados en 'Entregado' desde su snapshot local sin consultar la BD externa del Picker
+  // Hidratar en O(1) los pedidos cerrados en 'Entregado' SOLO si tienen snapshot de Picker válido (o son ventas POS sin Picker)
   window.pickerStatusMap = window.pickerStatusMap || {};
   window.pickerOperatorsMap = window.pickerOperatorsMap || {};
   const openOrdersList = [];
   ordersList.forEach(o => {
     if (!o) return;
     const snapPicking = o.closed_snapshot?.picking || o.picker_history_snapshot || null;
-    if (o.estado_wms === 'Entregado' && snapPicking) {
+    const isPosClosed = o.closed_by_automation === 'auto-pos-sale-to-entregado' || String(o.categoria_entrega || '').toUpperCase().trim() === 'SHOP POINT (POS)';
+    if (o.estado_wms === 'Entregado' && snapPicking && (window.hasValidPickerSnapshot(o) || isPosClosed)) {
       const stObj = {
         status: snapPicking.status || o.picker_status || 'Completado',
         operator: snapPicking.operator || o.picker_operator || null,
@@ -2714,13 +2839,16 @@ window.openPickerOrderHistoryModal = async function(orderId) {
   const orderNumber = order ? (order.external_order_number || order.id) : orderId;
   const commerceName = order ? (order.comercio || 'Sin comercio') : '';
 
-  // SHORT-CIRCUIT INMUTABLE: Si el pedido está finalizado en 'Entregado' con snapshot sellado en BD local,
+  // SHORT-CIRCUIT INMUTABLE: Si el pedido está finalizado en 'Entregado' con snapshot sellado REALMENTE poblado en BD local,
   // renderizar trazabilidad completa sin consultar la base de datos externa del Picker.
-  const localPickingSnap = order && order.estado_wms === 'Entregado'
+  // Si el snapshot fue sellado vacío (sin operario ni logs), continuar hacia la BD del Picker como respaldo.
+  const localPickingSnap = order && order.estado_wms === 'Entregado' && window.hasValidPickerSnapshot(order)
     ? (order.closed_snapshot?.picking || order.picker_history_snapshot || null)
     : null;
   if (localPickingSnap) {
-    const snapLogs = Array.isArray(localPickingSnap.history_logs) ? localPickingSnap.history_logs : [];
+    const snapLogs = Array.isArray(localPickingSnap.history_logs) && localPickingSnap.history_logs.length > 0
+      ? localPickingSnap.history_logs
+      : (Array.isArray(localPickingSnap.logs) ? localPickingSnap.logs : []);
     const logsHtml = snapLogs.length > 0
       ? snapLogs.map(l => `
           <div style="padding: 0.55rem 0.75rem; border-bottom: 1px solid var(--color-border); font-size: 0.82rem; text-align: left;">
@@ -2978,6 +3106,27 @@ window.openPickerOrderHistoryModal = async function(orderId) {
             window.pickerStatusMap[k] = statusObj;
             if (firstLog.picker) window.pickerOperatorsMap[k] = firstLog.picker;
           });
+        }
+      }
+
+      // Auto-enriquecer en segundo plano si el pedido ya procesado no tenía snapshot/operario guardado en BD WMS
+      if (order && ['Pickeado', 'Listo para retiro', 'Despachado', 'Entregado'].includes(order.estado_wms)) {
+        const needsHeal = !window.hasValidPickerSnapshot(order) || !order.picker_operator;
+        if (needsHeal && typeof window.persistPickerSnapshotToWms === 'function') {
+          const healTargets = (consGroupForHistory && consGroupForHistory.isConsolidated && Array.isArray(consGroupForHistory.allOrders) && consGroupForHistory.allOrders.length > 0)
+            ? consGroupForHistory.allOrders.filter(gOrd => gOrd && ['Pickeado', 'Listo para retiro', 'Despachado', 'Entregado'].includes(gOrd.estado_wms) && (!window.hasValidPickerSnapshot(gOrd) || !gOrd.picker_operator))
+            : [order];
+          if (healTargets.length > 0) {
+            window.persistPickerSnapshotToWms(healTargets, {
+              status: firstLog.estado || 'Completado',
+              operator: firstLog.picker || null,
+              sucursal: firstLog.sucursal || order.sucursal_pickeo || null,
+              scannedLabel: firstLog.scanned_label || null,
+              itemsSummary: firstLog.items_summary || null,
+              observation: firstLog.comentarios || null,
+              eventTimeMs: histTime
+            }, historyLogs).catch(() => {});
+          }
         }
       }
     }
@@ -3419,7 +3568,7 @@ window.refreshSingleOrderPickerStatus = async function(orderId) {
 
     let { data: historyLogs } = await client
       .from('history_logs')
-      .select('pedido, picker, estado, comentarios, sucursal, fecha, hora, created_at, items_summary')
+      .select('pedido, picker, estado, comentarios, sucursal, scanned_label, fecha, hora, created_at, items_summary')
       .in('pedido', searchKeys)
       .order('created_at', { ascending: false })
       .limit(15);
@@ -3431,7 +3580,7 @@ window.refreshSingleOrderPickerStatus = async function(orderId) {
     if ((!historyLogs || historyLogs.length === 0) && order && digitsOnly.length >= 3) {
       const { data: fbLogs } = await client
         .from('history_logs')
-        .select('pedido, picker, estado, comentarios, sucursal, fecha, hora, created_at, items_summary')
+        .select('pedido, picker, estado, comentarios, sucursal, scanned_label, fecha, hora, created_at, items_summary')
         .ilike('pedido', `%${digitsOnly}%`)
         .order('created_at', { ascending: false })
         .limit(20);
@@ -3500,6 +3649,7 @@ window.refreshSingleOrderPickerStatus = async function(orderId) {
           operator: hist.picker || null,
           observation: hist.comentarios || null,
           sucursal: hist.sucursal || null,
+          scannedLabel: hist.scanned_label || null,
           itemsSummary: hist.items_summary || null,
           comercio: order?.comercio || null,
           isActive: Boolean(activeItems && activeItems.length > 0) && !isComp,
@@ -3567,6 +3717,16 @@ window.refreshSingleOrderPickerStatus = async function(orderId) {
       groupOrdersToSync.forEach(gOrd => { if (gOrd) delete gOrd._wmsTags; });
 
       const isRetirado = ['RETIRADO', 'ENTREGADO'].includes(String(resolvedStatus.status || '').trim().toUpperCase());
+      const resolvedPickerLogs = Array.isArray(historyLogs) ? historyLogs : [];
+      const resolvedMetaForPersist = {
+        status: resolvedStatus.status || 'Completado',
+        operator: resolvedStatus.operator || null,
+        sucursal: resolvedStatus.sucursal || order?.sucursal_pickeo || null,
+        scannedLabel: resolvedStatus.scannedLabel || null,
+        itemsSummary: resolvedStatus.itemsSummary || null,
+        observation: resolvedStatus.observation || null,
+        eventTimeMs: resolvedStatus.eventTimeMs || 0
+      };
 
       if (isRetirado && groupOrdersToSync.length > 0) {
         const resolvedEvtMs = Number(resolvedStatus.eventTimeMs || 0) || (resolvedStatus.updatedAt ? new Date(resolvedStatus.updatedAt).getTime() : 0);
@@ -3579,27 +3739,21 @@ window.refreshSingleOrderPickerStatus = async function(orderId) {
         if (eligibleForEntregado.length > 0) {
           const targetIds = eligibleForEntregado.map(gOrd => gOrd.id);
           const nowIso = new Date().toISOString();
-          let { error: wmsErr } = await supabase
-            .from('orders')
-            .update({
+          const persistRes = await window.persistPickerSnapshotToWms(
+            eligibleForEntregado,
+            resolvedMetaForPersist,
+            resolvedPickerLogs,
+            {
               estado_wms: 'Entregado',
               status: 'retirado',
               stock_descontado: true,
               delivered_at: nowIso,
               closed_at: nowIso,
               closed_by_automation: 'auto-pickup-retirado-to-entregado'
-            })
-            .in('id', targetIds);
+            }
+          );
 
-          if (wmsErr) {
-            const fb = await supabase
-              .from('orders')
-              .update({ estado_wms: 'Entregado', status: 'retirado', stock_descontado: true })
-              .in('id', targetIds);
-            wmsErr = fb.error;
-          }
-
-          if (!wmsErr) {
+          if (persistRes.ok) {
             eligibleForEntregado.forEach(gOrd => {
               gOrd.estado_wms = 'Entregado';
               gOrd.status = 'retirado';
@@ -3629,29 +3783,21 @@ window.refreshSingleOrderPickerStatus = async function(orderId) {
           const targetWms = isRetiroOrder ? 'Listo para retiro' : 'Pickeado';
           const targetStatus = isRetiroOrder ? 'listo para retiro' : 'preparado';
           const nowIso = new Date().toISOString();
-          const updPayload = isRetiroOrder
+          const extraUpdPayload = isRetiroOrder
             ? { estado_wms: 'Listo para retiro', status: 'listo para retiro', stock_descontado: true, ready_for_pickup_at: nowIso }
             : { estado_wms: 'Pickeado', status: 'preparado' };
 
-          let { error: wmsErr } = await supabase
-            .from('orders')
-            .update(updPayload)
-            .in('id', targetIds);
+          const persistRes = await window.persistPickerSnapshotToWms(
+            eligibleForPickeado,
+            resolvedMetaForPersist,
+            resolvedPickerLogs,
+            extraUpdPayload
+          );
 
-          if (wmsErr && isRetiroOrder) {
-            const fb = await supabase
-              .from('orders')
-              .update({ estado_wms: 'Listo para retiro', status: 'listo para retiro', stock_descontado: true })
-              .in('id', targetIds);
-            wmsErr = fb.error;
-          }
-
-          if (!wmsErr) {
+          if (persistRes.ok) {
             eligibleForPickeado.forEach(gOrd => {
               gOrd.estado_wms = targetWms;
               gOrd.status = targetStatus;
-              if (resolvedStatus.status) gOrd.picker_status = resolvedStatus.status;
-              if (resolvedStatus.operator) gOrd.picker_operator = resolvedStatus.operator;
               if (isRetiroOrder) {
                 gOrd.stock_descontado = true;
                 gOrd.ready_for_pickup_at = nowIso;
@@ -3668,6 +3814,18 @@ window.refreshSingleOrderPickerStatus = async function(orderId) {
               window.triggerShopifyFulfillmentSync(targetIds);
             }
           }
+        }
+      }
+
+      // Enriquecer en BD WMS pedidos ya procesados (Pickeado / Listo para retiro / Despachado / Entregado) que no tenían snapshot/operario guardado
+      if (groupOrdersToSync.length > 0 && (resolvedPickerLogs.length > 0 || resolvedStatus.operator)) {
+        const processedMissingSnap = groupOrdersToSync.filter(gOrd =>
+          gOrd &&
+          ['Pickeado', 'Listo para retiro', 'Despachado', 'Entregado'].includes(gOrd.estado_wms) &&
+          (!window.hasValidPickerSnapshot(gOrd) || !gOrd.picker_operator)
+        );
+        if (processedMissingSnap.length > 0) {
+          await window.persistPickerSnapshotToWms(processedMissingSnap, resolvedMetaForPersist, resolvedPickerLogs);
         }
       }
 
@@ -121110,17 +121268,16 @@ window.syncPickerStatusToWms = async function(targetOrders = null) {
       const [logRes, actRes, pickRes] = await Promise.all([
         pickerSupabase
           .from('history_logs')
-          .select('pedido, estado, picker, fecha, hora, created_at, items_summary')
+          .select('pedido, estado, picker, comentarios, sucursal, scanned_label, fecha, hora, created_at, items_summary')
           .in('pedido', chunk)
-          .in('estado', completedStatuses)
           .order('created_at', { ascending: false }),
         pickerSupabase
           .from('active_orders')
-          .select('order_number, sheet_status, operator, comercio, created_at, sku')
+          .select('order_number, sheet_status, operator, comercio, sucursal, observation, scanned_label, created_at, sku')
           .in('order_number', chunk),
         pickerSupabase
           .from('sucursal_pickups')
-          .select('pedido, estado_pedido, comercio, fecha_retiro, hora_retiro, created_at, updated_at')
+          .select('pedido, estado_pedido, comercio, sucursal, fecha_retiro, hora_retiro, created_at, updated_at')
           .in('pedido', chunk)
           .eq('estado_pedido', 'ENTREGADO')
       ]);
@@ -121209,15 +121366,27 @@ window.syncPickerStatusToWms = async function(targetOrders = null) {
         });
 
         let bestMeta = null;
-        const considerMeta = (status, operator, comercio, eventTimeMs) => {
+        const considerMeta = (status, operator, comercio, eventTimeMs, extra = {}) => {
           if (!status) return;
           if (!bestMeta || (isDeliveredPickerStatus(status) && !isDeliveredPickerStatus(bestMeta.status))) {
             bestMeta = {
               status,
               operator: operator || bestMeta?.operator || null,
               comercio: comercio || bestMeta?.comercio || null,
-              eventTimeMs: eventTimeMs || bestMeta?.eventTimeMs || 0
+              eventTimeMs: eventTimeMs || bestMeta?.eventTimeMs || 0,
+              sucursal: extra.sucursal || bestMeta?.sucursal || null,
+              scannedLabel: extra.scannedLabel || bestMeta?.scannedLabel || null,
+              itemsSummary: extra.itemsSummary || bestMeta?.itemsSummary || null,
+              observation: extra.observation || bestMeta?.observation || null,
+              logs: extra.logs || bestMeta?.logs || []
             };
+          } else if (bestMeta) {
+            if (!bestMeta.operator && operator) bestMeta.operator = operator;
+            if (!bestMeta.sucursal && extra.sucursal) bestMeta.sucursal = extra.sucursal;
+            if (!bestMeta.scannedLabel && extra.scannedLabel) bestMeta.scannedLabel = extra.scannedLabel;
+            if (!bestMeta.itemsSummary && extra.itemsSummary) bestMeta.itemsSummary = extra.itemsSummary;
+            if (!bestMeta.observation && extra.observation) bestMeta.observation = extra.observation;
+            if ((!bestMeta.logs || bestMeta.logs.length === 0) && extra.logs && extra.logs.length > 0) bestMeta.logs = extra.logs;
           }
         };
 
@@ -121227,25 +121396,48 @@ window.syncPickerStatusToWms = async function(targetOrders = null) {
         matchedPickups.forEach(p => {
           const t = window.extractPickerRowTimestampMs(p);
           if (newestUncompletedActiveMs && t && t < newestUncompletedActiveMs - 60000) return;
-          considerMeta('Retirado', 'Punto de Retiro', String(p.comercio || '').trim().toUpperCase() || null, t);
+          considerMeta('Retirado', 'Punto de Retiro', String(p.comercio || '').trim().toUpperCase() || null, t, {
+            sucursal: p.sucursal || null
+          });
         });
 
         // 3. Filas completadas en active_orders (solo si NO hay filas activas aún en preparación más recientes)
         if (activeUncompletedRows.length === 0) {
           activeCompletedRows.forEach(a => {
-            considerMeta(a.sheet_status || 'Completado', a.operator || null, String(a.comercio || '').trim().toUpperCase() || null, window.extractPickerRowTimestampMs(a));
+            considerMeta(a.sheet_status || 'Completado', a.operator || null, String(a.comercio || '').trim().toUpperCase() || null, window.extractPickerRowTimestampMs(a), {
+              sucursal: a.sucursal || null,
+              scannedLabel: a.scanned_label || null,
+              observation: a.observation || null
+            });
           });
         }
 
-        // 4. Logs históricos completados validados por prefijo + fecha (>= order.created_at) + SKUs
-        const matchedLogs = gatherCandidateRows(o, logsByKey)
-          .filter(l => window.doesPickerRowMatchOrder(o, l, 'history_logs'));
-        matchedLogs.forEach(l => {
+        // 4. Logs históricos validados por prefijo + fecha (>= order.created_at) + SKUs
+        const matchedAllLogs = gatherCandidateRows(o, logsByKey)
+          .filter(l => window.doesPickerRowMatchOrder(o, l, 'history_logs'))
+          .sort((a, b) => window.extractPickerRowTimestampMs(b) - window.extractPickerRowTimestampMs(a));
+        const matchedCompletedLogs = matchedAllLogs.filter(l =>
+          completedStatusesUpperSet.has(String(l.estado || '').trim().toUpperCase())
+        );
+        matchedCompletedLogs.forEach(l => {
           const t = window.extractPickerRowTimestampMs(l);
           // Nunca cerrar un pedido que actualmente está 'EN PREPARACIÓN' en active_orders usando un log anterior a su ingreso activo
           if (newestUncompletedActiveMs && (!t || t < newestUncompletedActiveMs - 60000)) return;
-          considerMeta(l.estado || 'Completado', l.picker || null, null, t);
+          considerMeta(l.estado || 'Completado', l.picker || null, null, t, {
+            sucursal: l.sucursal || null,
+            scannedLabel: l.scanned_label || null,
+            itemsSummary: l.items_summary || null,
+            observation: l.comentarios || null,
+            logs: matchedAllLogs.slice(0, 25)
+          });
         });
+        if (bestMeta && (!bestMeta.logs || bestMeta.logs.length === 0) && matchedAllLogs.length > 0) {
+          bestMeta.logs = matchedAllLogs.slice(0, 25);
+          if (!bestMeta.operator || bestMeta.operator === 'Punto de Retiro') {
+            const realOpLog = matchedAllLogs.find(l => l.picker && l.picker !== '-');
+            if (realOpLog) bestMeta.operator = realOpLog.picker;
+          }
+        }
 
         if (!bestMeta && typeof window.getOrderConsolidationInfo === 'function') {
           const consInfo = window.getOrderConsolidationInfo(o);
@@ -121263,6 +121455,7 @@ window.syncPickerStatusToWms = async function(targetOrders = null) {
       const ordersToPickeado = [];
       const ordersToListoRetiro = [];
       const ordersToDespachado = [];
+      const ordersToEnrichPicker = [];
       const queuedOrderIds = new Set();
 
       const enqueueOrderTransition = (targetOrd, meta) => {
@@ -121306,6 +121499,13 @@ window.syncPickerStatusToWms = async function(targetOrders = null) {
           } else {
             ordersToPickeado.push({ order: targetOrd, meta });
           }
+        } else if (
+          (targetOrd.estado_wms === 'Pickeado' || targetOrd.estado_wms === 'Listo para retiro') &&
+          (!targetOrd.picker_operator || !targetOrd.picker_history_snapshot) &&
+          (meta.operator || (Array.isArray(meta.logs) && meta.logs.length > 0))
+        ) {
+          queuedOrderIds.add(String(targetOrd.id));
+          ordersToEnrichPicker.push({ order: targetOrd, meta });
         }
       };
 
@@ -121330,26 +121530,35 @@ window.syncPickerStatusToWms = async function(targetOrders = null) {
         }
       });
 
-      const updateChunkSize = 60;
+      const persistBatchConcurrency = 10;
+      const runPersistedBatch = async (entries, buildExtraFields) => {
+        const succeeded = [];
+        for (let i = 0; i < entries.length; i += persistBatchConcurrency) {
+          const slice = entries.slice(i, i + persistBatchConcurrency);
+          const results = await Promise.all(slice.map(async (entry) => {
+            const extra = buildExtraFields ? buildExtraFields(entry) : {};
+            const res = await window.persistPickerSnapshotToWms([entry.order], entry.meta, entry.meta?.logs || [], extra);
+            return { entry, res };
+          }));
+          results.forEach(({ entry, res }) => {
+            if (res && res.ok) succeeded.push(entry);
+            else if (res && res.error) console.warn(`[Picker Status Sync] Error actualizando pedido ${entry.order?.external_order_number || entry.order?.id}:`, res.error.message || res.error);
+          });
+        }
+        return succeeded;
+      };
       const syncedShopifyIds = [];
 
-      // 1a. Procesar pedidos de distribución que pasan a 'Pickeado'
+      // 1a. Procesar pedidos de distribución que pasan a 'Pickeado' (persistiendo operario y snapshot completo del Picker)
       if (ordersToPickeado.length > 0) {
-        const ids = ordersToPickeado.map(x => x.order.id);
-        for (let i = 0; i < ids.length; i += updateChunkSize) {
-          const chunkIds = ids.slice(i, i + updateChunkSize);
-          const { error: wmsErr } = await supabase
-            .from('orders')
-            .update({ estado_wms: 'Pickeado', status: 'preparado' })
-            .in('id', chunkIds);
-          if (wmsErr) throw wmsErr;
-        }
+        const updatedPick = await runPersistedBatch(ordersToPickeado, () => ({
+          estado_wms: 'Pickeado',
+          status: 'preparado'
+        }));
 
-        ordersToPickeado.forEach(({ order: o, meta }) => {
+        updatedPick.forEach(({ order: o }) => {
           o.estado_wms = 'Pickeado';
           o.status = 'preparado';
-          if (meta?.status) o.picker_status = meta.status;
-          if (meta?.operator) o.picker_operator = meta.operator;
           delete o._wmsTags;
           delete o._wmsSearchIndex;
           syncedShopifyIds.push(o.id);
@@ -121359,42 +121568,25 @@ window.syncPickerStatusToWms = async function(targetOrders = null) {
         });
       }
 
-      // 1b. Procesar pedidos con categoría RETIRO completados en Picker -> pasan automáticamente a 'Listo para retiro' (rebajando stock físico)
+      // 1b. Procesar pedidos con categoría RETIRO completados en Picker -> pasan automáticamente a 'Listo para retiro' (rebajando stock físico y guardando snapshot)
       if (ordersToListoRetiro.length > 0) {
-        const ids = ordersToListoRetiro.map(x => x.order.id);
         const nowIso = new Date().toISOString();
-        for (let i = 0; i < ids.length; i += updateChunkSize) {
-          const chunkIds = ids.slice(i, i + updateChunkSize);
-          let { error: wmsErr } = await supabase
-            .from('orders')
-            .update({
-              estado_wms: 'Listo para retiro',
-              status: 'listo para retiro',
-              stock_descontado: true,
-              ready_for_pickup_at: nowIso
-            })
-            .in('id', chunkIds);
-          if (wmsErr && String(wmsErr.message || '').includes('ready_for_pickup_at')) {
-            const fb = await supabase
-              .from('orders')
-              .update({ estado_wms: 'Listo para retiro', status: 'listo para retiro', stock_descontado: true })
-              .in('id', chunkIds);
-            wmsErr = fb.error;
-          }
-          if (wmsErr) throw wmsErr;
+        const updatedRetiro = await runPersistedBatch(ordersToListoRetiro, () => ({
+          estado_wms: 'Listo para retiro',
+          status: 'listo para retiro',
+          stock_descontado: true,
+          ready_for_pickup_at: nowIso
+        }));
+
+        if (updatedRetiro.length > 0 && typeof window.syncPickupTablesStatus === 'function') {
+          await window.syncPickupTablesStatus(updatedRetiro.map(x => x.order), 'LISTO PARA RETIRO');
         }
 
-        if (typeof window.syncPickupTablesStatus === 'function') {
-          await window.syncPickupTablesStatus(ordersToListoRetiro.map(x => x.order), 'LISTO PARA RETIRO');
-        }
-
-        ordersToListoRetiro.forEach(({ order: o, meta }) => {
+        updatedRetiro.forEach(({ order: o }) => {
           o.estado_wms = 'Listo para retiro';
           o.status = 'listo para retiro';
           o.stock_descontado = true;
           o.ready_for_pickup_at = o.ready_for_pickup_at || nowIso;
-          if (meta?.status) o.picker_status = meta.status;
-          if (meta?.operator) o.picker_operator = meta.operator;
           if (typeof window.clearSingleOrderWmsCache === 'function') {
             window.clearSingleOrderWmsCache(o);
           } else {
@@ -121408,40 +121600,25 @@ window.syncPickerStatusToWms = async function(targetOrders = null) {
         });
       }
 
-      // 2. Procesar pedidos marcados como 'Retirado' / 'ENTREGADO' -> pasan automáticamente a 'Entregado' (Finalizado)
+      // 2. Procesar pedidos marcados como 'Retirado' / 'ENTREGADO' -> pasan automáticamente a 'Entregado' (Finalizado) con snapshot de Picker sellado
       if (ordersToDespachado.length > 0) {
-        const ids = ordersToDespachado.map(x => x.order.id);
         const nowIso = new Date().toISOString();
+        const updatedEntregado = await runPersistedBatch(ordersToDespachado, () => ({
+          estado_wms: 'Entregado',
+          status: 'retirado',
+          stock_descontado: true,
+          delivered_at: nowIso,
+          closed_at: nowIso,
+          closed_by_automation: 'auto-pickup-retirado-to-entregado'
+        }));
+
         const pickupOrderKeys = [];
-        ordersToDespachado.forEach(({ order: o }) => {
+        updatedEntregado.forEach(({ order: o }) => {
           if (o.external_order_number) {
             const raw = String(o.external_order_number).trim();
             pickupOrderKeys.push(raw, '#' + raw.replace(/^#/, ''), raw.replace(/^#/, ''));
           }
         });
-
-        for (let i = 0; i < ids.length; i += updateChunkSize) {
-          const chunkIds = ids.slice(i, i + updateChunkSize);
-          let { error: wmsErr } = await supabase
-            .from('orders')
-            .update({
-              estado_wms: 'Entregado',
-              status: 'retirado',
-              stock_descontado: true,
-              delivered_at: nowIso,
-              closed_at: nowIso,
-              closed_by_automation: 'auto-pickup-retirado-to-entregado'
-            })
-            .in('id', chunkIds);
-          if (wmsErr) {
-            const fb = await supabase
-              .from('orders')
-              .update({ estado_wms: 'Entregado', status: 'retirado', stock_descontado: true })
-              .in('id', chunkIds);
-            wmsErr = fb.error;
-          }
-          if (wmsErr) throw wmsErr;
-        }
 
         if (pickupOrderKeys.length > 0) {
           supabase
@@ -121452,14 +121629,12 @@ window.syncPickerStatusToWms = async function(targetOrders = null) {
             .catch(() => {});
         }
 
-        ordersToDespachado.forEach(({ order: o, meta }) => {
+        updatedEntregado.forEach(({ order: o }) => {
           o.estado_wms = 'Entregado';
           o.status = 'retirado';
           o.stock_descontado = true;
           o.delivered_at = nowIso;
           o.closed_at = nowIso;
-          if (meta?.status) o.picker_status = meta.status;
-          if (meta?.operator) o.picker_operator = meta.operator;
           if (typeof window.clearSingleOrderWmsCache === 'function') {
             window.clearSingleOrderWmsCache(o);
           } else {
@@ -121471,6 +121646,11 @@ window.syncPickerStatusToWms = async function(targetOrders = null) {
             window.refreshAgendasOrderCell(o.id, 'estado_wms', 'Entregado');
           }
         });
+      }
+
+      // 2b. Enriquecer silenciosamente en BD pedidos ya en 'Pickeado' / 'Listo para retiro' a los que les faltaba operario/snapshot
+      if (ordersToEnrichPicker.length > 0) {
+        await runPersistedBatch(ordersToEnrichPicker.slice(0, 60), null);
       }
 
       // 3. Notificaciones y sincronización en tiempo real con Shopify
