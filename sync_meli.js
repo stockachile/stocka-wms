@@ -304,28 +304,493 @@ async function getValidAccessToken(integration) {
   return null;
 }
 
+// ==========================================
+// HELPERS DE HOLDING Y ENRUTAMIENTO POR PRODUCTO
+// ==========================================
+function normalizeRut(rut) {
+  return String(rut || '').replace(/[.\-\s]/g, '').toUpperCase().trim();
+}
+
+function escapeLikePattern(val) {
+  return String(val || '').replace(/[\\%_]/g, m => `\\${m}`);
+}
+
+function isAutoCreatedMeliProduct(product) {
+  const desc = String(product?.description || '').trim().toLowerCase();
+  return (
+    desc.startsWith('creado automáticamente desde integración de mercadolibre') ||
+    desc.startsWith('publicación mercadolibre')
+  );
+}
+
+/**
+ * Resuelve todos los comercios operativos pertenecientes al mismo holding (RUT normalizado compartido).
+ * Excluye filas paraguas de holding/razón social sin operación propia (ej. BIG BANG / BIG BANG SPA).
+ */
+async function resolveHoldingComercios(baseCommerce) {
+  if (!baseCommerce) return [];
+  const fallback = [baseCommerce];
+  try {
+    const { data: baseConfig } = await supabase
+      .from('comercios_adicional_config')
+      .select('comercio, rut')
+      .eq('comercio', baseCommerce)
+      .maybeSingle();
+
+    const cleanRut = normalizeRut(baseConfig?.rut);
+    if (!cleanRut) return fallback;
+
+    const { data: allRutRows } = await supabase
+      .from('comercios_adicional_config')
+      .select('comercio, rut, comercio_id, default_warehouse_id')
+      .not('rut', 'is', null);
+
+    if (!allRutRows || allRutRows.length === 0) return fallback;
+
+    const matched = allRutRows.filter(row => {
+      if (!row.comercio) return false;
+      if (normalizeRut(row.rut) !== cleanRut) return false;
+      if (row.comercio === baseCommerce) return true;
+      const upper = row.comercio.trim().toUpperCase();
+      if (upper === 'BIG BANG' || upper === 'BIG BANG SPA' || upper.startsWith('HOLDING ')) return false;
+      if (!row.comercio_id && !row.default_warehouse_id) return false;
+      return true;
+    });
+
+    const unique = [...new Set([baseCommerce, ...matched.map(r => r.comercio)])];
+    return unique.length > 0 ? unique : fallback;
+  } catch (err) {
+    console.warn(`⚠️ Error al resolver comercios del holding para ${baseCommerce}:`, err.message);
+    return fallback;
+  }
+}
+
+/**
+ * Carga equivalencias de SKU para todos los comercios del holding (priorizando MercadoLibre sobre Todas).
+ */
+async function loadHoldingSkuEquivalences(holdingComercios) {
+  const skuMap = {};
+  const skuMultMap = {};
+  const skuEqMeta = {};
+  if (!Array.isArray(holdingComercios) || holdingComercios.length === 0) {
+    return { skuMap, skuMultMap, skuEqMeta };
+  }
+
+  try {
+    let { data: equivalences, error: eqErr } = await supabase
+      .from('sku_equivalences')
+      .select('platform_sku, master_sku, platform, comercio, quantity_multiplier, master_product_id')
+      .in('comercio', holdingComercios);
+
+    if (eqErr) {
+      ({ data: equivalences } = await supabase
+        .from('sku_equivalences')
+        .select('platform_sku, master_sku, platform, comercio')
+        .in('comercio', holdingComercios));
+    }
+
+    const registerEq = (e) => {
+      if (!e.platform_sku || !e.master_sku) return;
+      const clean = e.platform_sku.trim().replace(/\s+/g, '');
+      const mTrim = e.master_sku.trim();
+      const mult = Math.max(1, Number(e.quantity_multiplier || 1));
+      const meta = {
+        comercio: e.comercio || null,
+        masterProductId: e.master_product_id || null,
+        masterSku: mTrim,
+        mult,
+        platform: e.platform || 'Todas'
+      };
+      skuMap[clean] = mTrim;
+      skuMap[clean.toUpperCase()] = mTrim;
+      skuMultMap[clean] = mult;
+      skuMultMap[clean.toUpperCase()] = mult;
+      skuEqMeta[clean] = meta;
+      skuEqMeta[clean.toUpperCase()] = meta;
+    };
+
+    if (equivalences) {
+      equivalences.filter(e => e.platform === 'Todas').forEach(registerEq);
+      equivalences.filter(e => e.platform === 'MercadoLibre').forEach(registerEq);
+    }
+  } catch (err) {
+    console.error('⚠️ Error al cargar equivalencias de SKU del holding:', err.message);
+  }
+
+  return { skuMap, skuMultMap, skuEqMeta };
+}
+
+/**
+ * Resuelve el contexto operativo (bodega por defecto, sucursal de pickeo, merchant_id y prefijos)
+ * para un comercio específico, con caché por corrida.
+ */
+async function resolveCommerceOperationalContext(commerce, fallbackMerchantId, cache = {}) {
+  const targetCommerce = commerce || '';
+  if (targetCommerce && cache[targetCommerce]) {
+    return cache[targetCommerce];
+  }
+
+  let warehouseId = null;
+  let siglaComercio = '';
+  let prefijoOrigen = '';
+  let agregarPrefijo = false;
+  let hasPlatConfig = false;
+  let resolvedMerchantId = fallbackMerchantId;
+
+  if (targetCommerce) {
+    try {
+      const [{ data: configData }, { data: adicionalConfig }, { data: activeProd }] = await Promise.all([
+        supabase.from('v_comercios_config').select('sigla').eq('nombre', targetCommerce).maybeSingle(),
+        supabase.from('comercios_adicional_config').select('default_warehouse_id, comercio_id, pedido_trae_sigla, plat_siglas_config').eq('comercio', targetCommerce).maybeSingle(),
+        supabase.from('products').select('merchant_id, status').eq('comercio', targetCommerce).neq('status', 'archived').limit(1).maybeSingle()
+      ]);
+
+      if (configData?.sigla) {
+        siglaComercio = configData.sigla.trim().toUpperCase();
+      }
+
+      if (activeProd?.merchant_id) {
+        resolvedMerchantId = activeProd.merchant_id;
+      }
+
+      if (adicionalConfig) {
+        const platConfig = (adicionalConfig.plat_siglas_config || {})['MercadoLibre'];
+        if (platConfig) {
+          hasPlatConfig = true;
+          agregarPrefijo = platConfig.agregar_prefijo !== false;
+          prefijoOrigen = (platConfig.prefijo_origen || '').trim().toUpperCase();
+        }
+        if (adicionalConfig.default_warehouse_id) {
+          warehouseId = adicionalConfig.default_warehouse_id;
+        } else if (adicionalConfig.comercio_id) {
+          const { data: whByComercioId } = await supabase
+            .from('merchants_warehouses')
+            .select('warehouse_id')
+            .eq('merchant_id', adicionalConfig.comercio_id)
+            .limit(1)
+            .maybeSingle();
+          if (whByComercioId?.warehouse_id) {
+            warehouseId = whByComercioId.warehouse_id;
+          }
+        }
+      }
+    } catch (err) {
+      console.warn(`⚠️ Error resolviendo contexto operativo de ${targetCommerce}:`, err.message);
+    }
+  }
+
+  if (!warehouseId && resolvedMerchantId) {
+    const { data: whRel } = await supabase
+      .from('merchants_warehouses')
+      .select('warehouse_id')
+      .eq('merchant_id', resolvedMerchantId)
+      .limit(1)
+      .maybeSingle();
+    if (whRel?.warehouse_id) {
+      warehouseId = whRel.warehouse_id;
+    }
+  }
+
+  if (!warehouseId && fallbackMerchantId && fallbackMerchantId !== resolvedMerchantId) {
+    const { data: whRelFb } = await supabase
+      .from('merchants_warehouses')
+      .select('warehouse_id')
+      .eq('merchant_id', fallbackMerchantId)
+      .limit(1)
+      .maybeSingle();
+    if (whRelFb?.warehouse_id) {
+      warehouseId = whRelFb.warehouse_id;
+    }
+  }
+
+  if (!warehouseId) {
+    const { data: defaultWh } = await supabase.from('warehouses').select('id').limit(1).maybeSingle();
+    if (defaultWh?.id) {
+      warehouseId = defaultWh.id;
+    }
+  }
+
+  let sucursalPickeo = 'Sucursal Ñuñoa';
+  if (warehouseId) {
+    try {
+      const { data: whRow } = await supabase.from('warehouses').select('name').eq('id', warehouseId).maybeSingle();
+      if (whRow?.name) {
+        const whNameLower = whRow.name.toLowerCase();
+        if (whNameLower.includes('la reina')) {
+          sucursalPickeo = 'Sucursal La Reina';
+        } else if (whNameLower.includes('recoleta')) {
+          sucursalPickeo = 'Sucursal Recoleta';
+        } else {
+          sucursalPickeo = 'Sucursal Ñuñoa';
+        }
+      }
+    } catch (err) {
+      console.warn('⚠️ Error al consultar bodega para sucursal:', err.message);
+    }
+  }
+
+  const ctx = {
+    comercio: targetCommerce,
+    merchantId: resolvedMerchantId,
+    warehouseId,
+    sucursalPickeo,
+    siglaComercio,
+    prefijoOrigen,
+    agregarPrefijo,
+    hasPlatConfig
+  };
+  if (targetCommerce) {
+    cache[targetCommerce] = ctx;
+  }
+  return ctx;
+}
+
+/**
+ * Busca el producto dueño de un SKU dentro de los comercios del holding (solo activos),
+ * aplicando desempate por stock físico > 0, catálogo maestro (no auto-creado MeLi) y dimensiones.
+ */
+async function matchProductInHolding(sku, holdingComercios, eqMeta = null) {
+  const cleanSku = String(sku || '').trim();
+  const skuUpper = cleanSku.toUpperCase();
+  if (!cleanSku) return null;
+
+  // 1. Si existe equivalencia explícita con master_product_id, validarla primero
+  if (eqMeta?.masterProductId) {
+    const { data: eqProd } = await supabase
+      .from('products')
+      .select('id, merchant_id, comercio, sku, barcode, barcode_wms, status, description, largo, ancho, alto')
+      .eq('id', eqMeta.masterProductId)
+      .maybeSingle();
+    if (eqProd && eqProd.status !== 'archived' && holdingComercios.includes(eqProd.comercio)) {
+      return { comercio: eqProd.comercio, product: eqProd, reason: 'sku_equivalence_master_product_id' };
+    }
+  }
+
+  // 2. Buscar productos activos por SKU (case-insensitive seguro) dentro del holding
+  const { data: skuRows } = await supabase
+    .from('products')
+    .select('id, merchant_id, comercio, sku, barcode, barcode_wms, status, description, largo, ancho, alto')
+    .in('comercio', holdingComercios)
+    .ilike('sku', escapeLikePattern(cleanSku));
+
+  let candidates = (skuRows || []).filter(
+    p => p.status !== 'archived' && String(p.sku || '').trim().toUpperCase() === skuUpper
+  );
+
+  // 3. Fallback: buscar por barcode / barcode_wms exacto en el holding si no hubo match por SKU
+  if (candidates.length === 0) {
+    const { data: bcRows } = await supabase
+      .from('products')
+      .select('id, merchant_id, comercio, sku, barcode, barcode_wms, status, description, largo, ancho, alto')
+      .in('comercio', holdingComercios)
+      .eq('barcode', cleanSku);
+    candidates = (bcRows || []).filter(p => p.status !== 'archived');
+  }
+
+  if (candidates.length === 0) {
+    const { data: bcWmsRows } = await supabase
+      .from('products')
+      .select('id, merchant_id, comercio, sku, barcode, barcode_wms, status, description, largo, ancho, alto')
+      .in('comercio', holdingComercios)
+      .eq('barcode_wms', cleanSku);
+    candidates = (bcWmsRows || []).filter(p => p.status !== 'archived');
+  }
+
+  if (candidates.length === 0) {
+    if (eqMeta?.comercio && holdingComercios.includes(eqMeta.comercio)) {
+      return { comercio: eqMeta.comercio, product: null, reason: 'sku_equivalence_commerce' };
+    }
+    return null;
+  }
+
+  // Consultar inventario físico si hay más de un candidato (para elegir el mejor producto o desempatar comercios)
+  const stockByProdId = {};
+  if (candidates.length > 1) {
+    const { data: invRows } = await supabase
+      .from('inventory')
+      .select('product_id, quantity')
+      .in('product_id', candidates.map(c => c.id));
+    (invRows || []).forEach(r => {
+      stockByProdId[r.product_id] = (stockByProdId[r.product_id] || 0) + Number(r.quantity || 0);
+    });
+  }
+
+  const enriched = candidates.map(p => ({
+    product: p,
+    comercio: p.comercio,
+    stock: stockByProdId[p.id] || 0,
+    isAutoMeli: isAutoCreatedMeliProduct(p),
+    hasDims: Number(p.largo) > 0 && Number(p.ancho) > 0 && Number(p.alto) > 0
+  }));
+
+  const compareWithinCommerce = (a, b) => {
+    if (b.stock !== a.stock) return b.stock - a.stock;
+    if (a.isAutoMeli !== b.isAutoMeli) return a.isAutoMeli ? 1 : -1;
+    if (a.hasDims !== b.hasDims) return a.hasDims ? -1 : 1;
+    return 0;
+  };
+
+  // Agrupar mejor candidato por comercio
+  const bestByCommerce = new Map();
+  for (const cand of enriched) {
+    const prev = bestByCommerce.get(cand.comercio);
+    if (!prev || compareWithinCommerce(cand, prev) < 0) {
+      bestByCommerce.set(cand.comercio, cand);
+    }
+  }
+
+  const perCommerce = [...bestByCommerce.values()];
+  if (perCommerce.length === 1) {
+    return { comercio: perCommerce[0].comercio, product: perCommerce[0].product, reason: 'unique_commerce_match' };
+  }
+
+  // Desempate determinista entre comercios cuando existe SKU duplicado en el holding
+  let remaining = perCommerce;
+
+  const withStock = remaining.filter(x => x.stock > 0);
+  if (withStock.length === 1) {
+    return { comercio: withStock[0].comercio, product: withStock[0].product, reason: 'tiebreak_physical_stock' };
+  }
+  if (withStock.length > 1) remaining = withStock;
+
+  const masterOnly = remaining.filter(x => !x.isAutoMeli);
+  if (masterOnly.length === 1) {
+    return { comercio: masterOnly[0].comercio, product: masterOnly[0].product, reason: 'tiebreak_master_catalog' };
+  }
+  if (masterOnly.length > 1) remaining = masterOnly;
+
+  const withDims = remaining.filter(x => x.hasDims);
+  if (withDims.length === 1) {
+    return { comercio: withDims[0].comercio, product: withDims[0].product, reason: 'tiebreak_dimensions' };
+  }
+
+  // Ambigüedad real entre comercios activos del holding
+  return { comercio: null, product: null, reason: 'ambiguous_multi_commerce', ambiguousComercios: remaining.map(x => x.comercio) };
+}
+
+/**
+ * Determina el comercio destino del pedido según sus productos dentro del holding.
+ * Si no se identifica con ningún comercio (o mezcla comercios distintos), asigna defaultCommerce (ej. RELAJARTE).
+ */
+async function resolveOrderRoutingForHolding({ itemQuantities, skuEqByMappedSku, holdingComercios, defaultCommerce }) {
+  const matchedProductsBySku = {};
+  const resolvedComercios = [];
+  const reasons = [];
+
+  if (!Array.isArray(holdingComercios) || holdingComercios.length <= 1) {
+    return {
+      resolvedCommerce: defaultCommerce,
+      matchedProductsBySku,
+      resolutionReason: 'single_commerce_account'
+    };
+  }
+
+  for (const sku of Object.keys(itemQuantities || {})) {
+    const eqMeta = skuEqByMappedSku?.[sku] || null;
+    const match = await matchProductInHolding(sku, holdingComercios, eqMeta);
+    if (match) {
+      if (match.product) {
+        matchedProductsBySku[sku] = match.product;
+      }
+      if (match.comercio) {
+        resolvedComercios.push(match.comercio);
+        reasons.push(`${sku}->${match.comercio}(${match.reason})`);
+      } else {
+        reasons.push(`${sku}->AMBIGUO(${(match.ambiguousComercios || []).join('/')})`);
+      }
+    } else {
+      reasons.push(`${sku}->NO_IDENTIFICADO`);
+    }
+  }
+
+  const uniqueComercios = [...new Set(resolvedComercios)];
+  if (uniqueComercios.length === 1) {
+    return {
+      resolvedCommerce: uniqueComercios[0],
+      matchedProductsBySku,
+      resolutionReason: reasons.join(', ')
+    };
+  }
+
+  if (uniqueComercios.length > 1) {
+    console.log(`⚠️ Pedido mixto real detectado (${uniqueComercios.join(', ')}). Asignando a tienda por defecto: ${defaultCommerce} [${reasons.join('; ')}]`);
+    return {
+      resolvedCommerce: defaultCommerce,
+      matchedProductsBySku,
+      resolutionReason: `mixed_order_fallback:${reasons.join(', ')}`
+    };
+  }
+
+  return {
+    resolvedCommerce: defaultCommerce,
+    matchedProductsBySku,
+    resolutionReason: `unidentified_fallback:${reasons.join(', ')}`
+  };
+}
+
 /**
  * Registra o crea productos faltantes e inserta los items en order_items
  */
-async function insertOrderItems(localOrderId, itemQuantities, itemsList, resolvedCommerce, integration, warehouseId, accessToken) {
+async function insertOrderItems(
+  localOrderId,
+  itemQuantities,
+  itemsList,
+  resolvedCommerce,
+  resolvedMerchantId,
+  warehouseId,
+  accessToken,
+  matchedProductsBySku = {},
+  commerceContextCache = {},
+  fallbackMerchantId = null
+) {
+  const effectiveMerchantId = resolvedMerchantId || fallbackMerchantId;
   for (const [sku, qty] of Object.entries(itemQuantities)) {
-    // Buscar producto por SKU (exacto o case-insensitive)
-    let { data: product } = await supabase
-      .from('products')
-      .select('id')
-      .eq('sku', sku)
-      .eq('comercio', resolvedCommerce)
-      .maybeSingle();
+    let product = null;
+    let itemWarehouseId = warehouseId;
+
+    // 1. Reusar producto ya identificado exactamente para el comercio resuelto
+    const preMatched = matchedProductsBySku?.[sku];
+    if (preMatched && preMatched.comercio === resolvedCommerce && preMatched.status !== 'archived') {
+      product = preMatched;
+    }
+
+    // 2. Buscar producto activo por SKU (exacto o case-insensitive) en resolvedCommerce
+    if (!product && sku) {
+      const { data: exactProds } = await supabase
+        .from('products')
+        .select('id, status, comercio')
+        .eq('sku', sku)
+        .eq('comercio', resolvedCommerce);
+      const activeExact = (exactProds || []).find(p => p.status !== 'archived');
+      if (activeExact) product = activeExact;
+    }
 
     if (!product && sku) {
-      const { data: ilikeProd } = await supabase
+      const { data: ilikeProds } = await supabase
         .from('products')
-        .select('id')
-        .ilike('sku', sku)
-        .eq('comercio', resolvedCommerce)
-        .limit(1)
-        .maybeSingle();
-      if (ilikeProd) product = ilikeProd;
+        .select('id, status, comercio')
+        .ilike('sku', escapeLikePattern(sku))
+        .eq('comercio', resolvedCommerce);
+      const activeIlike = (ilikeProds || []).find(
+        p => p.status !== 'archived' && String(p.sku || '').trim().toUpperCase() === sku.trim().toUpperCase()
+      );
+      if (activeIlike) product = activeIlike;
+    }
+
+    // 3. En pedidos genuinamente mixtos (donde el encabezado cayó a RELAJARTE por defecto),
+    // si el ítem sí pertenece a otro comercio activo del holding, enlazar ese producto real
+    // en lugar de crear un fantasma duplicado en el comercio por defecto.
+    if (!product && preMatched && preMatched.status !== 'archived') {
+      product = preMatched;
+      const itemCtx = await resolveCommerceOperationalContext(
+        preMatched.comercio,
+        preMatched.merchant_id || effectiveMerchantId,
+        commerceContextCache
+      );
+      if (itemCtx?.warehouseId) {
+        itemWarehouseId = itemCtx.warehouseId;
+      }
+      console.log(`   ↪️ Pedido mixto: enlazando SKU ${sku} a su producto real en ${preMatched.comercio} (sin duplicar en ${resolvedCommerce})`);
     }
 
     if (!product) {
@@ -362,12 +827,12 @@ async function insertOrderItems(localOrderId, itemQuantities, itemsList, resolve
         }
       }
 
-      // Auto-crear producto faltante
+      // Auto-crear producto faltante únicamente en el comercio resuelto
       const { data: newProd, error: prodErr } = await supabase
         .from('products')
         .insert([{
-          merchant_id: integration.merchant_id,
-          comercio: resolvedCommerce || integration.comercio,
+          merchant_id: effectiveMerchantId,
+          comercio: resolvedCommerce,
           sku: sku,
           name: name,
           barcode: barcode,
@@ -380,7 +845,7 @@ async function insertOrderItems(localOrderId, itemQuantities, itemsList, resolve
         .single();
 
       if (!prodErr && newProd) {
-        console.log(`   * Creado automáticamente producto para SKU: ${sku} ("${name}", Barcode: ${barcode})`);
+        console.log(`   * Creado automáticamente producto en ${resolvedCommerce} para SKU: ${sku} ("${name}", Barcode: ${barcode})`);
         product = newProd;
       } else {
         console.error(`   ❌ Error al crear producto para SKU ${sku}:`, prodErr?.message);
@@ -393,14 +858,14 @@ async function insertOrderItems(localOrderId, itemQuantities, itemsList, resolve
         .insert([{
           order_id: localOrderId,
           product_id: product.id,
-          warehouse_id: warehouseId,
+          warehouse_id: itemWarehouseId,
           quantity: qty
         }]);
 
       if (itemErr) {
         console.error(`   ❌ Error al registrar ítem SKU ${sku}:`, itemErr.message);
       } else {
-        console.log(`   + Registrado ítem: SKU ${sku} x ${qty} (Stock Reservado)`);
+        console.log(`   + Registrado ítem: SKU ${sku} x ${qty} (Comercio: ${product.comercio || resolvedCommerce}, Stock Reservado)`);
       }
     }
   }
@@ -410,172 +875,24 @@ async function insertOrderItems(localOrderId, itemQuantities, itemsList, resolve
  * Sincroniza los pedidos de un cliente específico de MercadoLibre
  */
 async function syncMerchantOrders(integration) {
-  // A. Obtener bodega por defecto para el cliente (priorizando comercios_adicional_config por nombre de comercio)
-  let warehouseId = null;
-  if (integration.comercio) {
-    const { data: cacWh } = await supabase
-      .from('comercios_adicional_config')
-      .select('default_warehouse_id, comercio_id')
-      .eq('comercio', integration.comercio)
-      .maybeSingle();
-    if (cacWh?.default_warehouse_id) {
-      warehouseId = cacWh.default_warehouse_id;
-    } else if (cacWh?.comercio_id) {
-      const { data: whByComercioId } = await supabase
-        .from('merchants_warehouses')
-        .select('warehouse_id')
-        .eq('merchant_id', cacWh.comercio_id)
-        .limit(1)
-        .maybeSingle();
-      if (whByComercioId?.warehouse_id) {
-        warehouseId = whByComercioId.warehouse_id;
-      }
-    }
-  }
+  const commerceContextCache = {};
 
-  if (!warehouseId) {
-    const { data: whRel } = await supabase
-      .from('merchants_warehouses')
-      .select('warehouse_id')
-      .eq('merchant_id', integration.merchant_id)
-      .limit(1)
-      .maybeSingle();
+  // A. Resolver contexto operativo base y comercios del holding (RUT normalizado compartido)
+  const defaultCtx = await resolveCommerceOperationalContext(
+    integration.comercio,
+    integration.merchant_id,
+    commerceContextCache
+  );
 
-    if (whRel) {
-      warehouseId = whRel.warehouse_id;
-    } else {
-      const { data: defaultWh } = await supabase.from('warehouses').select('id').limit(1).maybeSingle();
-      if (defaultWh) {
-        warehouseId = defaultWh.id;
-      }
-    }
-  }
-
-  if (!warehouseId) {
+  if (!defaultCtx.warehouseId) {
     throw new Error("No hay bodega configurada para este comercio");
   }
 
-  // Resolver sucursal de pickeo según la bodega por defecto
-  let sucursalPickeo = 'Sucursal Ñuñoa';
-  if (warehouseId) {
-    try {
-      const { data: whRow } = await supabase.from('warehouses').select('name').eq('id', warehouseId).maybeSingle();
-      if (whRow && whRow.name) {
-        const whNameLower = whRow.name.toLowerCase();
-        if (whNameLower.includes('la reina')) {
-          sucursalPickeo = 'Sucursal La Reina';
-        } else if (whNameLower.includes('recoleta')) {
-          sucursalPickeo = 'Sucursal Recoleta';
-        } else {
-          sucursalPickeo = 'Sucursal Ñuñoa';
-        }
-      }
-    } catch (err) {
-      console.warn('⚠️ Error al consultar bodega para sucursal:', err.message);
-    }
-  }
+  const holdingComercios = await resolveHoldingComercios(integration.comercio);
+  console.log(`ℹ️ Configuración base MercadoLibre (${integration.comercio}): Sigla="${defaultCtx.siglaComercio}", HasPlatConfig=${defaultCtx.hasPlatConfig}, AgregarPrefijo=${defaultCtx.agregarPrefijo}, PrefijoOrigen="${defaultCtx.prefijoOrigen}", Sucursal="${defaultCtx.sucursalPickeo}", Holding=[${holdingComercios.join(', ')}]`);
 
-  // Obtener sigla del comercio, configuración de prefijos y holding (RUT compartido)
-  let siglaComercio = '';
-  let prefijoOrigen = '';
-  let agregarPrefijo = false; // MercadoLibre default is false
-  let hasPlatConfig = false;
-  let holdingComercios = [integration.comercio];
-
-  if (integration.comercio) {
-    try {
-      const { data: configData } = await supabase
-        .from('v_comercios_config')
-        .select('sigla')
-        .eq('nombre', integration.comercio)
-        .maybeSingle();
-
-      if (configData && configData.sigla) {
-        siglaComercio = configData.sigla.trim().toUpperCase();
-      }
-
-      const { data: adicionalConfig } = await supabase
-        .from('comercios_adicional_config')
-        .select('pedido_trae_sigla, plat_siglas_config, rut')
-        .eq('comercio', integration.comercio)
-        .maybeSingle();
-
-      if (adicionalConfig) {
-        const platConfig = (adicionalConfig.plat_siglas_config || {})['MercadoLibre'];
-        if (platConfig) {
-          hasPlatConfig = true;
-          agregarPrefijo = platConfig.agregar_prefijo !== false;
-          prefijoOrigen = (platConfig.prefijo_origen || '').trim().toUpperCase();
-        } else {
-          // Fallback legacy
-          agregarPrefijo = false;
-        }
-
-        if (adicionalConfig.rut) {
-          const cleanRut = adicionalConfig.rut.trim();
-          if (cleanRut) {
-            const { data: siblingConfigs } = await supabase
-              .from('comercios_adicional_config')
-              .select('comercio')
-              .eq('rut', cleanRut);
-
-            if (siblingConfigs && siblingConfigs.length > 0) {
-              holdingComercios = siblingConfigs.map(sc => sc.comercio);
-            }
-          }
-        }
-      } else {
-        // Fallback default
-        agregarPrefijo = false;
-      }
-      console.log(`ℹ️ Configuración para MercadoLibre: Sigla="${siglaComercio}", HasPlatConfig=${hasPlatConfig}, AgregarPrefijo=${agregarPrefijo}, PrefijoOrigen="${prefijoOrigen}", Holding=[${holdingComercios.join(', ')}]`);
-    } catch (err) {
-      console.error('⚠️ Error al consultar configuración para el comercio:', err.message);
-    }
-  }
-
-  // Cargar equivalencias de SKU para este comercio (incluyendo quantity_multiplier y master_product_id con fallback)
-  const skuMap = {};
-  const skuMultMap = {};
-  try {
-    let { data: equivalences, error: eqErr } = await supabase
-      .from('sku_equivalences')
-      .select('platform_sku, master_sku, platform, quantity_multiplier')
-      .eq('comercio', integration.comercio);
-    if (eqErr) {
-      ({ data: equivalences } = await supabase
-        .from('sku_equivalences')
-        .select('platform_sku, master_sku, platform')
-        .eq('comercio', integration.comercio));
-    }
-    
-    if (equivalences) {
-      equivalences.filter(e => e.platform === 'Todas').forEach(e => {
-        if (e.platform_sku && e.master_sku) {
-          const clean = e.platform_sku.trim().replace(/\s+/g, '');
-          const mTrim = e.master_sku.trim();
-          const mult = Math.max(1, Number(e.quantity_multiplier || 1));
-          skuMap[clean] = mTrim;
-          skuMap[clean.toUpperCase()] = mTrim;
-          skuMultMap[clean] = mult;
-          skuMultMap[clean.toUpperCase()] = mult;
-        }
-      });
-      equivalences.filter(e => e.platform === 'MercadoLibre').forEach(e => {
-        if (e.platform_sku && e.master_sku) {
-          const clean = e.platform_sku.trim().replace(/\s+/g, '');
-          const mTrim = e.master_sku.trim();
-          const mult = Math.max(1, Number(e.quantity_multiplier || 1));
-          skuMap[clean] = mTrim;
-          skuMap[clean.toUpperCase()] = mTrim;
-          skuMultMap[clean] = mult;
-          skuMultMap[clean.toUpperCase()] = mult;
-        }
-      });
-    }
-  } catch (err) {
-    console.error('⚠️ Error al cargar equivalencias de SKU:', err.message);
-  }
+  // Cargar equivalencias de SKU para todos los comercios del holding
+  const { skuMap, skuMultMap, skuEqMeta } = await loadHoldingSkuEquivalences(holdingComercios);
 
   // B. Obtener credenciales OAuth activas
   const credentials = await getValidAccessToken(integration);
@@ -774,25 +1091,11 @@ async function syncMerchantOrders(integration) {
       const shippingMethod = formattedSla !== 'N/A' ? `${baseMethod} - SLA: ${formattedSla}` : baseMethod;
       const targetStatus = mapMeliStatus(shippingStatus);
 
-      let orderNumber = groupId.trim();
-
-      // 1. Quitar prefijo de origen si coincide
-      if (prefijoOrigen && orderNumber.toUpperCase().startsWith(prefijoOrigen)) {
-        orderNumber = orderNumber.substring(prefijoOrigen.length).trim();
-      }
-
-      // 2. Aplicar prefijo del WMS si corresponde
-      let finalGroupId = orderNumber;
-      if (agregarPrefijo && siglaComercio) {
-        if (!orderNumber.toUpperCase().startsWith(siglaComercio)) {
-          finalGroupId = `${siglaComercio}${orderNumber}`;
-        }
-      }
-
-      // Agrupar ítems por SKU y recolectar nombres
+      // Agrupar ítems por SKU y recolectar nombres (aplicando equivalencias de todo el holding)
       const itemsList = [];
       const itemQuantities = {};
       const itemNames = [];
+      const skuEqByMappedSku = {};
 
       for (const order of (group.orders || [])) {
         for (const item of (order.order_items || [])) {
@@ -807,9 +1110,14 @@ async function syncMerchantOrders(integration) {
           }
           sku = sku.trim().replace(/\s+/g, '');
           // Aplicar equivalencia de SKU (case-insensitive) y multiplicador (multipacks)
+          const eqMeta = skuEqMeta[sku] || skuEqMeta[sku.toUpperCase()] || null;
           let mappedSku = skuMap[sku] || skuMap[sku.toUpperCase()] || sku;
           const eqMult = skuMultMap[sku] || skuMultMap[sku.toUpperCase()] || 1;
           const scaledQty = Number(item.quantity || 1) * eqMult;
+
+          if (eqMeta && !skuEqByMappedSku[mappedSku]) {
+            skuEqByMappedSku[mappedSku] = eqMeta;
+          }
 
           itemsList.push({
             itemId: item.item.id,
@@ -818,6 +1126,7 @@ async function syncMerchantOrders(integration) {
             price: Number(item.unit_price || 0),
             quantity: scaledQty,
             sku: mappedSku,
+            rawSku: sku,
             variation: item.item.variation_attributes ? item.item.variation_attributes.map(v => v.value_name).join(', ') : 'N/A'
           });
 
@@ -852,39 +1161,44 @@ async function syncMerchantOrders(integration) {
 
       const customerPhone = receiverAddress?.receiver_phone || 'No especificado';
 
-      // holdingComercios ya fue resuelto a nivel de holding al inicio de la sincronización
-      const itemComercios = [];
-      for (const sku of Object.keys(itemQuantities)) {
-        let { data: products } = await supabase
-          .from('products')
-          .select('comercio')
-          .in('comercio', holdingComercios)
-          .eq('sku', sku);
-        
-        if (products && products.length > 0) {
-          products.forEach(p => {
-            if (p.comercio) itemComercios.push(p.comercio);
-          });
-        }
+      // Resolver el comercio del holding dueño de los productos (con fallback a integration.comercio)
+      const {
+        resolvedCommerce,
+        matchedProductsBySku,
+        resolutionReason
+      } = await resolveOrderRoutingForHolding({
+        itemQuantities,
+        skuEqByMappedSku,
+        holdingComercios,
+        defaultCommerce: integration.comercio
+      });
+
+      const targetCtx = await resolveCommerceOperationalContext(
+        resolvedCommerce,
+        integration.merchant_id,
+        commerceContextCache
+      );
+      const firstMatchedForTarget = Object.values(matchedProductsBySku).find(
+        p => p && p.comercio === resolvedCommerce && p.merchant_id
+      );
+      const resolvedMerchantId = firstMatchedForTarget?.merchant_id || targetCtx.merchantId || integration.merchant_id;
+      const resolvedWarehouseId = targetCtx.warehouseId || defaultCtx.warehouseId;
+      const resolvedSucursalPickeo = targetCtx.sucursalPickeo || defaultCtx.sucursalPickeo;
+
+      if (resolvedCommerce !== integration.comercio) {
+        console.log(`🎯 Pedido ${groupId} enrutado automáticamente a "${resolvedCommerce}" (Sucursal: ${resolvedSucursalPickeo}) [${resolutionReason}]`);
       }
 
-      let resolvedCommerce = integration.comercio;
-      let resolvedMerchantId = integration.merchant_id;
-      const uniqueComercios = [...new Set(itemComercios)];
-      
-      if (uniqueComercios.length === 1) {
-        resolvedCommerce = uniqueComercios[0];
-        const { data: matchedProduct } = await supabase
-          .from('products')
-          .select('merchant_id')
-          .eq('comercio', resolvedCommerce)
-          .limit(1)
-          .maybeSingle();
-        if (matchedProduct && matchedProduct.merchant_id) {
-          resolvedMerchantId = matchedProduct.merchant_id;
+      // Resolver número de pedido usando la configuración de prefijos del comercio resuelto
+      let orderNumber = groupId.trim();
+      if (targetCtx.prefijoOrigen && orderNumber.toUpperCase().startsWith(targetCtx.prefijoOrigen)) {
+        orderNumber = orderNumber.substring(targetCtx.prefijoOrigen.length).trim();
+      }
+      let finalGroupId = orderNumber;
+      if (targetCtx.agregarPrefijo && targetCtx.siglaComercio) {
+        if (!orderNumber.toUpperCase().startsWith(targetCtx.siglaComercio)) {
+          finalGroupId = `${targetCtx.siglaComercio}${orderNumber}`;
         }
-      } else if (uniqueComercios.length > 1) {
-        console.log(`⚠️ Pedido mixto detectado. Contiene productos de: ${uniqueComercios.join(', ')}. Asignando a tienda por defecto: ${resolvedCommerce}`);
       }
 
       // B. Verificar si el pedido ya existe en el WMS (buscando dentro de los comercios del holding y número de pedido base para evitar duplicados por marcas hermanas)
@@ -935,6 +1249,8 @@ async function syncMerchantOrders(integration) {
           console.log(`⚠️ Colisión o desactualización detectada para pedido ${finalGroupId} (WMS: ${existingOrder.status} ${existingOrder.created_at}, ML: ${shippingStatus} ${group.date_created}). Sobreescribiendo con datos reales de MercadoLibre.`);
 
           const updatePayload = {
+            merchant_id: resolvedMerchantId,
+            comercio: resolvedCommerce,
             payment_status: group.status,
             total_value: group.total_value,
             customer_name: customerName,
@@ -956,7 +1272,7 @@ async function syncMerchantOrders(integration) {
             estado_wms: targetStatus === 'entregado'
               ? 'Entregado'
               : (targetStatus === 'despachado' ? 'Despachado' : (targetStatus === 'cancelado' ? 'Cancelado' : (existingOrder.estado_wms || 'En procesamiento'))),
-            sucursal_pickeo: existingOrder.sucursal_pickeo || sucursalPickeo,
+            sucursal_pickeo: resolvedSucursalPickeo || existingOrder.sucursal_pickeo,
             created_at: group.date_created
           };
 
@@ -964,10 +1280,26 @@ async function syncMerchantOrders(integration) {
 
           // Eliminar items obsoletos y registrar los reales
           await supabase.from('order_items').delete().eq('order_id', localOrderId);
-          await insertOrderItems(localOrderId, itemQuantities, itemsList, resolvedCommerce, integration, warehouseId, accessToken);
-          console.log(`✅ Pedido ${finalGroupId} reactivado y sincronizado con éxito.`);
+          await insertOrderItems(
+            localOrderId,
+            itemQuantities,
+            itemsList,
+            resolvedCommerce,
+            resolvedMerchantId,
+            resolvedWarehouseId,
+            accessToken,
+            matchedProductsBySku,
+            commerceContextCache,
+            integration.merchant_id
+          );
+          console.log(`✅ Pedido ${finalGroupId} reactivado y sincronizado con éxito (${resolvedCommerce}).`);
         } else {
-          // Actualización normal
+          // Actualización normal (respetando el comercio actual del pedido, incl. reasignaciones manuales)
+          const existingCtx = await resolveCommerceOperationalContext(
+            existingOrder.comercio || resolvedCommerce,
+            integration.merchant_id,
+            commerceContextCache
+          );
           const updatePayload = {
             payment_status: group.status,
             raw_meli_data: {
@@ -990,7 +1322,7 @@ async function syncMerchantOrders(integration) {
           }
 
           if (!existingOrder.sucursal_pickeo) {
-            updatePayload.sucursal_pickeo = sucursalPickeo;
+            updatePayload.sucursal_pickeo = existingCtx.sucursalPickeo || resolvedSucursalPickeo;
           }
 
           const existingWmsLow = (existingOrder.estado_wms || '').toLowerCase().trim();
@@ -1013,7 +1345,7 @@ async function syncMerchantOrders(integration) {
             .from('orders')
             .update(updatePayload)
             .eq('id', existingOrder.id);
-          console.log(`📝 Actualizado pedido local ${finalGroupId} (Estado: ${targetStatus}, SLA: ${formattedSla})`);
+          console.log(`📝 Actualizado pedido local ${finalGroupId} (Comercio: ${existingOrder.comercio}, Estado: ${targetStatus}, SLA: ${formattedSla})`);
 
           // Verificar si tiene ítems registrados (solo si no fue editado en WMS)
           if (!isWmsItemsEdited) {
@@ -1023,7 +1355,20 @@ async function syncMerchantOrders(integration) {
               .eq('order_id', localOrderId);
 
             if (!itemsCheckErr && (!existingItems || existingItems.length === 0)) {
-              await insertOrderItems(localOrderId, itemQuantities, itemsList, resolvedCommerce, integration, warehouseId, accessToken);
+              const effComercio = existingOrder.comercio || resolvedCommerce;
+              const effCtx = await resolveCommerceOperationalContext(effComercio, integration.merchant_id, commerceContextCache);
+              await insertOrderItems(
+                localOrderId,
+                itemQuantities,
+                itemsList,
+                effComercio,
+                effCtx.merchantId || resolvedMerchantId,
+                effCtx.warehouseId || resolvedWarehouseId,
+                accessToken,
+                matchedProductsBySku,
+                commerceContextCache,
+                integration.merchant_id
+              );
             }
           }
         }
@@ -1058,7 +1403,7 @@ async function syncMerchantOrders(integration) {
           cantidad: flatQuantity,
           sku: flatSku,
           shipping_method: shippingMethod,
-          sucursal_pickeo: sucursalPickeo,
+          sucursal_pickeo: resolvedSucursalPickeo,
           status: 'para procesar',
           estado_wms: 'En procesamiento',
           created_at: group.date_created
@@ -1075,12 +1420,23 @@ async function syncMerchantOrders(integration) {
           continue;
         }
 
-        console.log(`📥 Insertado nuevo pedido local ${finalGroupId} con estado 'para procesar' y estado_wms 'En procesamiento'`);
+        console.log(`📥 Insertado nuevo pedido local ${finalGroupId} en comercio "${resolvedCommerce}" (Sucursal: ${resolvedSucursalPickeo}) con estado 'para procesar'`);
         localOrderId = newOrder.id;
 
         // Registrar items en order_items
         if (localOrderId) {
-          await insertOrderItems(localOrderId, itemQuantities, itemsList, resolvedCommerce, integration, warehouseId, accessToken);
+          await insertOrderItems(
+            localOrderId,
+            itemQuantities,
+            itemsList,
+            resolvedCommerce,
+            resolvedMerchantId,
+            resolvedWarehouseId,
+            accessToken,
+            matchedProductsBySku,
+            commerceContextCache,
+            integration.merchant_id
+          );
         }
 
         // Transicionar al estado real final mapeado sólo si el pedido ya venía despachado o cancelado desde MercadoLibre
@@ -1145,35 +1501,9 @@ async function downloadMeliLabel(shippingId, accessToken) {
 async function syncMerchantProducts(integration) {
   console.log('\n--> Sincronizando catálogo de productos desde MercadoLibre...');
 
-  // 1. Cargar equivalencias de SKU para este comercio
-  const skuMap = {};
-  try {
-    const { data: equivalences } = await supabase
-      .from('sku_equivalences')
-      .select('platform_sku, master_sku, platform')
-      .eq('comercio', integration.comercio);
-    
-    if (equivalences) {
-      equivalences.filter(e => e.platform === 'Todas').forEach(e => {
-        if (e.platform_sku && e.master_sku) {
-          const clean = e.platform_sku.trim().replace(/\s+/g, '');
-          const mTrim = e.master_sku.trim();
-          skuMap[clean] = mTrim;
-          skuMap[clean.toUpperCase()] = mTrim;
-        }
-      });
-      equivalences.filter(e => e.platform === 'MercadoLibre').forEach(e => {
-        if (e.platform_sku && e.master_sku) {
-          const clean = e.platform_sku.trim().replace(/\s+/g, '');
-          const mTrim = e.master_sku.trim();
-          skuMap[clean] = mTrim;
-          skuMap[clean.toUpperCase()] = mTrim;
-        }
-      });
-    }
-  } catch (err) {
-    console.error('⚠️ Error al cargar equivalencias de SKU:', err.message);
-  }
+  // 1. Cargar equivalencias de SKU para todo el holding
+  const holdingComercios = await resolveHoldingComercios(integration.comercio);
+  const { skuMap } = await loadHoldingSkuEquivalences(holdingComercios);
 
   // 2. Obtener credenciales OAuth activas
   const credentials = await getValidAccessToken(integration);
@@ -1267,7 +1597,7 @@ async function syncMerchantProducts(integration) {
               image_url: varImg
             };
 
-            await saveOrUpdateProduct(productDataToSave, skuMap[cleanSku] || skuMap[cleanSku.toUpperCase()] || cleanSku);
+            await saveOrUpdateProduct(productDataToSave, skuMap[cleanSku] || skuMap[cleanSku.toUpperCase()] || cleanSku, holdingComercios);
           }
         } else {
           // Publicación sin variaciones
@@ -1282,7 +1612,7 @@ async function syncMerchantProducts(integration) {
             image_url: mainMeliImg
           };
 
-          await saveOrUpdateProduct(productDataToSave, skuMap[cleanSku] || skuMap[cleanSku.toUpperCase()] || cleanSku);
+          await saveOrUpdateProduct(productDataToSave, skuMap[cleanSku] || skuMap[cleanSku.toUpperCase()] || cleanSku, holdingComercios);
         }
       }
     }
@@ -1293,7 +1623,7 @@ async function syncMerchantProducts(integration) {
 }
 
 // Helper para guardar o actualizar producto
-async function saveOrUpdateProduct(productData, masterSku = null) {
+async function saveOrUpdateProduct(productData, masterSku = null, holdingComercios = null) {
   try {
     const { error } = await supabase
       .from('synced_products')
@@ -1306,13 +1636,17 @@ async function saveOrUpdateProduct(productData, masterSku = null) {
     }
 
     if (productData.image_url && productData.comercio) {
+      const targetComercios = Array.isArray(holdingComercios) && holdingComercios.length > 0
+        ? holdingComercios
+        : [productData.comercio];
       const targetSkus = [...new Set([productData.sku, masterSku].filter(Boolean))];
       for (const s of targetSkus) {
         await supabase
           .from('products')
           .update({ image_url: productData.image_url })
-          .eq('comercio', productData.comercio)
-          .ilike('sku', s)
+          .in('comercio', targetComercios)
+          .neq('status', 'archived')
+          .ilike('sku', escapeLikePattern(s))
           .or('image_url.is.null,image_url.eq.');
       }
     }
@@ -1342,5 +1676,18 @@ function getBarcodeFromAttributes(attributes, fallback) {
   return barcodeAttr && barcodeAttr.value_name ? barcodeAttr.value_name.trim() : fallback;
 }
 
-// Ejecutar script
-syncMeliData();
+// Ejecutar script solo cuando se invoca directamente desde CLI
+if (require.main === module) {
+  syncMeliData();
+}
+
+module.exports = {
+  normalizeRut,
+  escapeLikePattern,
+  isAutoCreatedMeliProduct,
+  resolveHoldingComercios,
+  loadHoldingSkuEquivalences,
+  resolveCommerceOperationalContext,
+  matchProductInHolding,
+  resolveOrderRoutingForHolding
+};
